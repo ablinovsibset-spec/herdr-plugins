@@ -43,9 +43,11 @@ new_home() {
   stub_show main
 }
 
-# run_install [args...]: run the script under test; result in STATUS, OUT, ERR.
+# run_install [args...]: run the script under test; result in STATUS, OUT, ERR. The stub's call counters
+# start at zero, so its "nth call" injections (STUB_FAIL_STATUS_AT, STUB_SIGNAL_AT) count this run.
 run_install() {
   OUT="$TEST_ROOT/stdout"; ERR="$TEST_ROOT/stderr"
+  rm -f "$HERDR_APP_HOME"/.stub-count-*
   bash "$SCRIPT" "$@" >"$OUT" 2>"$ERR"
   STATUS=$?
 }

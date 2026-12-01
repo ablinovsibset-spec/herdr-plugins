@@ -639,7 +639,7 @@ place_branches() {
 # --- install -----------------------------------------------------------------------------------
 
 install_branch_switch() {
-  local need_js=0 need_helpers=0 need_branches=0 need_layout=0 need_keys=0 did_work=0 helper action keys_state
+  local need_js=0 need_helpers=0 need_branches=0 need_layout=0 need_keys=0 did_work=0 action keys_state
 
   # What is in place, by the files this plugin owns (never by a folder's listing: Herdr adds files).
   if [ -d "$CLONE_DIR" ]; then
@@ -704,18 +704,7 @@ install_branch_switch() {
       fi
       [ "$CREATED_CLONE" = 1 ] || cp "$CLONE_JS" "$WORK_DIR/clone-main.js.bak" || fail "could not back up $CLONE_JS"
     fi
-    if [ "$need_helpers" = 1 ]; then
-      for helper in $CLONE_HELPERS; do
-        cmp -s "$CLONE_DIR/$helper" "$(plugin_helper "$helper")" && continue
-        if [ -f "$CLONE_DIR/$helper" ]; then
-          cp "$CLONE_DIR/$helper" "$WORK_DIR/clone-$helper.bak" || fail "could not back up $CLONE_DIR/$helper"
-          HELPERS_BEFORE="$HELPERS_BEFORE$helper=present "
-        else
-          HELPERS_BEFORE="$HELPERS_BEFORE$helper=absent "
-        fi
-        cp "$(plugin_helper "$helper")" "$WORK_DIR/clone-$helper" || fail "could not stage $helper"
-      done
-    fi
+    if [ "$need_helpers" = 1 ]; then stage_helpers; fi
     if [ "$need_branches" = 1 ]; then stage_branches; fi
     if [ "$need_layout" = 1 ]; then
       require_anchor "$LAYOUT_ANCHOR" "$CLONE_LAYOUT"
@@ -733,12 +722,7 @@ install_branch_switch() {
 
     # Write atomically. The clone's helpers go in before its main.js, which imports them: a load whose
     # relative import is missing fails (Herdr keeps the previous version and lists the error).
-    if [ "$need_helpers" = 1 ]; then
-      for helper in $CLONE_HELPERS; do
-        cmp -s "$CLONE_DIR/$helper" "$(plugin_helper "$helper")" && continue
-        replace_file "$WORK_DIR/clone-$helper" "$CLONE_DIR/$helper" || fail "could not write $CLONE_DIR/$helper"
-      done
-    fi
+    write_helpers
     if [ "$need_js" = 1 ]; then
       PATCHED_CLONE=1
       replace_file "$WORK_DIR/clone-main.js" "$CLONE_JS" || fail "could not write $CLONE_JS"
@@ -762,10 +746,12 @@ install_branch_switch() {
     missing) echo "$KEYS_FILE does not exist, the hotkey is skipped: add $KEYS_ENTRY to the \"global\" section of a keys.json yourself" ;;
   esac
 
-  # Herdr's own word on the result, in both paths: both mods checked (exit code only), then the status.
+  # Herdr's own word on the result, in both paths: both mods checked (exit code only), then the status,
+  # then a note when the layout clone is older than the running Herdr.
   check_mod "$CLONE_DIR"
   check_mod "$BRANCHES_DIR"
   show_status
+  version_check
   # Herdr reads keys.json live: by now it has refused the file if it does not accept the binding.
   if [ "$need_keys" = 1 ] && keys_rejected; then
     fail "Herdr rejected keys.json with the hotkey ($(oneline "$KEYS_ERROR_FILE")): keys.json is restored. Add $KEYS_ENTRY to it yourself, then re-run install"
@@ -773,6 +759,61 @@ install_branch_switch() {
   # This run did some work: the user must end on the clone, even when only one piece was repaired.
   if [ "$did_work" = 1 ]; then ensure_layout_shown; fi
   finish_run
+}
+
+# recorded_version FILE: the Herdr version a clone was made from (cloned_from.version). Read without
+# jq; works for pretty-printed and single-line JSON: the first "version" after the first "cloned_from"
+# (on that line only the text from "cloned_from" on counts, another "version" may precede it).
+recorded_version() {
+  awk '
+    {
+      if (!seen) {
+        i = index($0, "\"cloned_from\"")
+        if (!i) next
+        seen = 1
+        rest = substr($0, i)
+      } else rest = $0
+      j = index(rest, "\"version\"")
+      if (!j) next
+      rest = substr(rest, j + length("\"version\""))
+      sub(/^[^:]*:/, "", rest)
+      sub(/[ \t]*[},].*$/, "", rest)
+      gsub(/[ \t"]/, "", rest)
+      print rest
+      exit
+    }' "$1" 2>/dev/null
+}
+
+# version_check: the layout clone was made from the stock layout of some Herdr version. Herdr never
+# updates clones, so after an update the clone may lack what the stock layout gained: say how to
+# re-clone it. Nothing is re-cloned here (manual layout edits must survive).
+version_check() {
+  local recorded current
+  [ -f "$CLONE_LAYOUT" ] || return 0
+  recorded=$(recorded_version "$CLONE_LAYOUT")
+  if [ -z "$recorded" ]; then
+    echo "note: cannot read cloned_from.version in $CLONE_LAYOUT, the layout clone version check is skipped"
+    return 0
+  fi
+  run_herdr --version
+  current=$(head -n 1 "$WORK_DIR/out")
+  if [ "$HERDR_RC" -ne 0 ] || [ -z "$current" ]; then
+    echo "note: Herdr's version is unavailable (herdr-app --version exited $HERDR_RC), the layout clone version check is skipped"
+    return 0
+  fi
+  current=${current#herdr-app }
+  [ "$current" = "$recorded" ] && return 0
+  cat <<EOF
+note: Herdr $current is running, but $CLONE_LAYOUT was cloned from Herdr $recorded.
+      The stock layout may have changed since. To re-clone it (manual edits of my-layout are not
+      kept; copy them over afterwards):
+        herdr-app do layout.switch '{"name":"main"}'
+        mv "$CLONE_LAYOUT" "$CLONE_LAYOUT.old-\$(date +%Y%m%d-%H%M%S)"
+        bash "$SCRIPT_DIR/install.sh" install
+      (install clones main as my-layout again, re-applies the status-bar edit and shows it; the
+        edit of files-drag, if it is installed, needs its own install afterwards. Or, by hand:
+        herdr-app do layout.clone '{"name":"main","as":"my-layout"}' once the old clone is gone, then re-run install.)
+EOF
 }
 
 # --- The agent note ----------------------------------------------------------------------------
@@ -856,7 +897,83 @@ finish_run() {
   write_note
 }
 
+# stage_helpers: for every helper file of the clone that differs from the plugin's, keep a copy of what
+# is there (a clone that existed before this run; a fresh one is covered by CREATED_CLONE) and stage
+# the plugin's file in $WORK_DIR.
+stage_helpers() {
+  local helper
+  for helper in $CLONE_HELPERS; do
+    cmp -s "$CLONE_DIR/$helper" "$(plugin_helper "$helper")" && continue
+    if [ "$CREATED_CLONE" != 1 ]; then
+      if [ -f "$CLONE_DIR/$helper" ]; then
+        cp "$CLONE_DIR/$helper" "$WORK_DIR/clone-$helper.bak" || fail "could not back up $CLONE_DIR/$helper"
+        HELPERS_BEFORE="$HELPERS_BEFORE$helper=present "
+      else
+        HELPERS_BEFORE="$HELPERS_BEFORE$helper=absent "
+      fi
+    fi
+    cp "$(plugin_helper "$helper")" "$WORK_DIR/clone-$helper" || fail "could not stage $helper"
+  done
+}
+
+# write_helpers: put the staged helper files into the clone, each through its own hidden temporary file.
+write_helpers() {
+  local helper
+  for helper in $CLONE_HELPERS; do
+    [ -f "$WORK_DIR/clone-$helper" ] || continue
+    replace_file "$WORK_DIR/clone-$helper" "$CLONE_DIR/$helper" || fail "could not write $CLONE_DIR/$helper"
+  done
+}
+
+# --- refresh -----------------------------------------------------------------------------------
+# Re-create only the status-bar clone, from the current stock workspace-status mod (it changed with a
+# Herdr update). The previous clone is set aside under mods-old/ (outside mods/, which Herdr scans); the
+# layout clone is not touched, so manual layout edits survive. The branches mod gets this plugin's copy
+# (the plugin may have been updated too).
+refresh_clone() {
+  local stash n
+  [ -d "$CLONE_DIR" ] || fail "nothing to refresh, run install first: $CLONE_DIR does not exist"
+  pre_flight
+  require_line "$MOD_ANCHOR_IMPORT" "$STOCK_MOD_JS"
+  require_line "$MOD_ANCHOR_RENDER" "$STOCK_MOD_JS"
+  require_line "$MOD_ANCHOR_LABEL" "$STOCK_MOD_JS"
+
+  mkdir -p "$OLD_MODS_DIR" || fail "cannot create $OLD_MODS_DIR"
+  stash="$OLD_MODS_DIR/$CLONE_MOD_NAME.old-$(date +%Y%m%d-%H%M%S)"
+  n=1
+  while [ -e "$stash" ]; do stash="$OLD_MODS_DIR/$CLONE_MOD_NAME.old-$(date +%Y%m%d-%H%M%S)-$n"; n=$((n + 1)); done
+  STASHED_CLONE="$stash"
+  mv "$CLONE_DIR" "$stash" || { STASHED_CLONE=""; fail "could not move $CLONE_DIR aside to $stash"; }
+  echo "previous clone kept at $stash"
+
+  CREATED_CLONE=1
+  herdr_clone mod workspace-status "$CLONE_MOD_NAME"
+  [ -f "$CLONE_JS" ] || fail "Herdr did not create $CLONE_JS"
+  require_line "$MOD_ANCHOR_IMPORT" "$CLONE_JS"
+  require_line "$MOD_ANCHOR_RENDER" "$CLONE_JS"
+  require_line "$MOD_ANCHOR_LABEL" "$CLONE_JS"
+  patch_mod "$CLONE_JS" "$WORK_DIR/clone-main.js" || fail "could not compute the patched status-bar clone"
+  verify_patched_clone "$WORK_DIR/clone-main.js"
+  if ! cmp -s "$WORK_DIR/clone-main.js" "$REFERENCE_CLONE_JS"; then
+    echo "note: the stock $CLONE_MOD_NAME mod is not Herdr 0.1.18's; the edit was applied to the current one"
+  fi
+  if ! branches_ok; then stage_branches; fi
+  stage_helpers
+
+  write_helpers
+  replace_file "$WORK_DIR/clone-main.js" "$CLONE_JS" || fail "could not write $CLONE_JS"
+  if [ -d "$WORK_DIR/branches" ]; then place_branches; fi
+
+  check_mod "$CLONE_DIR"
+  check_mod "$BRANCHES_DIR"
+  show_status
+  version_check
+  finish_run
+  echo "refreshed: mods/$CLONE_MOD_NAME was re-created from the current stock workspace-status mod and patched; mods/$BRANCHES_NAME is this plugin's copy"
+}
+
 # --- main --------------------------------------------------------------------------------------
 case "$MODE" in
   install) install_branch_switch ;;
+  refresh) refresh_clone ;;
 esac

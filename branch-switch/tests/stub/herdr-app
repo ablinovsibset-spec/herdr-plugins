@@ -18,8 +18,8 @@
 # or STUB_FAIL_CHECK_MOD=<name> (exit 1, only the check of mods/<name>), STUB_FAIL_SWITCH=1,
 # STUB_FAIL_STATUS=<exit> (every status) or STUB_FAIL_STATUS_AT=<n> (exit 1 at the nth status only),
 # STUB_FAIL_VERSION=1; version via STUB_HERDR_VERSION (default 0.1.18).
-# STUB_KEYS_ERROR=1 → the next `status` leaves a keys.json.error next to keys.json, as Herdr does when
-# it rejects the file (it keeps the last good version and writes why).
+# STUB_KEYS_ERROR=1 → every `status` after keys.json carries the plugin's binding leaves a keys.json.error
+# next to it, as Herdr does when it rejects the file (it keeps the last good version and writes why).
 # Interrupt injection: STUB_SIGNAL_ON=<subcommand> (--version, status, check, mod.clone, layout.clone,
 # layout.switch), optionally STUB_SIGNAL_AT=<n> (the nth matching call; default 1): once that call is
 # handled, the stub sends SIGTERM to its parent (install.sh), as a Ctrl-C in another terminal or a kill
@@ -84,7 +84,8 @@ case "${1:-}" in
       exit "${STUB_FAIL_STATUS:-1}"
     fi
     # Herdr rejected keys.json: it keeps the last good version in memory and says why next to the file.
-    if [ "${STUB_KEYS_ERROR:-0}" = "1" ] && [ -f "$home/keys.json" ]; then
+    # Only a keys.json that carries the plugin's binding is refused (the one install.sh writes).
+    if [ "${STUB_KEYS_ERROR:-0}" = "1" ] && grep -qF 'mod.open:branches' "$home/keys.json" 2>/dev/null; then
       printf 'keys.json: expected `,` or `}` (stub rejection)\n' > "$home/keys.json.error"
     fi
     printf '{\n  "layout": "%s",\n  "errors": [],\n  "space": "stub-space",\n  "floats": {}\n}\n' "$(shown)"
