@@ -31,7 +31,7 @@ test_note_tells_an_agent_how_to_maintain_the_setup() {
   grep -qF 'layouts/my-layout.json' "$notes" || fail "expected the note to name the layout clone"
   grep -qF 'drag_paths' "$notes" || fail "expected the note to say why the clones exist"
   grep -qF 'install.sh" refresh' "$notes" || fail "expected the note to name the refresh command"
-  grep -qF 'herdr-plugins.refresh' "$notes" || fail "expected the note to name the plugin action"
+  grep -qF 'files-drag.refresh' "$notes" || fail "expected the note to name the plugin action"
   grep -qF 'layout.switch' "$notes" || fail "expected the note to explain the rollback"
   grep -qF 'ctrl-alt-shift-escape' "$notes" || fail "expected the note to mention Herdr's escape hatch"
 }
@@ -42,18 +42,18 @@ test_note_names_the_script_by_its_own_location() {
   new_home
   mkdir -p "$TEST_ROOT/somewhere/else"
   OUT="$TEST_ROOT/stdout"; ERR="$TEST_ROOT/stderr"
-  (cd "$TEST_ROOT/somewhere/else" && bash "$REPO_DIR/install.sh" install) >"$OUT" 2>"$ERR"
+  (cd "$TEST_ROOT/somewhere/else" && bash "$PLUGIN_DIR/install.sh" install) >"$OUT" 2>"$ERR"
   STATUS=$?
   assert_status 0
   local notes="$HERDR_APP_HOME/AGENTS.local.md" command script
-  grep -qF "bash \"$REPO_DIR/install.sh\"" "$notes" || fail "expected the note to name the script as \"$REPO_DIR/install.sh\""
-  grep -qF "bash \"$REPO_DIR/install.sh\" refresh" "$notes" || fail "expected the note to name the refresh command with the absolute path"
+  grep -qF "bash \"$PLUGIN_DIR/install.sh\"" "$notes" || fail "expected the note to name the script as \"$PLUGIN_DIR/install.sh\""
+  grep -qF "bash \"$PLUGIN_DIR/install.sh\" refresh" "$notes" || fail "expected the note to name the refresh command with the absolute path"
   assert_no_placeholder_path "$notes"
   grep -qF 'herdr plugin list' "$notes" || fail "expected the note to say where the plugin path is found after an update"
   # The path in the note is the script that ran.
   command=$(grep -oE 'bash "[^"]*install\.sh"' "$notes" | head -n 1)
   script=${command#bash \"}; script=${script%\"}
-  cmp "$script" "$REPO_DIR/install.sh" || fail "expected the note to point at the script that ran, got: $script"
+  cmp "$script" "$PLUGIN_DIR/install.sh" || fail "expected the note to point at the script that ran, got: $script"
 }
 
 # assert_no_placeholder_path FILE: the agent note carries no unresolved placeholder for the script's location.

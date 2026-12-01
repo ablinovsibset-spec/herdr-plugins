@@ -4,9 +4,10 @@
 # `herdr-app` stub first in PATH (tests/stub/herdr-app). Tests assert only what the script's command
 # line exposes: exit code, stdout/stderr, the resulting file tree and the stub's observable state.
 
-REPO_DIR=$(cd "$TESTS_DIR/.." && pwd)
+# The plugin's folder (install.sh, herdr-plugin.toml): the tests sit in its tests/ and may be run from anywhere.
+PLUGIN_DIR=$(cd "$TESTS_DIR/.." && pwd)
 FIXTURES="$TESTS_DIR/fixtures"
-SCRIPT="$REPO_DIR/install.sh"
+SCRIPT="$PLUGIN_DIR/install.sh"
 
 # Anchor lines of the stock Files mod / main layout (see tests/fixtures).
 MOD_ANCHOR='.on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))'
@@ -87,8 +88,8 @@ assert_patched_layout() {
 assert_note_once() {
   local file="$HERDR_APP_HOME/AGENTS.local.md"
   assert_exists "$file"
-  assert_line_count "$file" '<!-- herdr-plugins:files-drag start -->' 1
-  assert_line_count "$file" '<!-- herdr-plugins:files-drag end -->' 1
+  assert_line_count "$file" '<!-- files-drag start -->' 1
+  assert_line_count "$file" '<!-- files-drag end -->' 1
 }
 
 # stock_mod_learns_to_drag: simulate a Herdr update whose stock Files mod already has the drag source.

@@ -28,13 +28,13 @@ toml_argv() {
 }
 
 test_manifest_actions_run_the_install_script_on_demand_only() {
-  local manifest="$REPO_DIR/herdr-plugin.toml" line key value section=top
+  local manifest="$PLUGIN_DIR/herdr-plugin.toml" line key value section=top
   local top_id="" top_name="" top_version="" top_min="" top_platforms="" allowed_tables='actions'
   local a_id="" a_title="" a_description="" a_command="" records="" record
   local action_ids="" count=0 prog script arg
   local -a ARGV
   assert_exists "$manifest"
-  assert_exists "$REPO_DIR/install.sh" # actions run it as `bash install.sh <arg>` from the plugin root
+  assert_exists "$PLUGIN_DIR/install.sh" # actions run it as `bash install.sh <arg>` from the plugin root
 
   # Read the manifest: top-level keys and the [[actions]] tables (a new table ends the previous action).
   while IFS= read -r line || [ -n "$line" ]; do
@@ -70,7 +70,7 @@ test_manifest_actions_run_the_install_script_on_demand_only() {
   [ -z "$a_id" ] || records="$records$a_id	$a_title	$a_description	$a_command"$'\n'
 
   # Required top-level keys.
-  [ "$top_id" = herdr-plugins ] || fail "expected id = \"herdr-plugins\", got \"$top_id\""
+  [ "$top_id" = files-drag ] || fail "expected id = \"files-drag\" (the plugin's folder name), got \"$top_id\""
   [ -n "$top_name" ] || fail "expected a non-empty name"
   printf '%s\n' "$top_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || fail "expected a semver version, got \"$top_version\""
   printf '%s\n' "$top_min" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || fail "expected a semver min_herdr_version, got \"$top_min\""
@@ -90,7 +90,7 @@ test_manifest_actions_run_the_install_script_on_demand_only() {
     case "$script" in
       /*) fail "action $a_id: the script path must be relative to the plugin root, got: $script" ;;
     esac
-    assert_exists "$REPO_DIR/$script"
+    assert_exists "$PLUGIN_DIR/$script"
     [ "$arg" = "$a_id" ] || fail "action $a_id: the argument must be $a_id, got: $arg"
   done <<< "$records"
   [ "$count" -eq 2 ] && [ "$(printf '%s\n' $action_ids | LC_ALL=C sort | tr '\n' ' ')" = "install refresh " ] \

@@ -4,8 +4,8 @@
 # own (`bash install.sh`). The actions run with the plugin root as cwd, argv-style, no shell.
 # Nothing here runs at TUI start, nothing is built.
 
-id = "herdr-plugins"
-name = "herdr-plugins"
+id = "files-drag"
+name = "files-drag"
 version = "0.1.0"
 description = "Drag any Herdr desktop Files-panel row onto a terminal panel: clones of the stock files mod and main layout with drag_paths, installed and refreshed by install.sh."
 min_herdr_version = "0.9.0"

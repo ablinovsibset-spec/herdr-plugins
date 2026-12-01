@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# herdr-plugins: make every row of the Herdr desktop Files panel a drag source for terminals.
+# files-drag (a plugin of ablinovsibset-spec/herdr-plugins): make every row of the Herdr desktop Files panel a drag source for terminals.
 #
 # Usage: install.sh [install|refresh]
 #   install  (default) clone the stock Files mod and main layout, patch the clones (idempotent)
@@ -340,14 +340,14 @@ with_script_dir() {
 
 # write_note: append the marked block to the agent's notes once; never rewrite the file.
 write_note() {
-  if [ -f "$NOTES_FILE" ] && grep -qF '<!-- herdr-plugins:files-drag start -->' "$NOTES_FILE"; then
+  if [ -f "$NOTES_FILE" ] && grep -qF '<!-- files-drag start -->' "$NOTES_FILE"; then
     return 0
   fi
   {
     [ -f "$NOTES_FILE" ] && [ -s "$NOTES_FILE" ] && printf '\n'
     cat <<'NOTE' | with_script_dir
-<!-- herdr-plugins:files-drag start -->
-## Files panel: drag any row onto a terminal (herdr-plugins)
+<!-- files-drag start -->
+## Files panel: drag any row onto a terminal (files-drag)
 
 - `mods/my-files` is a clone of the stock `files` mod with one line added to `main.js`: every tree
   row (file or folder) calls ``.drag_paths([`${this.root}/${path}`], { on: this.on })``, so it can be
@@ -357,17 +357,17 @@ write_note() {
 - Both clones belong to the user: Herdr never updates them. They were created by Herdr's own
   `mod.clone` / `layout.clone` commands, which the script re-runs after checking they are missing.
 - Install (idempotent): `bash "@@SCRIPT_DIR@@/install.sh"`, or with the TUI plugin installed
-  `herdr plugin action invoke herdr-plugins.install`. The path is the script's own directory, a clone of
-  `ablinovsibset-spec/herdr-plugins` or the installed plugin directory; after a plugin update or reinstall
+  `herdr plugin action invoke files-drag.install`. The path is the script's own directory: the `files-drag`
+  folder of a clone of `ablinovsibset-spec/herdr-plugins`, or the installed plugin directory; after a plugin update or reinstall
   it may change (`herdr plugin list`).
 - Refresh after a Herdr update (re-creates `mods/my-files` from the current stock mod and re-applies
   the line; the previous clone is kept as `mods-old/my-files.old-<time>`; `layouts/my-layout.json`
-  is not touched): `bash "@@SCRIPT_DIR@@/install.sh" refresh`, or `herdr plugin action invoke herdr-plugins.refresh`.
+  is not touched): `bash "@@SCRIPT_DIR@@/install.sh" refresh`, or `herdr plugin action invoke files-drag.refresh`.
 - If the script says the anchor was not found, Herdr's stock mod or layout changed: the script needs
   a new anchor. Do not patch stock files (Herdr rewrites them on every start).
 - Rollback: `herdr-app do layout.switch '{"name":"main"}'` (or Herdr's `ctrl-alt-shift-escape`),
   then delete `mods/my-files` and `layouts/my-layout.json` if they are not wanted, and this block.
-<!-- herdr-plugins:files-drag end -->
+<!-- files-drag end -->
 NOTE
   } >> "$NOTES_FILE" || fail "could not append the note to $NOTES_FILE"
   echo "appended the note to $NOTES_FILE"

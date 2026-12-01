@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test runner for install.sh. Pure bash, no dependencies; works on macOS /bin/bash 3.2.
-# Usage: bash tests/run.sh [name-filter]
+# Usage: bash tests/run.sh [name-filter]   (from the plugin's folder; any other cwd works too)
 # Prints one line per test; exits non-zero if any test fails (the temp dir of a failed test is kept).
 set -u
 

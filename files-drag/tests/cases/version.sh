@@ -18,7 +18,7 @@ assert_stale_clone_reported() {
   assert_out "0.1.18"
   assert_out "my-layout.json"
   assert_out "layout.clone"
-  assert_out "bash \"$REPO_DIR/install.sh\" install" # the re-clone instruction names the script by its own location
+  assert_out "bash \"$PLUGIN_DIR/install.sh\" install" # the re-clone instruction names the script by its own location
   assert_no_placeholder_path "$OUT"
   assert_missing "$HERDR_APP_HOME/layouts/my-layout.json.old-"* # advice only: nothing is re-cloned behind the user's back
 }
