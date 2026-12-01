@@ -23,11 +23,11 @@ STASHED_CLONE=""     # refresh: where the previous status-bar clone was moved to
 PATCHED_CLONE=0      # this run replaced the clone's main.js (backup: $WORK_DIR/clone-main.js.bak)
 HELPERS_BEFORE=""    # this run wrote the clone's helper files: "name=present|absent ..." for each
 PATCHED_LAYOUT=0     # this run replaced layouts/my-layout.json (backup: $WORK_DIR/my-layout.json.bak)
-BRANCHES_ASIDE=""    # install/refresh: where a previous mods/branches was moved to before the new one
-CREATED_BRANCHES=0   # ... or 1 when there was none (the folder is new)
+BRANCHES_ASIDE=""    # a previous mods/branches this run moved aside (to be deleted once the run succeeds)
+CREATED_BRANCHES=0   # this run put mods/branches where there was none
 PATCHED_KEYS=0       # this run replaced keys.json (backup: $WORK_DIR/keys.json.bak)
 NOTE_CHANGED=0       # this run appended the note to AGENTS.local.md, or uninstall removed the block
-NOTE_BACKUP=""       # ... the file as it was before ("" NOTE_CHANGED aside: it did not exist)
+NOTE_BACKUP=""       # the notes file as it was before that ("" while NOTE_CHANGED is 1: it did not exist)
 REMOVED_LAYOUT_REF=0 # uninstall: this run returned the status block to workspace-status (backup as above)
 REMOVED_KEYS=0       # uninstall: this run removed the binding from keys.json (backup as above)
 CLONE_ASIDE=""       # uninstall: where mods/my-workspace-status was moved to
@@ -57,7 +57,8 @@ restore_file() {
   echo "rollback: could not restore $2, the backup is kept at $1" >&2
 }
 
-# rollback: best-effort restore of everything this run changed; never fails itself.
+# rollback: best-effort restore of everything this run changed; never fails itself. The shown layout
+# goes back first, so nothing on screen refers to a mod that is about to disappear.
 rollback() {
   local item name state
   if [ $((CREATED_CLONE + CREATED_LAYOUT + PATCHED_CLONE + PATCHED_LAYOUT + CREATED_BRANCHES + SHOWN_CHANGED + PATCHED_KEYS + REMOVED_LAYOUT_REF + REMOVED_KEYS + NOTE_CHANGED)) -eq 0 ] \
@@ -85,7 +86,7 @@ rollback() {
   if [ -n "$CLONE_ASIDE" ]; then
     rm -rf "$CLONE_DIR"
     mv "$CLONE_ASIDE" "$CLONE_DIR" || echo "rollback: the status-bar clone is kept at $CLONE_ASIDE; move it back to $CLONE_DIR" >&2
-  elif [ "$STASHED_CLONE" != "" ]; then
+  elif [ -n "$STASHED_CLONE" ]; then
     rm -rf "$CLONE_DIR"
     mv "$STASHED_CLONE" "$CLONE_DIR" || echo "rollback: the previous status-bar clone is kept at $STASHED_CLONE; move it back to $CLONE_DIR" >&2
   elif [ "$CREATED_CLONE" = 1 ]; then
@@ -113,7 +114,7 @@ rollback() {
     mv "$BRANCHES_ASIDE" "$BRANCHES_DIR" || echo "rollback: the previous branches mod is kept at $BRANCHES_ASIDE; move it back to $BRANCHES_DIR" >&2
   fi
   if [ "$CREATED_LAYOUT" = 1 ]; then
-    rm -rf "$CLONE_LAYOUT"
+    rm -f "$CLONE_LAYOUT"
   elif [ "$PATCHED_LAYOUT$REMOVED_LAYOUT_REF" != "00" ]; then
     restore_file "$WORK_DIR/my-layout.json.bak" "$CLONE_LAYOUT"
   fi
@@ -127,8 +128,7 @@ forget_changes() {
   rm -rf "$BRANCHES_ASIDE" "$CLONE_ASIDE" 2>/dev/null
   CREATED_CLONE=0 CREATED_LAYOUT=0 STASHED_CLONE="" PATCHED_CLONE=0 HELPERS_BEFORE="" PATCHED_LAYOUT=0
   BRANCHES_ASIDE="" CREATED_BRANCHES=0 PATCHED_KEYS=0 REMOVED_LAYOUT_REF=0 REMOVED_KEYS=0 CLONE_ASIDE=""
-  NOTE_CHANGED=0 NOTE_BACKUP=""
-  TEMP_FILE="" SHOWN_CHANGED=0
+  TEMP_FILE="" TEMP_DIR="" SHOWN_CHANGED=0
 }
 
 # fail MESSAGE...: report and exit 1, after restoring everything this run had changed.
@@ -193,8 +193,7 @@ command -v herdr-app > /dev/null 2>&1 || fail "herdr-app is not on PATH: install
 
 # --- What gets patched -------------------------------------------------------------------------
 
-STOCK_MOD_DIR="$HERDR_HOME/mods/workspace-status"
-STOCK_MOD_JS="$STOCK_MOD_DIR/main.js"
+STOCK_MOD_JS="$HERDR_HOME/mods/workspace-status/main.js"
 STOCK_LAYOUT="$HERDR_HOME/layouts/main.json"
 CLONE_MOD_NAME=my-workspace-status
 CLONE_DIR="$HERDR_HOME/mods/$CLONE_MOD_NAME"
@@ -210,26 +209,12 @@ OLD_MODS_DIR="$HERDR_HOME/mods-old"
 
 # The plugin's own files: the branches mod (copied whole) and the helpers the status-bar clone imports.
 PLUGIN_BRANCHES_DIR="$SCRIPT_DIR/mods/branches"
-PLUGIN_STATUS_DIR="$SCRIPT_DIR/mods/my-workspace-status"
-PLUGIN_LABEL="$PLUGIN_STATUS_DIR/branch-label.js"
+PLUGIN_LABEL="$SCRIPT_DIR/mods/my-workspace-status/branch-label.js"
 PLUGIN_LOGIC="$PLUGIN_BRANCHES_DIR/logic.js"
 PLUGIN_REPO="$PLUGIN_BRANCHES_DIR/repo.js"
 BRANCHES_FILES="mod.json main.js logic.js repo.js"
 CLONE_HELPERS="branch-label.js logic.js repo.js"
 REFERENCE_CLONE_JS="$SCRIPT_DIR/reference/my-workspace-status.main.js"
-
-# Scratch space for Herdr output, patched files and backups: outside the Herdr home, which Herdr watches.
-WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-branch-switch.XXXXXX") || fail "cannot create a temporary directory"
-trap '[ "$KEEP_WORK_DIR" = 1 ] || rm -rf "$WORK_DIR"' EXIT
-# An interrupt (Ctrl-C, SIGTERM, a closed terminal) rolls back like a failure: Herdr keeps the last working version.
-trap 'fail "interrupted, rolling back"' INT TERM HUP
-
-# The plugin folder must be whole: its files are what gets installed.
-for f in $BRANCHES_FILES; do
-  [ -f "$PLUGIN_BRANCHES_DIR/$f" ] || fail "the plugin's file mods/$BRANCHES_NAME/$f is missing: the plugin folder is incomplete, re-install it"
-done
-[ -f "$PLUGIN_LABEL" ] || fail "the plugin's file mods/$CLONE_MOD_NAME/branch-label.js is missing: the plugin folder is incomplete, re-install it"
-[ -f "$REFERENCE_CLONE_JS" ] || fail "the plugin's file reference/my-workspace-status.main.js is missing: the plugin folder is incomplete, re-install it"
 
 # The status-bar edit: three whole-line anchors of the stock workspace-status/main.js (l.3, l.17, l.25 on
 # 0.1.18), each occurring exactly once. The clone gains an import, an init/close pair that creates the
@@ -248,9 +233,7 @@ export MOD_INSERT_INIT='  init(_props, cx) {
   }
 
 '
-export MOD_INIT_LINE='  init(_props, cx) {'
 export MOD_CREATE_LINE='    this.branchLabel = new BranchLabel(cx);'
-export MOD_CLOSE_LINE='  close(cx) {'
 export MOD_STOP_LINE='    this.branchLabel?.stop();'
 export MOD_REPLACEMENT_LABEL='      .children(this.branchLabel.render(space, label, t))'
 # The status block of the stock main layout (and of a clone of it) keeps its id ("status") and only
@@ -266,6 +249,19 @@ export KEYS_KEY='"cmd-shift-g"'
 export KEYS_ENTRY="\"cmd-shift-g\": \"$KEYS_ACTION_NAME\""
 export NOTE_START='<!-- branch-switch start -->'
 export NOTE_END='<!-- branch-switch end -->'
+
+# Scratch space for Herdr output, patched files and backups: outside the Herdr home, which Herdr watches.
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-branch-switch.XXXXXX") || fail "cannot create a temporary directory"
+trap '[ "$KEEP_WORK_DIR" = 1 ] || rm -rf "$WORK_DIR"' EXIT
+# An interrupt (Ctrl-C, SIGTERM, a closed terminal) rolls back like a failure: Herdr keeps the last working version.
+trap 'fail "interrupted, rolling back"' INT TERM HUP
+
+# The plugin folder must be whole: its files are what gets installed.
+for f in $BRANCHES_FILES; do
+  [ -f "$PLUGIN_BRANCHES_DIR/$f" ] || fail "the plugin's file mods/$BRANCHES_NAME/$f is missing: the plugin folder is incomplete, re-install it"
+done
+[ -f "$PLUGIN_LABEL" ] || fail "the plugin's file mods/$CLONE_MOD_NAME/branch-label.js is missing: the plugin folder is incomplete, re-install it"
+[ -f "$REFERENCE_CLONE_JS" ] || fail "the plugin's file reference/my-workspace-status.main.js is missing: the plugin folder is incomplete, re-install it"
 
 # --- Herdr's CLI -------------------------------------------------------------------------------
 
@@ -308,7 +304,7 @@ herdr_clone() {
 check_mod() {
   run_herdr check "$1"
   cat "$WORK_DIR/out"
-  [ "$HERDR_RC" -eq 0 ] || fail "Herdr's check of $1 failed (herdr-app check exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err"). To rebuild the status-bar clone from the current stock mod: bash \"$SCRIPT_DIR/install.sh\" refresh"
+  [ "$HERDR_RC" -eq 0 ] || fail "Herdr's check of $1 failed (herdr-app check exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err"). To rebuild both mods from the current stock mod and this plugin: bash \"$SCRIPT_DIR/install.sh\" refresh"
 }
 
 # show_status: print Herdr's status; a failing status is a failing run.
@@ -316,6 +312,88 @@ show_status() {
   herdr_status
   [ "$HERDR_RC" -eq 0 ] || fail "Herdr's status failed (herdr-app status exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err")"
   cat "$WORK_DIR/out"
+}
+
+# --- Herdr's view ------------------------------------------------------------------------------
+
+# pre_flight: Herdr's clone and switch commands talk to its window; refuse before touching anything
+# when there is none. Also remembers the layout shown before this run (for a rollback).
+pre_flight() {
+  herdr_status
+  [ "$HERDR_RC" -eq 0 ] || fail "cannot talk to Herdr (herdr-app status exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err")"
+  SHOWN_BEFORE=$(layout_in_status "$WORK_DIR/out")
+}
+
+# layout_in_status FILE: the value of "layout" in a `herdr-app status` output file (pretty or compact JSON).
+layout_in_status() {
+  grep -oE '"layout":[[:space:]]*"[^"]*"' "$1" 2>/dev/null | head -n 1 | sed -E 's/^"layout":[[:space:]]*"([^"]*)"$/\1/'
+}
+
+# ensure_layout_shown: this run created or patched something, so Herdr must show the layout clone.
+# layout.clone already switches; anything else needs layout.switch.
+ensure_layout_shown() {
+  herdr_status
+  [ "$HERDR_RC" -eq 0 ] || fail "cannot tell which layout Herdr shows (herdr-app status exited $HERDR_RC): $(oneline "$WORK_DIR/err")"
+  [ "$(layout_in_status "$WORK_DIR/out")" = "$CLONE_LAYOUT_NAME" ] && return 0
+  SHOWN_CHANGED=1
+  herdr_do layout.switch "{\"name\":\"$CLONE_LAYOUT_NAME\"}"
+  [ "$HERDR_RC" -eq 0 ] || fail "Herdr could not show layout $CLONE_LAYOUT_NAME (herdr-app do layout.switch exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err")"
+  echo "layout $CLONE_LAYOUT_NAME is now shown"
+}
+
+# recorded_version FILE: the Herdr version a clone was made from (cloned_from.version). Read without
+# jq; works for pretty-printed and single-line JSON: the first "version" after the first "cloned_from"
+# (on that line only the text from "cloned_from" on counts, another "version" may precede it).
+recorded_version() {
+  awk '
+    {
+      if (!seen) {
+        i = index($0, "\"cloned_from\"")
+        if (!i) next
+        seen = 1
+        rest = substr($0, i)
+      } else rest = $0
+      j = index(rest, "\"version\"")
+      if (!j) next
+      rest = substr(rest, j + length("\"version\""))
+      sub(/^[^:]*:/, "", rest)
+      sub(/[ \t]*[},].*$/, "", rest)
+      gsub(/[ \t"]/, "", rest)
+      print rest
+      exit
+    }' "$1" 2>/dev/null
+}
+
+# version_check: the layout clone was made from the stock layout of some Herdr version. Herdr never
+# updates clones, so after an update the clone may lack what the stock layout gained: say how to
+# re-clone it. Nothing is re-cloned here (manual layout edits must survive).
+version_check() {
+  local recorded current
+  [ -f "$CLONE_LAYOUT" ] || return 0
+  recorded=$(recorded_version "$CLONE_LAYOUT")
+  if [ -z "$recorded" ]; then
+    echo "note: cannot read cloned_from.version in $CLONE_LAYOUT, the layout clone version check is skipped"
+    return 0
+  fi
+  run_herdr --version
+  current=$(head -n 1 "$WORK_DIR/out")
+  if [ "$HERDR_RC" -ne 0 ] || [ -z "$current" ]; then
+    echo "note: Herdr's version is unavailable (herdr-app --version exited $HERDR_RC), the layout clone version check is skipped"
+    return 0
+  fi
+  current=${current#herdr-app }
+  [ "$current" = "$recorded" ] && return 0
+  cat <<EOF
+note: Herdr $current is running, but $CLONE_LAYOUT was cloned from Herdr $recorded.
+      The stock layout may have changed since. To re-clone it (manual edits of my-layout are not
+      kept; copy them over afterwards):
+        herdr-app do layout.switch '{"name":"main"}'
+        mv "$CLONE_LAYOUT" "$CLONE_LAYOUT.old-\$(date +%Y%m%d-%H%M%S)"
+        bash "$SCRIPT_DIR/install.sh" install
+      (install clones main as my-layout again, re-applies the status-bar edit and shows it; the
+        edit of files-drag, if it is installed, needs its own install afterwards. Or, by hand:
+        herdr-app do layout.clone '{"name":"main","as":"my-layout"}' once the old clone is gone, then re-run install.)
+EOF
 }
 
 # --- The edits ---------------------------------------------------------------------------------
@@ -336,28 +414,29 @@ count_whole_lines() {
   printf '%s\n' "${n:-0}"
 }
 
-# require_anchor TEXT FILE: TEXT must be on exactly one line of FILE, or the script refuses.
+# require_anchor COUNT TEXT FILE: COUNT (count_lines_with or count_whole_lines) must find TEXT on
+# exactly one line of FILE, or the script refuses.
 require_anchor() {
   local n
-  [ -f "$2" ] || fail "$2 not found: it is the stock file this script patches a clone of"
-  n=$(count_lines_with "$1" "$2")
+  [ -f "$3" ] || fail "$3 not found: it is the stock file this script patches a clone of"
+  n=$("$1" "$2" "$3")
   if [ "$n" -eq 0 ]; then
-    fail "anchor not found in $2 ($1): Herdr's stock file changed, this script needs a new anchor. Nothing was patched"
+    fail "anchor not found in $3 ($2): Herdr's stock file changed, this script needs a new anchor. Nothing was patched"
   elif [ "$n" -ne 1 ]; then
-    fail "anchor found $n times in $2 ($1): refusing to patch, the edit would not be unique. Nothing was patched"
+    fail "anchor found $n times in $3 ($2): refusing to patch, the edit would not be unique. Nothing was patched"
   fi
 }
 
-# require_line LINE FILE: the same for a whole line (the status-bar edit's anchors are whole lines).
-require_line() {
-  local n
-  [ -f "$2" ] || fail "$2 not found: it is the stock file this script patches a clone of"
-  n=$(count_whole_lines "$1" "$2")
-  if [ "$n" -eq 0 ]; then
-    fail "anchor not found in $2 ($1): Herdr's stock file changed, this script needs a new anchor. Nothing was patched"
-  elif [ "$n" -ne 1 ]; then
-    fail "anchor found $n times in $2 ($1): refusing to patch, the edit would not be unique. Nothing was patched"
-  fi
+# require_line LINE FILE / require_text TEXT FILE: the same for a whole line (the status-bar edit's
+# anchors) or for a string anywhere on a line (the layout edit's).
+require_line() { require_anchor count_whole_lines "$1" "$2"; }
+require_text() { require_anchor count_lines_with "$1" "$2"; }
+
+# require_mod_anchors FILE: the stock status-bar mod (or a clone of it) has all three anchors, once each.
+require_mod_anchors() {
+  require_line "$MOD_ANCHOR_IMPORT" "$1"
+  require_line "$MOD_ANCHOR_RENDER" "$1"
+  require_line "$MOD_ANCHOR_LABEL" "$1"
 }
 
 # clone_js_state FILE: stock, patched or other, by whole lines of a status-bar clone's main.js.
@@ -389,8 +468,25 @@ patch_mod() {
   ' "$1" > "$2"
 }
 
+# compute_patched_clone SRC: the edit of SRC (a stock status-bar main.js) in $WORK_DIR/clone-main.js,
+# verified. On Herdr 0.1.18 the result is known byte for byte; a later stock mod gets the same edits.
+compute_patched_clone() {
+  require_mod_anchors "$1"
+  patch_mod "$1" "$WORK_DIR/clone-main.js" || fail "could not compute the patched status-bar clone"
+  [ "$(count_whole_lines "$MOD_ANCHOR_LABEL" "$WORK_DIR/clone-main.js")" -eq 0 ] || fail "internal error: the stock branch label is still in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_REPLACEMENT_LABEL" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the branch label's elements are not unique in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the helper import is not unique in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_CREATE_LINE" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the label's init line is not unique in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_STOP_LINE" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the label's close line is not unique in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_ANCHOR_IMPORT" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the stock herdr import is not unique in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_ANCHOR_RENDER" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: render() is not unique in the patched clone, nothing was written"
+  if ! cmp -s "$WORK_DIR/clone-main.js" "$REFERENCE_CLONE_JS"; then
+    echo "note: the stock $CLONE_MOD_NAME mod is not Herdr 0.1.18's; the edit was applied to the current one"
+  fi
+}
+
 # patch_layout SRC DST: DST is SRC with the status block's "mod" pointed at the clone (install), or
-# back at the stock mod (uninstall): every line containing FROM gets it replaced by TO.
+# back at the stock mod (uninstall): every line containing LAYOUT_FROM gets it replaced by LAYOUT_TO.
 patch_layout() {
   awk '{
     i = index($0, ENVIRON["LAYOUT_FROM"])
@@ -399,21 +495,12 @@ patch_layout() {
   }' "$1" > "$2"
 }
 
-# verify_patched_clone FILE: the computed edit is exactly what was intended.
-verify_patched_clone() {
-  [ "$(count_whole_lines "$MOD_ANCHOR_LABEL" "$1")" -eq 0 ] || fail "internal error: the stock branch label is still in the patched clone, nothing was written"
-  [ "$(count_whole_lines "$MOD_REPLACEMENT_LABEL" "$1")" -eq 1 ] || fail "internal error: the branch label's elements are not unique in the patched clone, nothing was written"
-  [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$1")" -eq 1 ] || fail "internal error: the helper import is not unique in the patched clone, nothing was written"
-  [ "$(count_whole_lines "$MOD_CREATE_LINE" "$1")" -eq 1 ] || fail "internal error: the label's init line is not unique in the patched clone, nothing was written"
-  [ "$(count_whole_lines "$MOD_STOP_LINE" "$1")" -eq 1 ] || fail "internal error: the label's close line is not unique in the patched clone, nothing was written"
-  [ "$(count_whole_lines "$MOD_ANCHOR_IMPORT" "$1")" -eq 1 ] || fail "internal error: the stock herdr import is not unique in the patched clone, nothing was written"
-  [ "$(count_whole_lines "$MOD_ANCHOR_RENDER" "$1")" -eq 1 ] || fail "internal error: render() is not unique in the patched clone, nothing was written"
-}
-
-# verify_patched_layout FILE: the computed layout edit is exactly what was intended.
-verify_patched_layout() {
-  [ "$(count_lines_with "$LAYOUT_FROM" "$1")" -eq 0 ] || fail "internal error: $LAYOUT_FROM is still in the patched layout, nothing was written"
-  [ "$(count_lines_with "$LAYOUT_TO" "$1")" -eq 1 ] || fail "internal error: $LAYOUT_TO is not unique in the patched layout, nothing was written"
+# compute_patched_layout SRC: the layout edit of SRC in $WORK_DIR/my-layout.json, verified.
+compute_patched_layout() {
+  require_text "$LAYOUT_FROM" "$1"
+  patch_layout "$1" "$WORK_DIR/my-layout.json" || fail "could not compute the patched layout"
+  [ "$(count_lines_with "$LAYOUT_FROM" "$WORK_DIR/my-layout.json")" -eq 0 ] || fail "internal error: $LAYOUT_FROM is still in the patched layout, nothing was written"
+  [ "$(count_lines_with "$LAYOUT_TO" "$WORK_DIR/my-layout.json")" -eq 1 ] || fail "internal error: $LAYOUT_TO is not unique in the patched layout, nothing was written"
 }
 
 # --- keys.json ---------------------------------------------------------------------------------
@@ -423,6 +510,10 @@ verify_patched_layout() {
 
 # count_chars FILE CHAR: how many times CHAR occurs in FILE.
 count_chars() { tr -dc "$2" < "$1" 2>/dev/null | wc -c | tr -d ' '; }
+
+# line_count FILE: the number of lines of FILE (its newlines; a last line without one still counts
+# as a line for awk, which is why the keys edits compare newline counts on both sides).
+line_count() { wc -l < "$1" | tr -d ' '; }
 
 # keys_key_action FILE: the action "cmd-shift-g" is bound to in FILE, when the chord is bound anywhere
 # (every section counts: a terminal binding shadows the global one); nothing when it is free. The string
@@ -489,12 +580,9 @@ patch_keys_add() {
     END { if (inside && held_valid) out(held) }' "$1" > "$2"
 }
 
-# same_ending SRC DST: DST was written line by line without a final newline; give it one when SRC has one.
-same_ending() { [ -n "$(tail -c 1 "$1")" ] || printf '\n' >> "$2"; }
-
 # patch_keys_remove SRC DST: DST is SRC without every line whose value is "mod.open:branches" (the chord
 # may differ), comma-safe: when the removed line was the last entry of its section, the new last entry
-# loses the comma it no longer needs. Written like patch_keys_add, final newline included.
+# loses the comma it no longer needs. Written like patch_keys_add.
 patch_keys_remove() {
   awk '
     function out(s) { if (n++) printf "\n"; printf "%s", s }
@@ -511,31 +599,49 @@ patch_keys_remove() {
     END { if (held_valid) out(held) }' "$1" > "$2"
 }
 
-# verify_keys_remove SRC DST: the computed file has no binding to branches left, as many lines as SRC
-# minus the removed ones, and braces and brackets as before.
-verify_keys_remove() {
-  local removed
-  removed=$(grep -cE "^[[:space:]]*\"[^\"]*\"[[:space:]]*:[[:space:]]*\"mod\.open:branches\"[[:space:]]*,?[[:space:]]*$" "$1") || true
-  [ "${removed:-0}" -ge 1 ] || fail "internal error: no binding to branches was found to remove, nothing was written"
-  [ "$(count_lines_with "\"$KEYS_ACTION_NAME\"" "$2")" -eq 0 ] || fail "internal error: a binding to branches is still in the computed keys.json, nothing was written"
-  [ "$(wc -l < "$2" | tr -d ' ')" -eq $(( $(wc -l < "$1" | tr -d ' ') - removed )) ] || fail "internal error: the computed keys.json has an unexpected number of lines, nothing was written"
+# same_ending SRC DST: DST was written line by line without a final newline; give it one when SRC has one.
+same_ending() { [ -n "$(tail -c 1 "$1")" ] || printf '\n' >> "$2"; }
+
+# verify_keys_shape SRC DST LINES: the computed keys.json has LINES more lines than SRC (negative when
+# bindings were removed), every brace and bracket of SRC exactly as often, and pairs still balanced.
+verify_keys_shape() {
+  [ "$(line_count "$2")" -eq $(( $(line_count "$1") + $3 )) ] || fail "internal error: the computed keys.json has an unexpected number of lines, nothing was written"
   [ "$(count_chars "$2" '{')" -eq "$(count_chars "$1" '{')" ] || fail "internal error: the computed keys.json has an unexpected number of braces, nothing was written"
   [ "$(count_chars "$2" '}')" -eq "$(count_chars "$1" '}')" ] || fail "internal error: the computed keys.json has an unexpected number of braces, nothing was written"
   [ "$(count_chars "$2" '[')" -eq "$(count_chars "$1" '[')" ] || fail "internal error: the computed keys.json has an unexpected number of brackets, nothing was written"
   [ "$(count_chars "$2" ']')" -eq "$(count_chars "$1" ']')" ] || fail "internal error: the computed keys.json has an unexpected number of brackets, nothing was written"
+  [ "$(count_chars "$2" '{')" -eq "$(count_chars "$2" '}')" ] || fail "internal error: the computed keys.json has unbalanced braces, nothing was written"
+  [ "$(count_chars "$2" '[')" -eq "$(count_chars "$2" ']')" ] || fail "internal error: the computed keys.json has unbalanced brackets, nothing was written"
 }
 
-# verify_keys_add SRC DST LINES: the computed binding is exactly what was intended: the entry once,
-# LINES more lines than before (1, or 2 when an empty object is opened up), the same braces as before
-# (opening {} up adds lines, not braces), and brackets and braces balanced as before.
-verify_keys_add() {
-  [ "$(count_lines_with "$KEYS_ENTRY" "$2")" -eq 1 ] || fail "internal error: the hotkey is not in the computed keys.json exactly once, nothing was written"
-  [ "$(count_lines_with "$KEYS_KEY" "$1")" -eq 0 ] || fail "internal error: the chord was already bound, nothing was written"
-  [ "$(wc -l < "$2" | tr -d ' ')" -eq $(( $(wc -l < "$1" | tr -d ' ') + $3 )) ] || fail "internal error: the computed keys.json has an unexpected number of lines, nothing was written"
-  [ "$(count_chars "$2" '{')" -eq "$(count_chars "$1" '{')" ] || fail "internal error: the computed keys.json has an unexpected number of braces, nothing was written"
-  [ "$(count_chars "$2" '}')" -eq "$(count_chars "$2" '{')" ] || fail "internal error: the computed keys.json has unbalanced braces, nothing was written"
-  [ "$(count_chars "$2" '[')" -eq "$(count_chars "$1" '[')" ] || fail "internal error: the computed keys.json has an unexpected number of brackets, nothing was written"
-  [ "$(count_chars "$2" ']')" -eq "$(count_chars "$2" '[')" ] || fail "internal error: the computed keys.json has unbalanced brackets, nothing was written"
+# stage_keys: compute the keys.json with the hotkey in $WORK_DIR/keys.json (the chord is free) and
+# verify it. Returns 1, saying why, when keys.json is not in the shape this script edits.
+stage_keys() {
+  local open form lines
+  open=$(keys_global_open "$KEYS_FILE")
+  if [ -z "$open" ]; then
+    echo "cannot find the \"global\" section of $KEYS_FILE as Herdr writes it; the hotkey is skipped. Add $KEYS_ENTRY to it yourself"
+    return 1
+  fi
+  form=${open#* }
+  case "$form" in multi) lines=1 ;; empty) lines=2 ;; esac # "global": {} becomes three lines
+  patch_keys_add "$KEYS_FILE" "$WORK_DIR/keys.json" "${open%% *}" "$form" || fail "could not compute the keys.json with the hotkey"
+  same_ending "$KEYS_FILE" "$WORK_DIR/keys.json"
+  [ "$(count_lines_with "$KEYS_ENTRY" "$WORK_DIR/keys.json")" -eq 1 ] || fail "internal error: the hotkey is not in the computed keys.json exactly once, nothing was written"
+  [ "$(count_lines_with "$KEYS_KEY" "$KEYS_FILE")" -eq 0 ] || fail "internal error: the chord was already bound, nothing was written"
+  verify_keys_shape "$KEYS_FILE" "$WORK_DIR/keys.json" "$lines"
+  return 0
+}
+
+# stage_keys_removal: the opposite, for uninstall: every binding to branches goes.
+stage_keys_removal() {
+  local removed
+  removed=$(grep -cE "^[[:space:]]*\"[^\"]*\"[[:space:]]*:[[:space:]]*\"mod\.open:branches\"[[:space:]]*,?[[:space:]]*$" "$KEYS_FILE") || true
+  [ "${removed:-0}" -ge 1 ] || fail "internal error: no binding to branches was found to remove, nothing was written"
+  patch_keys_remove "$KEYS_FILE" "$WORK_DIR/keys.json" || fail "could not compute the keys.json without the hotkey"
+  same_ending "$KEYS_FILE" "$WORK_DIR/keys.json"
+  [ "$(count_lines_with "\"$KEYS_ACTION_NAME\"" "$WORK_DIR/keys.json")" -eq 0 ] || fail "internal error: a binding to branches is still in the computed keys.json, nothing was written"
+  verify_keys_shape "$KEYS_FILE" "$WORK_DIR/keys.json" "$((0 - removed))"
 }
 
 # keys_rejected: after the hotkey was written, Herdr (which reads keys.json live) had its chance to
@@ -548,51 +654,12 @@ keys_rejected() {
   [ "$KEYS_ERROR_BEFORE" = absent ] || [ "$now" != "$KEYS_ERROR_BEFORE" ] || [ "$KEYS_ERROR_FILE" -nt "$WORK_DIR/keys-before" ]
 }
 
-# stage_keys: compute the keys.json with the hotkey in $WORK_DIR/keys.json (the chord is free).
-stage_keys() {
-  local open KEYS_LINES_ADDED
-  open=$(keys_global_open "$KEYS_FILE")
-  if [ -z "$open" ]; then
-    echo "cannot find the \"global\" section of $KEYS_FILE as Herdr writes it; the hotkey is skipped. Add $KEYS_ENTRY to it yourself"
-    return 1
-  fi
-  KEYS_OPEN_LINE=${open%% *}
-  KEYS_FORM=${open#* }
-  case "$KEYS_FORM" in
-    multi) KEYS_LINES_ADDED=1 ;;
-    empty) KEYS_LINES_ADDED=2 ;; # "global": {} becomes three lines
-  esac
-  patch_keys_add "$KEYS_FILE" "$WORK_DIR/keys.json" "$KEYS_OPEN_LINE" "$KEYS_FORM" || fail "could not compute the keys.json with the hotkey"
-  same_ending "$KEYS_FILE" "$WORK_DIR/keys.json"
-  verify_keys_add "$KEYS_FILE" "$WORK_DIR/keys.json" "$KEYS_LINES_ADDED"
-  return 0
-}
-
-# --- Herdr's view ------------------------------------------------------------------------------
-
-# pre_flight: Herdr's clone and switch commands talk to its window; refuse before touching anything
-# when there is none. Also remembers the layout shown before this run (for a rollback).
-pre_flight() {
-  herdr_status
-  [ "$HERDR_RC" -eq 0 ] || fail "cannot talk to Herdr (herdr-app status exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err")"
-  SHOWN_BEFORE=$(layout_in_status "$WORK_DIR/out")
-}
-
-# layout_in_status FILE: the value of "layout" in a `herdr-app status` output file (pretty or compact JSON).
-layout_in_status() {
-  grep -oE '"layout":[[:space:]]*"[^"]*"' "$1" 2>/dev/null | head -n 1 | sed -E 's/^"layout":[[:space:]]*"([^"]*)"$/\1/'
-}
-
-# ensure_layout_shown: this run created or patched something, so Herdr must show the layout clone.
-# layout.clone already switches; anything else needs layout.switch.
-ensure_layout_shown() {
-  herdr_status
-  [ "$HERDR_RC" -eq 0 ] || fail "cannot tell which layout Herdr shows (herdr-app status exited $HERDR_RC): $(oneline "$WORK_DIR/err")"
-  [ "$(layout_in_status "$WORK_DIR/out")" = "$CLONE_LAYOUT_NAME" ] && return 0
-  SHOWN_CHANGED=1
-  herdr_do layout.switch "{\"name\":\"$CLONE_LAYOUT_NAME\"}"
-  [ "$HERDR_RC" -eq 0 ] || fail "Herdr could not show layout $CLONE_LAYOUT_NAME (herdr-app do layout.switch exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err")"
-  echo "layout $CLONE_LAYOUT_NAME is now shown"
+# keys_taken_message: what to tell when cmd-shift-g is bound, but not to branches.
+keys_taken_message() {
+  local action
+  action=$(keys_key_action "$KEYS_FILE")
+  [ -n "$action" ] && [ "$action" != "$KEYS_ACTION_NAME" ] || return 0
+  echo "cmd-shift-g is bound to $action, not to branches: left alone"
 }
 
 # --- The pieces of an install ------------------------------------------------------------------
@@ -607,8 +674,18 @@ plugin_helper() {
   esac
 }
 
-# clone_needs_js: true when the status-bar clone is missing or still the stock mod.
-clone_js_needed() { [ ! -f "$CLONE_JS" ] || [ "$(clone_js_state "$CLONE_JS")" = stock ]; }
+# clone_js_needs_patch: true when the status-bar clone's main.js is missing or still the stock mod.
+clone_js_needs_patch() { [ ! -f "$CLONE_JS" ] || [ "$(clone_js_state "$CLONE_JS")" = stock ]; }
+
+# helpers_needed: true when the clone is missing or one of its helper files is missing or differs.
+helpers_needed() {
+  local h
+  [ -d "$CLONE_DIR" ] || return 0
+  for h in $CLONE_HELPERS; do
+    cmp -s "$CLONE_DIR/$h" "$(plugin_helper "$h")" || return 0
+  done
+  return 1
+}
 
 # branches_ok: true when mods/branches holds the plugin's four files, byte for byte (nothing else in
 # the folder counts: Herdr writes jsconfig.json and gpui-kit.d.ts there on the first load).
@@ -621,17 +698,36 @@ branches_ok() {
   return 0
 }
 
-# helpers_needed: true when one of the clone's helper files is missing or differs from the plugin's.
-helpers_needed() {
-  local h
-  for h in $CLONE_HELPERS; do
-    cmp -s "$CLONE_DIR/$h" "$(plugin_helper "$h")" || return 0
-  done
-  return 1
-}
-
 # layout_patched: true when the status block of my-layout points at the clone.
 layout_patched() { [ -f "$CLONE_LAYOUT" ] && [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$CLONE_LAYOUT")" -eq 1 ]; }
+
+# stage_helpers: for every helper file of the clone that differs from the plugin's, keep a copy of what
+# is there (a clone that existed before this run; a fresh one is covered by CREATED_CLONE) and stage
+# the plugin's file in $WORK_DIR.
+stage_helpers() {
+  local helper
+  for helper in $CLONE_HELPERS; do
+    cmp -s "$CLONE_DIR/$helper" "$(plugin_helper "$helper")" && continue
+    if [ "$CREATED_CLONE" != 1 ]; then
+      if [ -f "$CLONE_DIR/$helper" ]; then
+        cp "$CLONE_DIR/$helper" "$WORK_DIR/clone-$helper.bak" || fail "could not back up $CLONE_DIR/$helper"
+        HELPERS_BEFORE="$HELPERS_BEFORE$helper=present "
+      else
+        HELPERS_BEFORE="$HELPERS_BEFORE$helper=absent "
+      fi
+    fi
+    cp "$(plugin_helper "$helper")" "$WORK_DIR/clone-$helper" || fail "could not stage $helper"
+  done
+}
+
+# write_helpers: put the staged helper files into the clone, each through its own hidden temporary file.
+write_helpers() {
+  local helper
+  for helper in $CLONE_HELPERS; do
+    [ -f "$WORK_DIR/clone-$helper" ] || continue
+    replace_file "$WORK_DIR/clone-$helper" "$CLONE_DIR/$helper" || fail "could not write $CLONE_DIR/$helper"
+  done
+}
 
 # stage_branches: assemble the branches mod in $WORK_DIR/branches from the plugin's files, plus whatever
 # else lies in an installed mods/branches (Herdr's jsconfig.json and gpui-kit.d.ts, which are left alone).
@@ -668,186 +764,6 @@ place_branches() {
   TEMP_DIR=""
 }
 
-# --- install -----------------------------------------------------------------------------------
-
-install_branch_switch() {
-  local need_js=0 need_helpers=0 need_branches=0 need_layout=0 need_keys=0 did_work=0 action keys_state
-
-  # What is in place, by the files this plugin owns (never by a folder's listing: Herdr adds files).
-  if [ -d "$CLONE_DIR" ]; then
-    [ -f "$CLONE_JS" ] || fail "$CLONE_JS is missing: mods/$CLONE_MOD_NAME is not a working clone. Remove the folder and re-run, or run 'install.sh refresh'"
-    [ "$(clone_js_state "$CLONE_JS")" != other ] || fail "$CLONE_JS is neither the stock mod nor this plugin's edit; run refresh to re-create the clone from the current stock mod (nothing was written)"
-  fi
-  clone_js_needed && need_js=1
-  if [ ! -d "$CLONE_DIR" ] || helpers_needed; then need_helpers=1; fi
-  branches_ok || need_branches=1
-  layout_patched || need_layout=1
-  # The hotkey: free, ours (some chord opens branches), taken by another action, or no file to write to.
-  if [ -f "$KEYS_FILE" ]; then
-    action=$(keys_key_action "$KEYS_FILE")
-    if [ -n "$action" ]; then
-      if [ "$action" = "$KEYS_ACTION_NAME" ]; then keys_state=ours; else keys_state="taken:$action"; fi
-    elif keys_bound_to_branches "$KEYS_FILE"; then
-      keys_state=ours
-    else
-      keys_state=free
-    fi
-  else
-    keys_state=missing
-  fi
-  [ "$keys_state" = free ] && need_keys=1
-  [ "$need_js$need_helpers$need_branches$need_layout$need_keys" = "00000" ] || did_work=1
-
-  if [ "$did_work" = 0 ]; then
-    # Everything is in place: change nothing, switch nothing.
-    echo "already installed: mods/$CLONE_MOD_NAME, mods/$BRANCHES_NAME and layouts/$CLONE_LAYOUT_NAME.json are in place, nothing to do"
-  else
-    pre_flight
-    # Validate the anchors on the stock sources before creating anything.
-    if [ "$need_js" = 1 ]; then
-      require_line "$MOD_ANCHOR_IMPORT" "$STOCK_MOD_JS"
-      require_line "$MOD_ANCHOR_RENDER" "$STOCK_MOD_JS"
-      require_line "$MOD_ANCHOR_LABEL" "$STOCK_MOD_JS"
-    fi
-    if [ "$need_layout" = 1 ]; then require_anchor "$LAYOUT_ANCHOR" "$STOCK_LAYOUT"; fi
-
-    if [ ! -d "$CLONE_DIR" ]; then
-      CREATED_CLONE=1
-      herdr_clone mod workspace-status "$CLONE_MOD_NAME"
-    fi
-    if [ ! -f "$CLONE_LAYOUT" ]; then
-      CREATED_LAYOUT=1
-      SHOWN_CHANGED=1 # layout.clone shows the clone
-      herdr_clone layout main "$CLONE_LAYOUT_NAME"
-    fi
-    [ -f "$CLONE_JS" ] || fail "Herdr did not create $CLONE_JS"
-    [ -f "$CLONE_LAYOUT" ] || fail "Herdr did not create $CLONE_LAYOUT"
-
-    # Compute every edit outside the Herdr home and validate it before anything is replaced.
-    if [ "$need_js" = 1 ]; then
-      require_line "$MOD_ANCHOR_IMPORT" "$CLONE_JS"
-      require_line "$MOD_ANCHOR_RENDER" "$CLONE_JS"
-      require_line "$MOD_ANCHOR_LABEL" "$CLONE_JS"
-      patch_mod "$CLONE_JS" "$WORK_DIR/clone-main.js" || fail "could not compute the patched status-bar clone"
-      verify_patched_clone "$WORK_DIR/clone-main.js"
-      # On Herdr 0.1.18 the result is known byte for byte; later stock mods get the same three edits.
-      if ! cmp -s "$WORK_DIR/clone-main.js" "$REFERENCE_CLONE_JS"; then
-        echo "note: the stock $CLONE_MOD_NAME mod is not Herdr 0.1.18's; the edit was applied to the current one"
-      fi
-      [ "$CREATED_CLONE" = 1 ] || cp "$CLONE_JS" "$WORK_DIR/clone-main.js.bak" || fail "could not back up $CLONE_JS"
-    fi
-    if [ "$need_helpers" = 1 ]; then stage_helpers; fi
-    if [ "$need_branches" = 1 ]; then stage_branches; fi
-    if [ "$need_layout" = 1 ]; then
-      require_anchor "$LAYOUT_ANCHOR" "$CLONE_LAYOUT"
-      patch_layout "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json" || fail "could not compute the patched layout"
-      verify_patched_layout "$WORK_DIR/my-layout.json"
-      [ "$CREATED_LAYOUT" = 1 ] || cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
-    fi
-    if [ "$need_keys" = 1 ]; then
-      if stage_keys; then
-        cp "$KEYS_FILE" "$WORK_DIR/keys.json.bak" || fail "could not back up $KEYS_FILE"
-      else
-        need_keys=0 # keys.json is not in the shape this script edits: skipped, said above
-      fi
-    fi
-
-    # Write atomically. The clone's helpers go in before its main.js, which imports them: a load whose
-    # relative import is missing fails (Herdr keeps the previous version and lists the error).
-    write_helpers
-    if [ "$need_js" = 1 ]; then
-      PATCHED_CLONE=1
-      replace_file "$WORK_DIR/clone-main.js" "$CLONE_JS" || fail "could not write $CLONE_JS"
-    fi
-    if [ "$need_branches" = 1 ]; then place_branches; fi
-    if [ "$need_layout" = 1 ]; then
-      PATCHED_LAYOUT=1
-      replace_file "$WORK_DIR/my-layout.json" "$CLONE_LAYOUT" || fail "could not write $CLONE_LAYOUT"
-    fi
-    if [ "$need_keys" = 1 ]; then
-      if [ -e "$KEYS_ERROR_FILE" ]; then KEYS_ERROR_BEFORE=$(cksum < "$KEYS_ERROR_FILE"); else KEYS_ERROR_BEFORE=absent; fi
-      touch "$WORK_DIR/keys-before"
-      PATCHED_KEYS=1
-      replace_file "$WORK_DIR/keys.json" "$KEYS_FILE" || fail "could not write $KEYS_FILE"
-      echo "bound cmd-shift-g to $KEYS_ACTION_NAME in keys.json"
-    fi
-    echo "installed: click the branch name in the status bar to switch branches (layout $CLONE_LAYOUT_NAME)"
-  fi
-  case "$keys_state" in
-    taken:*) echo "cmd-shift-g is taken (bound to ${keys_state#taken:}); add $KEYS_ENTRY to keys.json yourself" ;;
-    missing) echo "$KEYS_FILE does not exist, the hotkey is skipped: add $KEYS_ENTRY to the \"global\" section of a keys.json yourself" ;;
-  esac
-
-  # Herdr's own word on the result, in both paths: both mods checked (exit code only), then the status,
-  # then a note when the layout clone is older than the running Herdr.
-  check_mod "$CLONE_DIR"
-  check_mod "$BRANCHES_DIR"
-  show_status
-  version_check
-  # Herdr reads keys.json live: by now it has refused the file if it does not accept the binding.
-  if [ "$need_keys" = 1 ] && keys_rejected; then
-    fail "Herdr rejected keys.json with the hotkey ($(oneline "$KEYS_ERROR_FILE")): keys.json is restored. Add $KEYS_ENTRY to it yourself, then re-run install"
-  fi
-  # This run did some work: the user must end on the clone, even when only one piece was repaired.
-  if [ "$did_work" = 1 ]; then ensure_layout_shown; fi
-  finish_run
-}
-
-# recorded_version FILE: the Herdr version a clone was made from (cloned_from.version). Read without
-# jq; works for pretty-printed and single-line JSON: the first "version" after the first "cloned_from"
-# (on that line only the text from "cloned_from" on counts, another "version" may precede it).
-recorded_version() {
-  awk '
-    {
-      if (!seen) {
-        i = index($0, "\"cloned_from\"")
-        if (!i) next
-        seen = 1
-        rest = substr($0, i)
-      } else rest = $0
-      j = index(rest, "\"version\"")
-      if (!j) next
-      rest = substr(rest, j + length("\"version\""))
-      sub(/^[^:]*:/, "", rest)
-      sub(/[ \t]*[},].*$/, "", rest)
-      gsub(/[ \t"]/, "", rest)
-      print rest
-      exit
-    }' "$1" 2>/dev/null
-}
-
-# version_check: the layout clone was made from the stock layout of some Herdr version. Herdr never
-# updates clones, so after an update the clone may lack what the stock layout gained: say how to
-# re-clone it. Nothing is re-cloned here (manual layout edits must survive).
-version_check() {
-  local recorded current
-  [ -f "$CLONE_LAYOUT" ] || return 0
-  recorded=$(recorded_version "$CLONE_LAYOUT")
-  if [ -z "$recorded" ]; then
-    echo "note: cannot read cloned_from.version in $CLONE_LAYOUT, the layout clone version check is skipped"
-    return 0
-  fi
-  run_herdr --version
-  current=$(head -n 1 "$WORK_DIR/out")
-  if [ "$HERDR_RC" -ne 0 ] || [ -z "$current" ]; then
-    echo "note: Herdr's version is unavailable (herdr-app --version exited $HERDR_RC), the layout clone version check is skipped"
-    return 0
-  fi
-  current=${current#herdr-app }
-  [ "$current" = "$recorded" ] && return 0
-  cat <<EOF
-note: Herdr $current is running, but $CLONE_LAYOUT was cloned from Herdr $recorded.
-      The stock layout may have changed since. To re-clone it (manual edits of my-layout are not
-      kept; copy them over afterwards):
-        herdr-app do layout.switch '{"name":"main"}'
-        mv "$CLONE_LAYOUT" "$CLONE_LAYOUT.old-\$(date +%Y%m%d-%H%M%S)"
-        bash "$SCRIPT_DIR/install.sh" install
-      (install clones main as my-layout again, re-applies the status-bar edit and shows it; the
-        edit of files-drag, if it is installed, needs its own install afterwards. Or, by hand:
-        herdr-app do layout.clone '{"name":"main","as":"my-layout"}' once the old clone is gone, then re-run install.)
-EOF
-}
-
 # --- The agent note ----------------------------------------------------------------------------
 
 # with_script_dir: copy stdin to stdout with every @@SCRIPT_DIR@@ replaced by the script's own directory.
@@ -861,9 +777,8 @@ with_script_dir() {
 note_failed() {
   if [ -z "$NOTE_BACKUP" ]; then
     rm -f "$NOTES_FILE"
-  elif ! replace_file "$NOTE_BACKUP" "$NOTES_FILE"; then
-    KEEP_WORK_DIR=1
-    echo "the notes file could not be put back; its copy is kept at $NOTE_BACKUP" >&2
+  else
+    restore_file "$NOTE_BACKUP" "$NOTES_FILE"
   fi
   NOTE_CHANGED=0 NOTE_BACKUP=""
   printf 'install.sh: error: could not append the note to %s\n' "$NOTES_FILE" >&2
@@ -922,91 +837,9 @@ NOTE
   echo "appended the note to $NOTES_FILE"
 }
 
-# finish_run: the mode is done and verified by Herdr. From here on a failure must not undo the work
-# (the changes are forgotten), then the agent note is written.
-finish_run() {
-  forget_changes
-  write_note
-}
-
-# stage_helpers: for every helper file of the clone that differs from the plugin's, keep a copy of what
-# is there (a clone that existed before this run; a fresh one is covered by CREATED_CLONE) and stage
-# the plugin's file in $WORK_DIR.
-stage_helpers() {
-  local helper
-  for helper in $CLONE_HELPERS; do
-    cmp -s "$CLONE_DIR/$helper" "$(plugin_helper "$helper")" && continue
-    if [ "$CREATED_CLONE" != 1 ]; then
-      if [ -f "$CLONE_DIR/$helper" ]; then
-        cp "$CLONE_DIR/$helper" "$WORK_DIR/clone-$helper.bak" || fail "could not back up $CLONE_DIR/$helper"
-        HELPERS_BEFORE="$HELPERS_BEFORE$helper=present "
-      else
-        HELPERS_BEFORE="$HELPERS_BEFORE$helper=absent "
-      fi
-    fi
-    cp "$(plugin_helper "$helper")" "$WORK_DIR/clone-$helper" || fail "could not stage $helper"
-  done
-}
-
-# write_helpers: put the staged helper files into the clone, each through its own hidden temporary file.
-write_helpers() {
-  local helper
-  for helper in $CLONE_HELPERS; do
-    [ -f "$WORK_DIR/clone-$helper" ] || continue
-    replace_file "$WORK_DIR/clone-$helper" "$CLONE_DIR/$helper" || fail "could not write $CLONE_DIR/$helper"
-  done
-}
-
-# --- refresh -----------------------------------------------------------------------------------
-# Re-create only the status-bar clone, from the current stock workspace-status mod (it changed with a
-# Herdr update). The previous clone is set aside under mods-old/ (outside mods/, which Herdr scans); the
-# layout clone is not touched, so manual layout edits survive. The branches mod gets this plugin's copy
-# (the plugin may have been updated too).
-refresh_clone() {
-  local stash n
-  [ -d "$CLONE_DIR" ] || fail "nothing to refresh, run install first: $CLONE_DIR does not exist"
-  pre_flight
-  require_line "$MOD_ANCHOR_IMPORT" "$STOCK_MOD_JS"
-  require_line "$MOD_ANCHOR_RENDER" "$STOCK_MOD_JS"
-  require_line "$MOD_ANCHOR_LABEL" "$STOCK_MOD_JS"
-
-  mkdir -p "$OLD_MODS_DIR" || fail "cannot create $OLD_MODS_DIR"
-  stash="$OLD_MODS_DIR/$CLONE_MOD_NAME.old-$(date +%Y%m%d-%H%M%S)"
-  n=1
-  while [ -e "$stash" ]; do stash="$OLD_MODS_DIR/$CLONE_MOD_NAME.old-$(date +%Y%m%d-%H%M%S)-$n"; n=$((n + 1)); done
-  STASHED_CLONE="$stash"
-  mv "$CLONE_DIR" "$stash" || { STASHED_CLONE=""; fail "could not move $CLONE_DIR aside to $stash"; }
-  echo "previous clone kept at $stash"
-
-  CREATED_CLONE=1
-  herdr_clone mod workspace-status "$CLONE_MOD_NAME"
-  [ -f "$CLONE_JS" ] || fail "Herdr did not create $CLONE_JS"
-  require_line "$MOD_ANCHOR_IMPORT" "$CLONE_JS"
-  require_line "$MOD_ANCHOR_RENDER" "$CLONE_JS"
-  require_line "$MOD_ANCHOR_LABEL" "$CLONE_JS"
-  patch_mod "$CLONE_JS" "$WORK_DIR/clone-main.js" || fail "could not compute the patched status-bar clone"
-  verify_patched_clone "$WORK_DIR/clone-main.js"
-  if ! cmp -s "$WORK_DIR/clone-main.js" "$REFERENCE_CLONE_JS"; then
-    echo "note: the stock $CLONE_MOD_NAME mod is not Herdr 0.1.18's; the edit was applied to the current one"
-  fi
-  if ! branches_ok; then stage_branches; fi
-  stage_helpers
-
-  write_helpers
-  replace_file "$WORK_DIR/clone-main.js" "$CLONE_JS" || fail "could not write $CLONE_JS"
-  if [ -d "$WORK_DIR/branches" ]; then place_branches; fi
-
-  check_mod "$CLONE_DIR"
-  check_mod "$BRANCHES_DIR"
-  show_status
-  version_check
-  finish_run
-  echo "refreshed: mods/$CLONE_MOD_NAME was re-created from the current stock workspace-status mod and patched; mods/$BRANCHES_NAME is this plugin's copy"
-}
-
 # remove_note SRC DST: DST is SRC without the block from NOTE_START to NOTE_END (both inclusive) and
-# the empty line install put before it. Fails (and writes nothing useful) when the end marker is missing
-# after the start marker: such a block is left for a person to remove.
+# the empty line install put before it. Returns 1 when the end marker is missing after the start
+# marker: such a block is left for a person to remove.
 remove_note() {
   awk '
     function out(s) { if (n++) printf "\n"; printf "%s", s }
@@ -1020,6 +853,164 @@ remove_note() {
       out($0); next
     }
     END { if (skipping) exit 1; if (held_valid) out(held) }' "$1" > "$2"
+}
+
+# --- How the modes end -------------------------------------------------------------------------
+
+# finish_run: install and refresh are done and verified by Herdr. From here on a failure must not
+# undo the work (the changes are forgotten), then the agent note is written.
+finish_run() {
+  forget_changes
+  write_note
+}
+
+# --- install -----------------------------------------------------------------------------------
+
+install_branch_switch() {
+  local need_js=0 need_helpers=0 need_branches=0 need_layout=0 need_keys=0 did_work=0 action keys_state
+
+  # What is in place, by the files this plugin owns (never by a folder's listing: Herdr adds files).
+  if [ -d "$CLONE_DIR" ]; then
+    [ -f "$CLONE_JS" ] || fail "$CLONE_JS is missing: mods/$CLONE_MOD_NAME is not a working clone. Remove the folder and re-run, or run 'install.sh refresh'"
+    [ "$(clone_js_state "$CLONE_JS")" != other ] || fail "$CLONE_JS is neither the stock mod nor this plugin's edit; run refresh to re-create the clone from the current stock mod (nothing was written)"
+  fi
+  clone_js_needs_patch && need_js=1
+  helpers_needed && need_helpers=1
+  branches_ok || need_branches=1
+  layout_patched || need_layout=1
+  # The hotkey: free, ours (some chord opens branches), taken by another action, or no file to write to.
+  if [ -f "$KEYS_FILE" ]; then
+    action=$(keys_key_action "$KEYS_FILE")
+    if [ -n "$action" ]; then
+      if [ "$action" = "$KEYS_ACTION_NAME" ]; then keys_state=ours; else keys_state="taken:$action"; fi
+    elif keys_bound_to_branches "$KEYS_FILE"; then
+      keys_state=ours
+    else
+      keys_state=free
+    fi
+  else
+    keys_state=missing
+  fi
+  [ "$keys_state" = free ] && need_keys=1
+  [ "$need_js$need_helpers$need_branches$need_layout$need_keys" = "00000" ] || did_work=1
+
+  if [ "$did_work" = 0 ]; then
+    # Everything is in place: change nothing, switch nothing.
+    echo "already installed: mods/$CLONE_MOD_NAME, mods/$BRANCHES_NAME and layouts/$CLONE_LAYOUT_NAME.json are in place, nothing to do"
+  else
+    pre_flight
+    # Validate the anchors on the stock sources before creating anything.
+    if [ "$need_js" = 1 ]; then require_mod_anchors "$STOCK_MOD_JS"; fi
+    if [ "$need_layout" = 1 ]; then require_text "$LAYOUT_ANCHOR" "$STOCK_LAYOUT"; fi
+
+    if [ ! -d "$CLONE_DIR" ]; then
+      CREATED_CLONE=1
+      herdr_clone mod workspace-status "$CLONE_MOD_NAME"
+    fi
+    if [ ! -f "$CLONE_LAYOUT" ]; then
+      CREATED_LAYOUT=1
+      SHOWN_CHANGED=1 # layout.clone shows the clone
+      herdr_clone layout main "$CLONE_LAYOUT_NAME"
+    fi
+    [ -f "$CLONE_JS" ] || fail "Herdr did not create $CLONE_JS"
+    [ -f "$CLONE_LAYOUT" ] || fail "Herdr did not create $CLONE_LAYOUT"
+
+    # Compute every edit outside the Herdr home and validate it before anything is replaced.
+    if [ "$need_js" = 1 ]; then
+      compute_patched_clone "$CLONE_JS"
+      [ "$CREATED_CLONE" = 1 ] || cp "$CLONE_JS" "$WORK_DIR/clone-main.js.bak" || fail "could not back up $CLONE_JS"
+    fi
+    if [ "$need_helpers" = 1 ]; then stage_helpers; fi
+    if [ "$need_branches" = 1 ]; then stage_branches; fi
+    if [ "$need_layout" = 1 ]; then
+      compute_patched_layout "$CLONE_LAYOUT"
+      [ "$CREATED_LAYOUT" = 1 ] || cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
+    fi
+    if [ "$need_keys" = 1 ]; then
+      if stage_keys; then
+        cp "$KEYS_FILE" "$WORK_DIR/keys.json.bak" || fail "could not back up $KEYS_FILE"
+      else
+        need_keys=0 # keys.json is not in the shape this script edits: skipped, said above
+      fi
+    fi
+
+    # Write atomically. The clone's helpers go in before its main.js, which imports them: a load whose
+    # relative import is missing fails (Herdr keeps the previous version and lists the error).
+    write_helpers
+    if [ "$need_js" = 1 ]; then
+      PATCHED_CLONE=1
+      replace_file "$WORK_DIR/clone-main.js" "$CLONE_JS" || fail "could not write $CLONE_JS"
+    fi
+    if [ "$need_branches" = 1 ]; then place_branches; fi
+    if [ "$need_layout" = 1 ]; then
+      PATCHED_LAYOUT=1
+      replace_file "$WORK_DIR/my-layout.json" "$CLONE_LAYOUT" || fail "could not write $CLONE_LAYOUT"
+    fi
+    if [ "$need_keys" = 1 ]; then
+      if [ -e "$KEYS_ERROR_FILE" ]; then KEYS_ERROR_BEFORE=$(cksum < "$KEYS_ERROR_FILE"); else KEYS_ERROR_BEFORE=absent; fi
+      touch "$WORK_DIR/keys-before"
+      PATCHED_KEYS=1
+      replace_file "$WORK_DIR/keys.json" "$KEYS_FILE" || fail "could not write $KEYS_FILE"
+      echo "bound cmd-shift-g to $KEYS_ACTION_NAME in keys.json"
+    fi
+    echo "installed: click the branch name in the status bar to switch branches (layout $CLONE_LAYOUT_NAME)"
+  fi
+  case "$keys_state" in
+    taken:*) echo "cmd-shift-g is taken (bound to ${keys_state#taken:}); add $KEYS_ENTRY to keys.json yourself" ;;
+    missing) echo "$KEYS_FILE does not exist, the hotkey is skipped: add $KEYS_ENTRY to the \"global\" section of a keys.json yourself" ;;
+  esac
+
+  # Herdr's own word on the result, in both paths: both mods checked (exit code only), then the status,
+  # then a note when the layout clone is older than the running Herdr.
+  check_mod "$CLONE_DIR"
+  check_mod "$BRANCHES_DIR"
+  show_status
+  version_check
+  # Herdr reads keys.json live: by now it has refused the file if it does not accept the binding.
+  if [ "$need_keys" = 1 ] && keys_rejected; then
+    fail "Herdr rejected keys.json with the hotkey ($(oneline "$KEYS_ERROR_FILE")): keys.json is restored. Add $KEYS_ENTRY to it yourself, then re-run install"
+  fi
+  # This run did some work: the user must end on the clone, even when only one piece was repaired.
+  if [ "$did_work" = 1 ]; then ensure_layout_shown; fi
+  finish_run
+}
+
+# --- refresh -----------------------------------------------------------------------------------
+# Re-create only the status-bar clone, from the current stock workspace-status mod (it changed with a
+# Herdr update). The previous clone is set aside under mods-old/ (outside mods/, which Herdr scans); the
+# layout clone is not touched, so manual layout edits survive. The branches mod gets this plugin's copy
+# (the plugin may have been updated too).
+refresh_clone() {
+  local stash n
+  [ -d "$CLONE_DIR" ] || fail "nothing to refresh, run install first: $CLONE_DIR does not exist"
+  pre_flight
+  require_mod_anchors "$STOCK_MOD_JS"
+
+  mkdir -p "$OLD_MODS_DIR" || fail "cannot create $OLD_MODS_DIR"
+  stash="$OLD_MODS_DIR/$CLONE_MOD_NAME.old-$(date +%Y%m%d-%H%M%S)"
+  n=1
+  while [ -e "$stash" ]; do stash="$OLD_MODS_DIR/$CLONE_MOD_NAME.old-$(date +%Y%m%d-%H%M%S)-$n"; n=$((n + 1)); done
+  STASHED_CLONE="$stash"
+  mv "$CLONE_DIR" "$stash" || { STASHED_CLONE=""; fail "could not move $CLONE_DIR aside to $stash"; }
+  echo "previous clone kept at $stash"
+
+  CREATED_CLONE=1
+  herdr_clone mod workspace-status "$CLONE_MOD_NAME"
+  [ -f "$CLONE_JS" ] || fail "Herdr did not create $CLONE_JS"
+  compute_patched_clone "$CLONE_JS"
+  if ! branches_ok; then stage_branches; fi
+  stage_helpers
+
+  write_helpers
+  replace_file "$WORK_DIR/clone-main.js" "$CLONE_JS" || fail "could not write $CLONE_JS"
+  if [ -d "$WORK_DIR/branches" ]; then place_branches; fi
+
+  check_mod "$CLONE_DIR"
+  check_mod "$BRANCHES_DIR"
+  show_status
+  version_check
+  finish_run
+  echo "refreshed: mods/$CLONE_MOD_NAME was re-created from the current stock workspace-status mod and patched; mods/$BRANCHES_NAME is this plugin's copy"
 }
 
 # --- uninstall ---------------------------------------------------------------------------------
@@ -1039,22 +1030,15 @@ uninstall_branch_switch() {
   pre_flight
   if [ "$did_work" = 0 ]; then
     echo "nothing to uninstall: neither mods/$CLONE_MOD_NAME nor mods/$BRANCHES_NAME, their status block, hotkey or note is in $HERDR_HOME"
-    if [ -f "$KEYS_FILE" ] && [ -n "$(keys_key_action "$KEYS_FILE")" ] && [ "$(keys_key_action "$KEYS_FILE")" != "$KEYS_ACTION_NAME" ]; then
-      echo "cmd-shift-g is bound to $(keys_key_action "$KEYS_FILE"), not to branches: left alone"
-    fi
   else
     # Compute every edit outside the Herdr home and validate it before anything is replaced.
     if [ "$need_layout" = 1 ]; then
       LAYOUT_FROM="$LAYOUT_REPLACEMENT" LAYOUT_TO="$LAYOUT_ANCHOR"
-      require_anchor "$LAYOUT_FROM" "$CLONE_LAYOUT"
-      patch_layout "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json" || fail "could not compute the layout with the stock status bar"
-      verify_patched_layout "$WORK_DIR/my-layout.json"
+      compute_patched_layout "$CLONE_LAYOUT"
       cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
     fi
     if [ "$need_keys" = 1 ]; then
-      patch_keys_remove "$KEYS_FILE" "$WORK_DIR/keys.json" || fail "could not compute the keys.json without the hotkey"
-      same_ending "$KEYS_FILE" "$WORK_DIR/keys.json"
-      verify_keys_remove "$KEYS_FILE" "$WORK_DIR/keys.json"
+      stage_keys_removal
       cp "$KEYS_FILE" "$WORK_DIR/keys.json.bak" || fail "could not back up $KEYS_FILE"
     fi
     if [ "$need_note" = 1 ]; then
@@ -1095,10 +1079,8 @@ uninstall_branch_switch() {
       done="$done the agent note is removed,"
     fi
     echo "uninstalled:${done%,}"
-    if [ -f "$KEYS_FILE" ] && [ -n "$(keys_key_action "$KEYS_FILE")" ] && [ "$(keys_key_action "$KEYS_FILE")" != "$KEYS_ACTION_NAME" ]; then
-      echo "cmd-shift-g is bound to $(keys_key_action "$KEYS_FILE"), not to branches: left alone"
-    fi
   fi
+  keys_taken_message
   show_status
   forget_changes
 }
