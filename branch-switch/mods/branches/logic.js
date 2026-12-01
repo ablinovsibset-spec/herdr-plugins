@@ -1,7 +1,8 @@
 // Pure branch logic for the `branches` mod and the status-bar branch label: git argument
 // lists, parsers for git output, the order and filter of the branch list, the arguments of a
-// `git switch`, and the status-bar markers. No imports, no I/O, no DOM: everything here is a
-// function of its input, so it runs unchanged in Herdr's QuickJS mod runtime and under
+// `git switch`, the status-bar markers, where a space is (the repository both views show), where
+// the label opens the popup, and the hotkey's spelling. No imports, no I/O, no DOM: everything
+// here is a function of its input, so it runs unchanged in Herdr's QuickJS mod runtime and under
 // `node --test` (tests/logic/*.test.mjs).
 
 // Git argument lists. The caller runs them (`exec("git", ARGS, { cwd })`) and hands the stdout
@@ -43,6 +44,49 @@ export const REV_LIST_COUNT_ARGS = Object.freeze(["rev-list", "--left-right", "-
  * would re-trigger the folder watch on `.git` and loop; this leaves `.git` untouched.
  */
 export const STATUS_PORCELAIN_ARGS = Object.freeze(["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"]);
+
+// What the status-bar label and the branches popup must agree on. The popup's view and the label
+// both import these, so they cannot drift; mod.json declares the same size for `mod.open`.
+
+/** The branches popup's size in px, as the label's `openOverlay` and mod.json's `overlay` give it. */
+export const POPUP = Object.freeze({ width: 360, height: 320 });
+
+/**
+ * How long `git switch` may take: a large checkout (many files, a slow disk) runs past exec's
+ * 30 s default. Explicit on every switch, under the 10 min cap.
+ */
+export const SWITCH_TIMEOUT_MS = 120000;
+
+/**
+ * The shared-state key the popup writes after its own switch (a timestamp), so the label re-reads
+ * at once instead of waiting for the `.git` watch or the fallback poll. Shared state is persisted,
+ * so it holds a number, never data.
+ */
+export const CHANGED_KEY = "branch-switch.changed";
+
+// Where a space is
+
+/**
+ * Where a space is now: the live folder of its first terminal that has one, else the folder it
+ * was made in ("" when that is empty too). This is the rule the stock `spaces`, `worktree` and
+ * `menu` mods use, and the stock status bar's branch comes from the same terminal — so the
+ * branch label and the branches popup both resolve the repository through this one function
+ * and can never show two different repositories.
+ *
+ * `ps` is `panes()`, read once by the caller (each read copies every pane). A pane without a
+ * folder (a mod pane) is skipped; only panes in the space's own tabs count.
+ *
+ * @param {object|null|undefined} space   the space (spaces()[i]); null/undefined gives undefined
+ * @param {object[]} ps                   panes()
+ * @returns {string|undefined}            the folder to ask git about; "" or undefined when there is none
+ * @example
+ * const cwd = place(spaces().find((s) => s.active), panes()) || null;
+ */
+export function place(space, ps) {
+  if (!space) return undefined;
+  const tabs = new Set((space.tabs ?? []).map((c) => c.id));
+  return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || space.folder;
+}
 
 // Parsing git output
 
@@ -187,6 +231,39 @@ export function parseChangedCount(output) {
 
 // The branch list: order, filter, sections
 
+/**
+ * The row ↑ or ↓ moves the highlight to: one row down (`delta` 1) or up (`delta` -1), wrapping
+ * around at both ends. A list without rows gives 0, which the view reads as "nothing to
+ * highlight" (`x % 0` would give NaN); an index that no longer is in the list still lands in it.
+ *
+ * @param {number} at      the highlighted row's index now
+ * @param {number} delta   1 (down) or -1 (up)
+ * @param {number} count   how many rows the list has
+ * @returns {number}
+ * @example
+ * this.at = moveSelection(this.at, 1, rows.length);
+ */
+export function moveSelection(at, delta, count) {
+  if (!(count > 0)) return 0;
+  return ((at ?? 0) + delta + count) % count;
+}
+
+/**
+ * The highlight after the list changed length (a filter that hid rows): the same index while it
+ * is still on a row, else the last row; a negative index becomes the first row. An empty list
+ * gives 0.
+ *
+ * @param {number} at
+ * @param {number} count
+ * @returns {number}
+ * @example
+ * this.at = clampSelection(this.at, rows.length);
+ */
+export function clampSelection(at, count) {
+  if (!(count > 0)) return 0;
+  return Math.min(Math.max(at ?? 0, 0), count - 1);
+}
+
 /** Code-point order (`<`), the order git itself lists refs in: the same in every engine. */
 function compare(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -328,4 +405,148 @@ export function dirtyMarker(changed) {
  */
 export function rowMarker(row) {
   return row.kind === "local" ? syncMarker(row) : "";
+}
+
+// The status-bar label's tooltip
+
+/** The modifiers as a Mac menu spells them, in Apple's order; `fn` is a key there, not a glyph. */
+const MAC_MODIFIERS = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘", fn: "fn" };
+/** The same on every other platform. `cmd` is keys.json's platform modifier: Super outside a Mac. */
+const OTHER_MODIFIERS = { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: "Super", fn: "Fn" };
+const MODIFIER_ORDER = ["ctrl", "alt", "shift", "cmd", "fn"];
+/** Keys with a name shorter than the word for them, as System Settings shows them. */
+const KEY_NAMES = { escape: "Esc" };
+
+/**
+ * A keys.json binding as people read it: `cmd-shift-g` is `⇧⌘G` on macOS and `Shift+Super+G`
+ * elsewhere (the stock `workspace-status` hint and `new-menu` shortcut spell the modifiers the
+ * same way; `cmd` is keys.json's platform modifier, Super outside a Mac). Modifiers always come
+ * out in Apple's order (⌃ ⌥ ⇧ ⌘, the Finder's own ⇧⌘G); an upper-case key means Shift;
+ * `secondary` is the platform modifier; a sequence (keys separated by spaces) joins its strokes
+ * with a space. No binding gives "", so a tooltip can stay plain.
+ *
+ * @param {string|null|undefined} keys    a binding's `keys` ("cmd-shift-g")
+ * @param {string} [platform]             window()?.platform
+ * @returns {string}
+ * @example
+ * const b = keys().find((k) => k.section === "global" && k.action === "mod.open:branches");
+ * tooltipWith("Switch branch", hotkeyText(b?.keys, window()?.platform));   // "Switch branch (⇧⌘G)"
+ */
+export function hotkeyText(keys, platform) {
+  const strokes = (keys ?? "").trim().split(/\s+/).filter(Boolean);
+  if (!strokes.length) return "";
+  const mac = platform === "macos";
+  const names = mac ? MAC_MODIFIERS : OTHER_MODIFIERS;
+  const alias = { secondary: mac ? "cmd" : "ctrl", super: "cmd", win: "cmd" };
+  return strokes
+    .map((stroke) => {
+      const parts = stroke.split("-");
+      let key = parts.pop();
+      // A binding for the dash itself spells it as a trailing empty part: "cmd-shift--".
+      if (key === "") {
+        key = "-";
+        parts.pop();
+      }
+      const held = new Set(parts.map((m) => alias[m.toLowerCase()] ?? m.toLowerCase()));
+      if (/^[A-Z]$/.test(key)) held.add("shift");
+      const lower = key.toLowerCase();
+      const label = KEY_NAMES[lower] ?? (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1).toLowerCase());
+      return [...MODIFIER_ORDER.filter((m) => held.has(m)).map((m) => names[m]), label].join(mac ? "" : "+");
+    })
+    .join(" ");
+}
+
+/**
+ * A tooltip with its hotkey in brackets when one is bound, plain otherwise.
+ *
+ * @param {string} text      "Switch branch"
+ * @param {string} [hotkey]  hotkeyText(...) of the bound key
+ * @returns {string}
+ * @example
+ * tooltipWith("Switch branch", "⌘⇧G")   // "Switch branch (⌘⇧G)"
+ */
+export function tooltipWith(text, hotkey) {
+  return hotkey ? `${text} (${hotkey})` : text;
+}
+
+// Where the label opens the popup
+
+/** Between the popup's bottom edge and the bar under it, so the label stays visible. */
+const POPUP_GAP = 6;
+
+/**
+ * The top-left corner for `openOverlay({ at })` of a popup `height` px tall whose bottom edge
+ * sits `gap` px above `point` (the label's top edge, in window pixels): `{ x: point.x, y }`, never
+ * above the window's top nor left of its edge. The status bar is at the window's bottom and
+ * whether Herdr clamps overlays is undocumented, so the popup is placed above the bar instead of
+ * at the pointer, where a 320 px popup would hang off the window.
+ *
+ * @param {{ x: number, y: number }} point   labelAnchor(e), window pixels
+ * @param {number} height                    the popup's height (POPUP.height)
+ * @param {number} [gap=6]
+ * @returns {{ x: number, y: number }}
+ * @example
+ * openOverlay({ mod: "branches", kind: "popup", at: abovePoint(labelAnchor(e), POPUP.height), width: POPUP.width, height: POPUP.height });
+ */
+export function abovePoint(point, height, gap = POPUP_GAP) {
+  return {
+    x: Math.max(0, Math.round(point.x)),
+    y: Math.max(0, Math.round(point.y - height - gap)),
+  };
+}
+
+/**
+ * Where in the window the branch label is, from the mouse event that pressed it: the label's own
+ * box (`e.bounds`, its top-left corner) when it has been painted, else the pointer's window
+ * position (`e.position`); null when the event tells neither, and the view falls back to
+ * `at: "pointer"`. Event positions and `at` are the same window pixels (the win98 menu passes
+ * `e.bounds` straight into `at`).
+ *
+ * @param {{ position?: { x: number, y: number }, bounds?: { x: number, y: number } }|null|undefined} e   a MouseButtonEvent
+ * @returns {{ x: number, y: number }|null}
+ * @example
+ * const at = labelAnchor(e);
+ * openOverlay({ mod: "branches", kind: "popup", at: at ? abovePoint(at, POPUP.height) : "pointer", width: POPUP.width, height: POPUP.height });
+ */
+export function labelAnchor(e) {
+  const box = e?.bounds ?? e?.position;
+  return box ? { x: box.x, y: box.y } : null;
+}
+
+// Failures
+
+/**
+ * What a failed git command said, for the view to show: one paragraph (the lines trimmed and
+ * joined with a space, blank lines dropped), cut to at most `max` characters, an ellipsis as
+ * the last one when it was longer. git says the reason first and the details after, so keeping
+ * the start keeps what matters. Nothing said gives "".
+ *
+ * @param {string|null|undefined} text   a failed command's stderr
+ * @param {number} [max=300]             the most characters the result has
+ * @returns {string}
+ * @example
+ * this.error = clipError(r.stderr);   // "fatal: a branch named 'dev' already exists"
+ */
+export function clipError(text, max = 300) {
+  const paragraph = (text ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(" ");
+  if (paragraph.length <= max) return paragraph;
+  return paragraph.slice(0, Math.max(0, max - 1)) + "…";
+}
+
+/**
+ * Whether a failed git result is git's own "this folder is not in a repository" — the one
+ * failure that means "nothing to show here" rather than "git could not answer" (a repository it
+ * refuses to read, a folder that is gone). The test the stock `spaces` sidebar makes.
+ *
+ * @param {{ code: number, stderr: string }|null|undefined} result   an ExecResult
+ * @returns {boolean}
+ * @example
+ * if (r.code !== 0 && isNotRepository(r)) hide(); else if (r.code !== 0) askAgainLater();
+ */
+export function isNotRepository(result) {
+  return Boolean(result && result.code !== 0 && /not a git repository/i.test(result.stderr ?? ""));
 }
