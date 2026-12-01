@@ -772,7 +772,88 @@ install_branch_switch() {
   fi
   # This run did some work: the user must end on the clone, even when only one piece was repaired.
   if [ "$did_work" = 1 ]; then ensure_layout_shown; fi
+  finish_run
+}
+
+# --- The agent note ----------------------------------------------------------------------------
+
+# with_script_dir: copy stdin to stdout with every @@SCRIPT_DIR@@ replaced by the script's own directory.
+# ENVIRON (not awk -v): a path is taken literally, backslashes and ampersands included.
+with_script_dir() {
+  awk -v p='@@SCRIPT_DIR@@' '{ while ((i = index($0, p)) > 0) $0 = substr($0, 1, i - 1) ENVIRON["SCRIPT_DIR"] substr($0, i + length(p)); print }'
+}
+
+# note_failed: the note could not be appended. The install is done and verified by Herdr, so this does
+# not undo it; the notes file is put back as it was, and the run fails.
+note_failed() {
+  if [ -z "$NOTE_BACKUP" ]; then
+    rm -f "$NOTES_FILE"
+  elif ! replace_file "$NOTE_BACKUP" "$NOTES_FILE"; then
+    KEEP_WORK_DIR=1
+    echo "the notes file could not be put back; its copy is kept at $NOTE_BACKUP" >&2
+  fi
+  NOTE_CHANGED=0 NOTE_BACKUP=""
+  printf 'install.sh: error: could not append the note to %s\n' "$NOTES_FILE" >&2
+  exit 1
+}
+
+# write_note: append the marked block to the agent's notes once; never rewrite the file.
+write_note() {
+  if [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; then
+    return 0
+  fi
+  if [ -f "$NOTES_FILE" ]; then
+    cp "$NOTES_FILE" "$WORK_DIR/AGENTS.local.md.bak" || note_failed
+    NOTE_BACKUP="$WORK_DIR/AGENTS.local.md.bak"
+  else
+    NOTE_BACKUP=""
+  fi
+  NOTE_CHANGED=1
+  {
+    [ -f "$NOTES_FILE" ] && [ -s "$NOTES_FILE" ] && printf '\n'
+    cat <<'NOTE' | with_script_dir
+<!-- branch-switch start -->
+## Status bar: click the branch name to switch branches (branch-switch)
+
+- `mods/my-workspace-status` is a clone of the stock `workspace-status` mod with three small edits in
+  `main.js` (an import, an `init`/`close` pair, the branch-label line); everything else lives in
+  `branch-label.js` next to it, with the shared `logic.js` and `repo.js`. The label reads the branch
+  from git, shows `*` (uncommitted changes) and `↑N ↓M` (ahead/behind), and a click opens `branches`.
+- `mods/branches` is the plugin's own mod (not a clone): the popup list of branches, with the palette
+  entry "Switch branch…". The hotkey is the `cmd-shift-g` binding in `keys.json` (`mod.open:branches`),
+  which the installer wrote only when the chord was free.
+- `layouts/my-layout.json` has its status block pointed at the clone (`"mod": "my-workspace-status"`).
+  The layout is shared with files-drag, whose Files block (`my-files`) this plugin leaves alone.
+- Both mods belong to the user: Herdr never updates them. The clone was made by Herdr's own
+  `mod.clone`, which the script re-runs after checking it is missing.
+- Install (idempotent): `bash "@@SCRIPT_DIR@@/install.sh"`, or with the TUI plugin installed
+  `herdr plugin action invoke branch-switch.install`. The path is the script's own directory: the
+  `branch-switch` folder of a clone of `ablinovsibset-spec/herdr-plugins`, or the installed plugin
+  directory; after a plugin update or reinstall it may change (`herdr plugin list`).
+- Refresh after a Herdr or plugin update (re-creates `mods/my-workspace-status` from the current stock
+  mod and re-applies the edits, the previous clone kept as `mods-old/my-workspace-status.old-<time>`;
+  replaces `mods/branches` with the plugin's copy; the layout is not touched):
+  `bash "@@SCRIPT_DIR@@/install.sh" refresh`, or `herdr plugin action invoke branch-switch.refresh`.
+- Uninstall (returns the status block to `workspace-status`, removes the `cmd-shift-g` binding when it
+  opens `branches`, deletes both mod folders and this block; `my-layout` and `my-files` stay):
+  `bash "@@SCRIPT_DIR@@/install.sh" uninstall`, or `herdr plugin action invoke branch-switch.uninstall`.
+- If the script says the anchor was not found, Herdr's stock mod or layout changed: the script needs
+  a new anchor. Do not patch stock files (Herdr rewrites them on every start).
+- Rollback without uninstall: `herdr-app do layout.switch '{"name":"main"}'` (or Herdr's
+  `ctrl-alt-shift-escape`). The mods stay installed there, so the hotkey and the palette entry still
+  open the list.
+<!-- branch-switch end -->
+NOTE
+  } >> "$NOTES_FILE" || note_failed
+  NOTE_CHANGED=0 NOTE_BACKUP=""
+  echo "appended the note to $NOTES_FILE"
+}
+
+# finish_run: the mode is done and verified by Herdr. From here on a failure must not undo the work
+# (the changes are forgotten), then the agent note is written.
+finish_run() {
   forget_changes
+  write_note
 }
 
 # --- main --------------------------------------------------------------------------------------
