@@ -49,3 +49,105 @@ test_install_checks_both_mods_shows_the_status_and_ends_on_the_cloned_layout() {
   assert_no_leftover_temp_files
   assert_nothing_stashed
 }
+
+test_install_onto_a_files_drag_layout_edits_only_the_status_block() {
+  new_home
+  with_files_drag_layout
+  cp "$(layout_file)" "$TEST_ROOT/layout-before.json"
+  local my_files_before
+  my_files_before=$(cksum "$HERDR_APP_HOME/mods/my-files/main.js")
+  run_install install
+  assert_status 0
+  assert_patched_layout
+  assert_line_count "$(layout_file)" '"mod": "my-files"' 1
+  assert_line_count "$(layout_file)" '"mod": "files"' 0
+  # Exactly one line of the layout changed: the status block's mod.
+  local changed
+  changed=$(diff "$TEST_ROOT/layout-before.json" "$(layout_file)" | grep -c '^[<>]') || true
+  [ "$changed" -eq 2 ] || fail "expected exactly one changed line in the layout (one < and one >), got $changed"
+  # files-drag's mod clone is untouched, and the layout was edited in place, not re-created.
+  [ "$(cksum "$HERDR_APP_HOME/mods/my-files/main.js")" = "$my_files_before" ] || fail "expected mods/my-files to be untouched"
+  assert_stub_calls 'do layout.clone' 0
+  assert_stub_calls 'do layout.switch {"name":"my-layout"}' 1 # this run did some work: the clone is shown
+  assert_shown my-layout
+}
+
+test_install_rerun_changes_nothing_and_keeps_the_shown_layout() {
+  new_home
+  run_install install
+  assert_status 0
+  stub_show main # the user rolled back to the stock layout by hand: a re-run must not undo that
+  local before
+  before=$(snapshot)
+
+  run_install
+  assert_status 0
+  assert_stdout "already installed"
+  assert_no_stdout "bound cmd-shift-g"
+  [ "$(snapshot)" = "$before" ] || fail "expected a re-run to change no file"
+  assert_shown main
+  assert_note_once
+
+  # Still reports Herdr's own view: both mod checks and the status.
+  assert_stdout "check passed: $(clone_dir)"
+  assert_stdout "check passed: $(branches_dir)"
+  assert_stdout '"layout": "main"'
+  assert_stub_calls 'do layout.switch' 0
+}
+
+test_install_ignores_what_herdr_writes_into_the_mod_folders() {
+  # Herdr writes jsconfig.json and gpui-kit.d.ts into a mod folder on its first load: a re-run must
+  # not mistake their presence for a changed mod.
+  new_home
+  run_install install
+  assert_status 0
+  add_generated_files
+  local before
+  before=$(snapshot)
+  run_install install
+  assert_status 0
+  assert_stdout "already installed"
+  [ "$(snapshot)" = "$before" ] || fail "expected a re-run to change no file"
+  assert_exists "$(branches_dir)/gpui-kit.d.ts"
+}
+
+test_install_shows_the_layout_after_a_repair_even_when_the_user_went_back_to_main() {
+  # The user is on main, then the status-bar clone is lost. Repairing only the clone must still end
+  # with my-layout shown, otherwise the repaired label is not what Herdr displays.
+  new_home
+  run_install install
+  assert_status 0
+  rm -rf "$(clone_dir)"
+  stub_show main
+  local layout_before
+  layout_before=$(cksum "$(layout_file)")
+  run_install install
+  assert_status 0
+  assert_patched_clone
+  assert_clone_helpers
+  [ "$(cksum "$(layout_file)")" = "$layout_before" ] || fail "expected the finished layout clone to be left alone"
+  assert_stdout "layout my-layout is now shown"
+  assert_stdout "installed"
+  assert_shown my-layout
+  assert_note_once
+}
+
+test_install_runs_from_any_directory_without_executable_bit() {
+  # The plugin is its folder: the script finds its own mods/ and reference/ wherever it is copied.
+  new_home
+  local copy="$TEST_ROOT/plugin"
+  cp -R "$PLUGIN_DIR" "$copy" && chmod -x "$copy/install.sh"
+  [ ! -x "$copy/install.sh" ] || fail "expected the copied script to have no executable bit"
+  mkdir -p "$TEST_ROOT/somewhere/else"
+  OUT="$TEST_ROOT/stdout"; ERR="$TEST_ROOT/stderr"
+  (cd "$TEST_ROOT/somewhere/else" && bash "$copy/install.sh" install) >"$OUT" 2>"$ERR"
+  STATUS=$?
+  assert_status 0
+  assert_installed
+  assert_shown my-layout
+  # The script finds itself where it is, not where it was run from: the note names the copy.
+  local copy_dir
+  copy_dir=$(cd "$TEST_ROOT/plugin" && pwd)
+  grep -qF "bash \"$copy_dir/install.sh\"" "$HERDR_APP_HOME/AGENTS.local.md" || fail "expected the note to name the copy at \"$copy_dir/install.sh\""
+  ! grep -qF "$PLUGIN_DIR/install.sh" "$HERDR_APP_HOME/AGENTS.local.md" || fail "expected the note not to name the original plugin folder"
+}
