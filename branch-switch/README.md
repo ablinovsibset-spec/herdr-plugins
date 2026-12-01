@@ -265,8 +265,9 @@ herdr-app status                                # "layout": "my-layout", "errors
 ```sh
 bash branch-switch/tests/run.sh                      # из корня репозитория
 bash tests/run.sh uninstall                          # из папки плагина: только тесты с "uninstall" в имени
-node --test 'branch-switch/tests/logic/*.test.mjs'   # логика веток, из корня репозитория
-node --test 'tests/logic/*.test.mjs'                 # то же из папки плагина
+bash branch-switch/tests/logic/run.sh                # логика веток, из любого каталога
+node --test 'branch-switch/tests/logic/*.test.mjs'   # то же руками, из корня репозитория
+node --test 'tests/logic/*.test.mjs'                 # то же руками, из папки плагина
 ```
 
 Тесты установщика гоняют скрипт против заглушки `herdr-app` на поддельном `HERDR_APP_HOME` — тот же раннер,
@@ -279,9 +280,9 @@ install с нуля и поверх `my-layout` от `files-drag`; хоткей 
 атомарная запись; манифест; заметка; версия происхождения; Herdr не запущен.
 
 Логика веток — чистый модуль без `herdr`/`gpui-kit`, поэтому проверяется встроенным раннером Node
-(`node --test`, без зависимостей и без git): разбор вывода `git for-each-ref`, порядок, фильтр, аргументы
-`git switch`, маркеры, короткий SHA — результат чистой функции на заданном входе. Node 23+ не принимает папку
-как аргумент `--test`, поэтому в команде — шаблон `*.test.mjs`.
+(`node --test`, без зависимостей и без git; нужен Node 22+): разбор вывода `git for-each-ref`, порядок, фильтр,
+аргументы `git switch`, маркеры, короткий SHA — результат чистой функции на заданном входе. Node 23+ не принимает
+папку как аргумент `--test`, поэтому в командах — шаблон `*.test.mjs`.
 
 Внутренности (шаблоны sed, имена функций, порядок вызовов, рендер) не проверяются.
 
@@ -299,4 +300,5 @@ install с нуля и поверх `my-layout` от `files-drag`; хоткей 
 - `mods/my-workspace-status/branch-label.js` — помощник, который установщик кладёт в клон статус-бара; правка
   лейбла живёт в нём, а в `main.js` клона — только вызов;
 - `tests/` — runner на bash, заглушка `herdr-app`, фикстуры — минимальные выдержки штатных файлов с точными
-  строками-якорями; `tests/logic/*.test.mjs` — тесты `logic.js` на `node --test`.
+  строками-якорями; `tests/logic/*.test.mjs` — тесты `logic.js` на `node --test`, `tests/logic/run.sh` — их запуск
+  из любого каталога.
