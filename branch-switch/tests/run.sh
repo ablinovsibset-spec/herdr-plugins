@@ -26,6 +26,9 @@ run_test() {
   TEST_HOME="$tmp/home"
   mkdir -p "$TEST_HOME" "$tmp/bin"
   cp "$TESTS_DIR/stub/herdr-app" "$tmp/bin/herdr-app" && chmod +x "$tmp/bin/herdr-app"
+  # The script waits a second for Herdr to react to a keys.json it just wrote (keys.json.error); the
+  # stub reacts at once, so the wait is a no-op here.
+  printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/sleep" && chmod +x "$tmp/bin/sleep"
   export PATH="$tmp/bin:$PATH"
   export HERDR_APP_HOME="$TEST_HOME"
   (cd "$tmp" && "$name")
