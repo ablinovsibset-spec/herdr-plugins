@@ -242,9 +242,9 @@ with_files_drag_layout() {
   stub_log_clear
 }
 
-# with_files_drag_note: the files-drag block in the agent notes, as its installer writes it.
-with_files_drag_note() {
-  cat > "$(notes_file)" <<'EOF'
+# files_drag_note_text: the files-drag block for the agent notes, as its installer writes it.
+files_drag_note_text() {
+  cat <<'EOF'
 <!-- files-drag start -->
 ## Files panel: drag any row onto a terminal (files-drag)
 
@@ -252,6 +252,9 @@ with_files_drag_note() {
 <!-- files-drag end -->
 EOF
 }
+
+# with_files_drag_note: the files-drag block in the agent notes.
+with_files_drag_note() { files_drag_note_text > "$(notes_file)"; }
 
 # add_generated_files: what Herdr writes into a mod folder on its first load (jsconfig.json, gpui-kit.d.ts).
 add_generated_files() {

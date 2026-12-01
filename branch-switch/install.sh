@@ -493,6 +493,39 @@ patch_keys_add() {
 # same_ending SRC DST: DST was written line by line without a final newline; give it one when SRC has one.
 same_ending() { [ -n "$(tail -c 1 "$1")" ] || printf '\n' >> "$2"; }
 
+# patch_keys_remove SRC DST: DST is SRC without every line whose value is "mod.open:branches" (the chord
+# may differ), comma-safe: when the removed line was the last entry of its section, the new last entry
+# loses the comma it no longer needs. Written like patch_keys_add, final newline included.
+patch_keys_remove() {
+  awk '
+    function out(s) { if (n++) printf "\n"; printf "%s", s }
+    $0 ~ /^[ \t]*"[^"]*"[ \t]*:[ \t]*"mod\.open:branches"[ \t]*,?[ \t]*$/ {
+      removed++
+      if ($0 !~ /,[ \t]*$/ && held_valid) { h = held; sub(/[ \t]*$/, "", h); sub(/,$/, "", h); held = h }
+      next
+    }
+    # Every other line is held back, so the entry before a removed last one can lose its comma.
+    {
+      if (held_valid) { out(held) }
+      held = $0; held_valid = 1; next
+    }
+    END { if (held_valid) out(held) }' "$1" > "$2"
+}
+
+# verify_keys_remove SRC DST: the computed file has no binding to branches left, as many lines as SRC
+# minus the removed ones, and braces and brackets as before.
+verify_keys_remove() {
+  local removed
+  removed=$(grep -cE "^[[:space:]]*\"[^\"]*\"[[:space:]]*:[[:space:]]*\"mod\.open:branches\"[[:space:]]*,?[[:space:]]*$" "$1") || true
+  [ "${removed:-0}" -ge 1 ] || fail "internal error: no binding to branches was found to remove, nothing was written"
+  [ "$(count_lines_with "\"$KEYS_ACTION_NAME\"" "$2")" -eq 0 ] || fail "internal error: a binding to branches is still in the computed keys.json, nothing was written"
+  [ "$(wc -l < "$2" | tr -d ' ')" -eq $(( $(wc -l < "$1" | tr -d ' ') - removed )) ] || fail "internal error: the computed keys.json has an unexpected number of lines, nothing was written"
+  [ "$(count_chars "$2" '{')" -eq "$(count_chars "$1" '{')" ] || fail "internal error: the computed keys.json has an unexpected number of braces, nothing was written"
+  [ "$(count_chars "$2" '}')" -eq "$(count_chars "$1" '}')" ] || fail "internal error: the computed keys.json has an unexpected number of braces, nothing was written"
+  [ "$(count_chars "$2" '[')" -eq "$(count_chars "$1" '[')" ] || fail "internal error: the computed keys.json has an unexpected number of brackets, nothing was written"
+  [ "$(count_chars "$2" ']')" -eq "$(count_chars "$1" ']')" ] || fail "internal error: the computed keys.json has an unexpected number of brackets, nothing was written"
+}
+
 # verify_keys_add SRC DST LINES: the computed binding is exactly what was intended: the entry once,
 # LINES more lines than before (1, or 2 when an empty object is opened up), the same braces as before
 # (opening {} up adds lines, not braces), and brackets and braces balanced as before.
@@ -972,8 +1005,108 @@ refresh_clone() {
   echo "refreshed: mods/$CLONE_MOD_NAME was re-created from the current stock workspace-status mod and patched; mods/$BRANCHES_NAME is this plugin's copy"
 }
 
+# remove_note SRC DST: DST is SRC without the block from NOTE_START to NOTE_END (both inclusive) and
+# the empty line install put before it. Fails (and writes nothing useful) when the end marker is missing
+# after the start marker: such a block is left for a person to remove.
+remove_note() {
+  awk '
+    function out(s) { if (n++) printf "\n"; printf "%s", s }
+    $0 == ENVIRON["NOTE_START"] { skipping = 1; held_valid = 0; next }
+    skipping && $0 == ENVIRON["NOTE_END"] { skipping = 0; next }
+    skipping { next }
+    # Every other line is held back one step, so the empty line before the block can be dropped with it.
+    {
+      if (held_valid) { out(held); held_valid = 0 }
+      if ($0 == "") { held = $0; held_valid = 1; next }
+      out($0); next
+    }
+    END { if (skipping) exit 1; if (held_valid) out(held) }' "$1" > "$2"
+}
+
+# --- uninstall ---------------------------------------------------------------------------------
+# Return what install changed, nothing else: the status block of my-layout goes back to the stock mod
+# (only while it points at the clone), the hotkey goes when it opens branches, both mod folders and the
+# agent note go. my-layout and my-files may belong to files-drag: never re-created, never switched away.
+uninstall_branch_switch() {
+  local need_layout=0 need_keys=0 need_clone=0 need_branches=0 need_note=0 did_work=0 done=""
+
+  if [ -f "$CLONE_LAYOUT" ] && [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$CLONE_LAYOUT")" -gt 0 ]; then need_layout=1; fi
+  if [ -f "$KEYS_FILE" ] && keys_bound_to_branches "$KEYS_FILE"; then need_keys=1; fi
+  [ -e "$CLONE_DIR" ] && need_clone=1
+  [ -e "$BRANCHES_DIR" ] && need_branches=1
+  if [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; then need_note=1; fi
+  [ "$need_layout$need_keys$need_clone$need_branches$need_note" = "00000" ] || did_work=1
+
+  pre_flight
+  if [ "$did_work" = 0 ]; then
+    echo "nothing to uninstall: neither mods/$CLONE_MOD_NAME nor mods/$BRANCHES_NAME, their status block, hotkey or note is in $HERDR_HOME"
+    if [ -f "$KEYS_FILE" ] && [ -n "$(keys_key_action "$KEYS_FILE")" ] && [ "$(keys_key_action "$KEYS_FILE")" != "$KEYS_ACTION_NAME" ]; then
+      echo "cmd-shift-g is bound to $(keys_key_action "$KEYS_FILE"), not to branches: left alone"
+    fi
+  else
+    # Compute every edit outside the Herdr home and validate it before anything is replaced.
+    if [ "$need_layout" = 1 ]; then
+      LAYOUT_FROM="$LAYOUT_REPLACEMENT" LAYOUT_TO="$LAYOUT_ANCHOR"
+      require_anchor "$LAYOUT_FROM" "$CLONE_LAYOUT"
+      patch_layout "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json" || fail "could not compute the layout with the stock status bar"
+      verify_patched_layout "$WORK_DIR/my-layout.json"
+      cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
+    fi
+    if [ "$need_keys" = 1 ]; then
+      patch_keys_remove "$KEYS_FILE" "$WORK_DIR/keys.json" || fail "could not compute the keys.json without the hotkey"
+      same_ending "$KEYS_FILE" "$WORK_DIR/keys.json"
+      verify_keys_remove "$KEYS_FILE" "$WORK_DIR/keys.json"
+      cp "$KEYS_FILE" "$WORK_DIR/keys.json.bak" || fail "could not back up $KEYS_FILE"
+    fi
+    if [ "$need_note" = 1 ]; then
+      if [ "$(count_lines_with "$NOTE_START" "$NOTES_FILE")" -eq 1 ] && [ "$(count_lines_with "$NOTE_END" "$NOTES_FILE")" -eq 1 ] \
+         && remove_note "$NOTES_FILE" "$WORK_DIR/AGENTS.local.md"; then
+        same_ending "$NOTES_FILE" "$WORK_DIR/AGENTS.local.md"
+        cp "$NOTES_FILE" "$WORK_DIR/AGENTS.local.md.bak" || fail "could not back up $NOTES_FILE"
+      else
+        echo "cannot find this plugin's block in $NOTES_FILE (from $NOTE_START to $NOTE_END): remove it by hand"
+        need_note=0
+      fi
+    fi
+
+    # Write. The layout and the hotkey first (they pointed at the folders), then the folders, set aside
+    # until the run is over, then the note.
+    if [ "$need_layout" = 1 ]; then
+      REMOVED_LAYOUT_REF=1
+      replace_file "$WORK_DIR/my-layout.json" "$CLONE_LAYOUT" || fail "could not write $CLONE_LAYOUT"
+      done="$done the status block of layouts/$CLONE_LAYOUT_NAME.json points at workspace-status again,"
+    fi
+    if [ "$need_keys" = 1 ]; then
+      REMOVED_KEYS=1
+      replace_file "$WORK_DIR/keys.json" "$KEYS_FILE" || fail "could not write $KEYS_FILE"
+      done="$done the hotkey is removed from keys.json,"
+    fi
+    if [ "$need_clone" = 1 ]; then
+      CLONE_ASIDE="$HERDR_HOME/mods/.$CLONE_MOD_NAME.$$.old"
+      mv "$CLONE_DIR" "$CLONE_ASIDE" || { CLONE_ASIDE=""; fail "could not remove $CLONE_DIR"; }
+    fi
+    if [ "$need_branches" = 1 ]; then
+      BRANCHES_ASIDE="$HERDR_HOME/mods/.$BRANCHES_NAME.$$.old"
+      mv "$BRANCHES_DIR" "$BRANCHES_ASIDE" || { BRANCHES_ASIDE=""; fail "could not remove $BRANCHES_DIR"; }
+    fi
+    if [ "$need_clone$need_branches" != "00" ]; then done="$done mods/$CLONE_MOD_NAME and mods/$BRANCHES_NAME are removed,"; fi
+    if [ "$need_note" = 1 ]; then
+      NOTE_CHANGED=1 NOTE_BACKUP="$WORK_DIR/AGENTS.local.md.bak"
+      replace_file "$WORK_DIR/AGENTS.local.md" "$NOTES_FILE" || fail "could not write $NOTES_FILE"
+      done="$done the agent note is removed,"
+    fi
+    echo "uninstalled:${done%,}"
+    if [ -f "$KEYS_FILE" ] && [ -n "$(keys_key_action "$KEYS_FILE")" ] && [ "$(keys_key_action "$KEYS_FILE")" != "$KEYS_ACTION_NAME" ]; then
+      echo "cmd-shift-g is bound to $(keys_key_action "$KEYS_FILE"), not to branches: left alone"
+    fi
+  fi
+  show_status
+  forget_changes
+}
+
 # --- main --------------------------------------------------------------------------------------
 case "$MODE" in
   install) install_branch_switch ;;
   refresh) refresh_clone ;;
+  uninstall) uninstall_branch_switch ;;
 esac
