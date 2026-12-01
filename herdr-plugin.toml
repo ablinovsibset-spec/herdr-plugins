@@ -1,0 +1,24 @@
+# TUI `herdr` plugin manifest (https://herdr.dev/tui/docs/plugins/).
+#
+# A thin wrapper over install.sh: Herdr desktop knows nothing about plugins, the script works on its
+# own (`bash install.sh`). The actions run with the plugin root as cwd, argv-style, no shell.
+# Nothing here runs at TUI start, nothing is built.
+
+id = "herdr-plugins"
+name = "herdr-plugins"
+version = "0.1.0"
+description = "Drag any Herdr desktop Files-panel row onto a terminal panel: clones of the stock files mod and main layout with drag_paths, installed and refreshed by install.sh."
+min_herdr_version = "0.9.0"
+platforms = ["macos", "linux"]
+
+[[actions]]
+id = "install"
+title = "Files drag: install"
+description = "Clone the stock Files mod and main layout through Herdr, make every Files row a drag source for terminals, show the cloned layout. Idempotent."
+command = ["bash", "install.sh", "install"]
+
+[[actions]]
+id = "refresh"
+title = "Files drag: refresh"
+description = "After a Herdr update: re-create the mod clone from the current stock Files mod and re-apply the patch; tells when the layout clone is stale."
+command = ["bash", "install.sh", "refresh"]
