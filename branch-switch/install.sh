@@ -493,14 +493,17 @@ patch_keys_add() {
 # same_ending SRC DST: DST was written line by line without a final newline; give it one when SRC has one.
 same_ending() { [ -n "$(tail -c 1 "$1")" ] || printf '\n' >> "$2"; }
 
-# verify_keys_add SRC DST LINES BRACES: the computed binding is exactly what was intended: the entry once,
-# LINES more lines than before (1, or 2 when an empty object was opened up), BRACES more braces (0 or 2).
+# verify_keys_add SRC DST LINES: the computed binding is exactly what was intended: the entry once,
+# LINES more lines than before (1, or 2 when an empty object is opened up), the same braces as before
+# (opening {} up adds lines, not braces), and brackets and braces balanced as before.
 verify_keys_add() {
   [ "$(count_lines_with "$KEYS_ENTRY" "$2")" -eq 1 ] || fail "internal error: the hotkey is not in the computed keys.json exactly once, nothing was written"
   [ "$(count_lines_with "$KEYS_KEY" "$1")" -eq 0 ] || fail "internal error: the chord was already bound, nothing was written"
   [ "$(wc -l < "$2" | tr -d ' ')" -eq $(( $(wc -l < "$1" | tr -d ' ') + $3 )) ] || fail "internal error: the computed keys.json has an unexpected number of lines, nothing was written"
-  [ "$(count_chars "$2" '{')" -eq $(( $(count_chars "$1" '{') + $4 )) ] || fail "internal error: the computed keys.json has unbalanced braces, nothing was written"
+  [ "$(count_chars "$2" '{')" -eq "$(count_chars "$1" '{')" ] || fail "internal error: the computed keys.json has an unexpected number of braces, nothing was written"
   [ "$(count_chars "$2" '}')" -eq "$(count_chars "$2" '{')" ] || fail "internal error: the computed keys.json has unbalanced braces, nothing was written"
+  [ "$(count_chars "$2" '[')" -eq "$(count_chars "$1" '[')" ] || fail "internal error: the computed keys.json has an unexpected number of brackets, nothing was written"
+  [ "$(count_chars "$2" ']')" -eq "$(count_chars "$2" '[')" ] || fail "internal error: the computed keys.json has unbalanced brackets, nothing was written"
 }
 
 # keys_rejected: after the hotkey was written, Herdr (which reads keys.json live) had its chance to
@@ -515,20 +518,21 @@ keys_rejected() {
 
 # stage_keys: compute the keys.json with the hotkey in $WORK_DIR/keys.json (the chord is free).
 stage_keys() {
-  local open
+  local open KEYS_LINES_ADDED
   open=$(keys_global_open "$KEYS_FILE")
   if [ -z "$open" ]; then
-    echo "cannot find the \"global\" section of $KEYS_FILE as Herdr writes it; the hotkey is skipped. Add \"$KEYS_ENTRY\" to it yourself"
+    echo "cannot find the \"global\" section of $KEYS_FILE as Herdr writes it; the hotkey is skipped. Add $KEYS_ENTRY to it yourself"
     return 1
   fi
   KEYS_OPEN_LINE=${open%% *}
   KEYS_FORM=${open#* }
   case "$KEYS_FORM" in
-    multi) patch_keys_add "$KEYS_FILE" "$WORK_DIR/keys.json" "$KEYS_OPEN_LINE" multi || fail "could not compute the keys.json with the hotkey"
-           same_ending "$KEYS_FILE" "$WORK_DIR/keys.json"; verify_keys_add "$KEYS_FILE" "$WORK_DIR/keys.json" 1 0 ;;
-    empty) patch_keys_add "$KEYS_FILE" "$WORK_DIR/keys.json" "$KEYS_OPEN_LINE" empty || fail "could not compute the keys.json with the hotkey"
-           same_ending "$KEYS_FILE" "$WORK_DIR/keys.json"; verify_keys_add "$KEYS_FILE" "$WORK_DIR/keys.json" 2 2 ;;
+    multi) KEYS_LINES_ADDED=1 ;;
+    empty) KEYS_LINES_ADDED=2 ;; # "global": {} becomes three lines
   esac
+  patch_keys_add "$KEYS_FILE" "$WORK_DIR/keys.json" "$KEYS_OPEN_LINE" "$KEYS_FORM" || fail "could not compute the keys.json with the hotkey"
+  same_ending "$KEYS_FILE" "$WORK_DIR/keys.json"
+  verify_keys_add "$KEYS_FILE" "$WORK_DIR/keys.json" "$KEYS_LINES_ADDED"
   return 0
 }
 
@@ -754,8 +758,8 @@ install_branch_switch() {
     echo "installed: click the branch name in the status bar to switch branches (layout $CLONE_LAYOUT_NAME)"
   fi
   case "$keys_state" in
-    taken:*) echo "cmd-shift-g is taken (bound to ${keys_state#taken:}); add \"$KEYS_ENTRY\" to keys.json yourself" ;;
-    missing) echo "$KEYS_FILE does not exist, the hotkey is skipped: add \"$KEYS_ENTRY\" to the \"global\" section of a keys.json yourself" ;;
+    taken:*) echo "cmd-shift-g is taken (bound to ${keys_state#taken:}); add $KEYS_ENTRY to keys.json yourself" ;;
+    missing) echo "$KEYS_FILE does not exist, the hotkey is skipped: add $KEYS_ENTRY to the \"global\" section of a keys.json yourself" ;;
   esac
 
   # Herdr's own word on the result, in both paths: both mods checked (exit code only), then the status.
@@ -764,7 +768,7 @@ install_branch_switch() {
   show_status
   # Herdr reads keys.json live: by now it has refused the file if it does not accept the binding.
   if [ "$need_keys" = 1 ] && keys_rejected; then
-    fail "Herdr rejected keys.json with the hotkey ($(oneline "$KEYS_ERROR_FILE")): keys.json is restored. Add \"$KEYS_ENTRY\" to it yourself, then re-run install"
+    fail "Herdr rejected keys.json with the hotkey ($(oneline "$KEYS_ERROR_FILE")): keys.json is restored. Add $KEYS_ENTRY to it yourself, then re-run install"
   fi
   # This run did some work: the user must end on the clone, even when only one piece was repaired.
   if [ "$did_work" = 1 ]; then ensure_layout_shown; fi
