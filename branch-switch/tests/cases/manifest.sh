@@ -99,6 +99,11 @@ test_manifest_is_a_thin_wrapper_running_the_install_script_on_demand_only() {
 }
 
 test_manifest_names_the_modes_the_script_understands() {
-  # The three actions are the script's three modes, spelled the way its usage spells them.
-  grep -qE '^Usage: install\.sh \[install\|refresh\|uninstall\]' "$PLUGIN_DIR/install.sh" || fail "expected the usage line to list install, refresh and uninstall"
+  # The three actions are the script's three modes, spelled the way its help spells them.
+  run_install --help
+  assert_status 0
+  assert_stdout 'Usage: install.sh [install|refresh|uninstall]'
+  assert_stdout '  install    (default)'
+  assert_stdout '  refresh '
+  assert_stdout '  uninstall '
 }
