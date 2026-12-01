@@ -151,3 +151,49 @@ test_install_runs_from_any_directory_without_executable_bit() {
   grep -qF "bash \"$copy_dir/install.sh\"" "$HERDR_APP_HOME/AGENTS.local.md" || fail "expected the note to name the copy at \"$copy_dir/install.sh\""
   ! grep -qF "$PLUGIN_DIR/install.sh" "$HERDR_APP_HOME/AGENTS.local.md" || fail "expected the note not to name the original plugin folder"
 }
+
+# files_drag_after_branch_switch: seed the stock Files mod from files-drag's own fixtures (when that
+# plugin sits next to this one, as in the repository) and run its real installer in this home: the two
+# plugins share my-layout, each editing its own block, whichever installs first.
+test_files_drag_installs_after_branch_switch_into_the_same_layout() {
+  local files_drag="$PLUGIN_DIR/../files-drag" out err rc
+  [ -f "$files_drag/install.sh" ] || { echo "files-drag is not next to this plugin: the cross-install check is skipped" >&2; return 0; }
+  new_home
+  mkdir -p "$HERDR_APP_HOME/mods/files"
+  cp "$files_drag/tests/fixtures/mod-main.js" "$HERDR_APP_HOME/mods/files/main.js"
+  cp "$files_drag/tests/fixtures/mod.json" "$HERDR_APP_HOME/mods/files/mod.json"
+  run_install install
+  assert_status 0
+  assert_patched_layout
+
+  # files-drag finds my-layout present and unpatched: it edits its own block and does not re-clone.
+  out="$TEST_ROOT/files-drag.out"; err="$TEST_ROOT/files-drag.err"
+  bash "$files_drag/install.sh" install >"$out" 2>"$err"
+  rc=$?
+  [ "$rc" -eq 0 ] || fail "expected files-drag's install to succeed, got exit $rc: $(cat "$err")"
+  assert_line_count "$(layout_file)" '"mod": "my-files"' 1
+  assert_line_count "$(layout_file)" '"mod": "my-workspace-status"' 1
+  assert_line_count "$(layout_file)" '"mod": "workspace-status"' 0
+  assert_line_count "$(layout_file)" '"mod": "files"' 0
+  assert_note_once
+  assert_line_count "$(notes_file)" '<!-- files-drag start -->' 1
+
+  # A re-run of either installer finds everything in place and switches nothing.
+  stub_show main
+  local before
+  before=$(snapshot)
+  run_install install
+  assert_status 0
+  assert_stdout "already installed"
+  bash "$files_drag/install.sh" install >>"$out" 2>"$err"
+  grep -qF 'already installed' "$out" || fail "expected files-drag's re-run to say already installed"
+  [ "$(snapshot)" = "$before" ] || fail "expected neither re-run to change a file"
+  assert_shown main
+
+  # Uninstalling this plugin leaves files-drag's edit in the shared layout.
+  run_install uninstall
+  assert_status 0
+  assert_line_count "$(layout_file)" '"mod": "workspace-status"' 1
+  assert_line_count "$(layout_file)" '"mod": "my-files"' 1
+  assert_exists "$HERDR_APP_HOME/mods/my-files/main.js"
+}
