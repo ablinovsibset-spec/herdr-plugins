@@ -47,7 +47,7 @@ new_home() {
 # start at zero, so its "nth call" injections (STUB_FAIL_STATUS_AT, STUB_SIGNAL_AT) count this run.
 run_install() {
   OUT="$TEST_ROOT/stdout"; ERR="$TEST_ROOT/stderr"
-  rm -f "$HERDR_APP_HOME"/.stub-count-*
+  rm -f "$HERDR_APP_HOME"/.stub-count-* 2>/dev/null
   bash "$SCRIPT" "$@" >"$OUT" 2>"$ERR"
   STATUS=$?
 }

@@ -48,11 +48,20 @@ replace_file() {
   TEMP_FILE=""
 }
 
+# restore_file BACKUP TARGET: put BACKUP back at TARGET, unless TARGET still is BACKUP (a write that
+# could not even start leaves it as it was). A backup that cannot be put back is kept for the person.
+restore_file() {
+  cmp -s "$1" "$2" && return 0
+  replace_file "$1" "$2" && return 0
+  KEEP_WORK_DIR=1
+  echo "rollback: could not restore $2, the backup is kept at $1" >&2
+}
+
 # rollback: best-effort restore of everything this run changed; never fails itself.
 rollback() {
   local item name state
-  if [ "$CREATED_CLONE$CREATED_LAYOUT$PATCHED_CLONE$PATCHED_LAYOUT$CREATED_BRANCHES$SHOWN_CHANGED$REMOVED_LAYOUT_REF$REMOVED_KEYS$NOTE_CHANGED" = "000000000" ] \
-     && [ -z "$STASHED_CLONE$BRANCHES_ASIDE$PATCHED_KEYS$CLONE_ASIDE$TEMP_FILE$TEMP_DIR$HELPERS_BEFORE" ]; then
+  if [ $((CREATED_CLONE + CREATED_LAYOUT + PATCHED_CLONE + PATCHED_LAYOUT + CREATED_BRANCHES + SHOWN_CHANGED + PATCHED_KEYS + REMOVED_LAYOUT_REF + REMOVED_KEYS + NOTE_CHANGED)) -eq 0 ] \
+     && [ -z "$STASHED_CLONE$BRANCHES_ASIDE$CLONE_ASIDE$TEMP_FILE$TEMP_DIR$HELPERS_BEFORE" ]; then
     return 0
   fi
   echo "rolling back: restoring $HERDR_HOME to the state before this run" >&2
@@ -66,16 +75,12 @@ rollback() {
   if [ "$NOTE_CHANGED" = 1 ]; then
     if [ -z "$NOTE_BACKUP" ]; then
       rm -f "$NOTES_FILE"
-    elif ! replace_file "$NOTE_BACKUP" "$NOTES_FILE"; then
-      KEEP_WORK_DIR=1
-      echo "rollback: could not restore $NOTES_FILE, the backup is kept at $NOTE_BACKUP" >&2
+    else
+      restore_file "$NOTE_BACKUP" "$NOTES_FILE"
     fi
   fi
   if [ "$REMOVED_KEYS$PATCHED_KEYS" != "00" ]; then
-    if ! replace_file "$WORK_DIR/keys.json.bak" "$KEYS_FILE"; then
-      KEEP_WORK_DIR=1
-      echo "rollback: could not restore $KEYS_FILE, the backup is kept at $WORK_DIR/keys.json.bak" >&2
-    fi
+    restore_file "$WORK_DIR/keys.json.bak" "$KEYS_FILE"
   fi
   if [ -n "$CLONE_ASIDE" ]; then
     rm -rf "$CLONE_DIR"
@@ -90,17 +95,14 @@ rollback() {
       for item in $HELPERS_BEFORE; do
         name=${item%%=*}; state=${item#*=}
         if [ "$state" = present ]; then
-          replace_file "$WORK_DIR/clone-$name.bak" "$CLONE_DIR/$name" || echo "rollback: could not restore $CLONE_DIR/$name, the backup is kept at $WORK_DIR/clone-$name.bak" >&2
+          restore_file "$WORK_DIR/clone-$name.bak" "$CLONE_DIR/$name"
         else
           rm -f "$CLONE_DIR/$name"
         fi
       done
     fi
     if [ "$PATCHED_CLONE" = 1 ]; then
-      if ! replace_file "$WORK_DIR/clone-main.js.bak" "$CLONE_JS"; then
-        KEEP_WORK_DIR=1
-        echo "rollback: could not restore $CLONE_JS, the backup is kept at $WORK_DIR/clone-main.js.bak" >&2
-      fi
+      restore_file "$WORK_DIR/clone-main.js.bak" "$CLONE_JS"
     fi
   fi
   [ -z "$TEMP_DIR" ] || rm -rf "$TEMP_DIR"
@@ -113,10 +115,7 @@ rollback() {
   if [ "$CREATED_LAYOUT" = 1 ]; then
     rm -rf "$CLONE_LAYOUT"
   elif [ "$PATCHED_LAYOUT$REMOVED_LAYOUT_REF" != "00" ]; then
-    if ! replace_file "$WORK_DIR/my-layout.json.bak" "$CLONE_LAYOUT"; then
-      KEEP_WORK_DIR=1
-      echo "rollback: could not restore $CLONE_LAYOUT, the backup is kept at $WORK_DIR/my-layout.json.bak" >&2
-    fi
+    restore_file "$WORK_DIR/my-layout.json.bak" "$CLONE_LAYOUT"
   fi
   [ -z "$TEMP_FILE" ] || rm -f "$TEMP_FILE"
   return 0
