@@ -1,3 +1,27 @@
+# AGENTS.md
+
+## Repo overview
+
+Collection of plugins for Herdr desktop (https://herdr.dev). Each plugin lives in its own folder named
+after the plugin's `id`, so the TUI `herdr` installs a plugin as a subdirectory of this repo:
+
+- `files-drag/` — drag a Files panel row onto a terminal panel: Herdr prints the absolute path, quoted, without Enter.
+- `branch-switch/` — the branch name in the status bar becomes clickable: a popup branch list with a filter; picking one runs `git switch`.
+
+A plugin folder contains: `README.md`, `herdr-plugin.toml` (manifest; actions wrap `install.sh` argv-style, no shell), `install.sh` (works standalone, idempotent, with refresh and uninstall), and `tests/`.
+
+## Testing
+
+Pure bash, no dependencies; the installer is tested against a `herdr-app` stub on a fake `HERDR_APP_HOME`:
+
+```sh
+bash files-drag/tests/run.sh              # from the repo root
+bash branch-switch/tests/run.sh           # installer tests; [name-filter] selects by substring
+bash branch-switch/tests/logic/run.sh     # branch logic, node --test, no deps, Node 22+
+```
+
+Real drag behavior, popups, hotkeys and actual cloning commands are verified manually (`herdr plugin link …`) — see each plugin's README. Tests check only the script's external behavior (exit code, output, file tree, stub state), not internals.
+
 ## Agent skills
 
 ### Issue tracker
@@ -10,4 +34,4 @@ Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-
 
 ### Domain docs
 
-Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`. Use the glossary's vocabulary once it exists; don't flag its absence.
