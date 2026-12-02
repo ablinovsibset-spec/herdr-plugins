@@ -1,0 +1,35 @@
+# Contributing
+
+## main защищена
+
+Прямые пуши в `main` запрещены настройками Branch protection на GitHub — в том числе для админов;
+force-push и удаление ветки тоже выключены. Изменения поставляются только через pull request:
+
+```sh
+git switch -c my-change
+# … изменения …
+git push -u origin my-change
+gh pr create
+gh pr merge --merge          # merge-коммит, как в истории репозитория
+```
+
+Ревью не обязательно: PR можно мерджить сразу после зелёных тестов. Если нужна вторая пара глаз —
+запросите ревью у `@ablinovsibset-spec`.
+
+## Перед PR
+
+```sh
+bash files-drag/tests/run.sh              # установщик files-drag против заглушки herdr-app
+bash branch-switch/tests/run.sh           # установщик branch-switch
+bash branch-switch/tests/logic/run.sh     # логика веток, node --test
+```
+
+То, что автотесты не покрывают (drag, popup, хоткеи, настоящее клонирование модов), проверяется
+руками через `herdr plugin link` — см. README плагина.
+
+## Стиль
+
+- Коммиты: английский императив в сабже, детали — в теле.
+- Плагины: `herdr-plugin.toml` — тонкая обёртка над `install.sh`, сам скрипт работает standalone,
+  идемпотентен и поддерживает refresh/uninstall.
+- Документация для агентов: `AGENTS.md` и `docs/agents/`; пользовательская — README на русском.
