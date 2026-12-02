@@ -10,6 +10,8 @@ after the plugin's `id`, so the TUI `herdr` installs a plugin as a subdirectory 
 
 A plugin folder contains: `README.md`, `herdr-plugin.toml` (manifest; actions wrap `install.sh` argv-style, no shell), `install.sh` (works standalone, idempotent, with refresh and uninstall), and `tests/`.
 
+`main` is protected: changes land only through pull requests — see `CONTRIBUTING.md`.
+
 ## Testing
 
 Pure bash, no dependencies; the installer is tested against a `herdr-app` stub on a fake `HERDR_APP_HOME`:
