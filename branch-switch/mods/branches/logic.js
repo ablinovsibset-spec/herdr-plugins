@@ -1,7 +1,7 @@
 // Pure branch logic for the `branches` mod and the status-bar branch label: git argument
 // lists, parsers for git output, the order and filter of the branch list, the arguments of a
-// `git switch`, the status-bar markers, where a space is (the repository both views show), where
-// the label opens the popup, and the hotkey's spelling. No imports, no I/O, no DOM: everything
+// `git switch`, the status-bar markers, where a space is (the repository both views show) and
+// where the label opens the popup. No imports, no I/O, no DOM: everything
 // here is a function of its input, so it runs unchanged in Herdr's QuickJS mod runtime and under
 // `node --test` (tests/logic/*.test.mjs).
 
@@ -67,25 +67,26 @@ export const CHANGED_KEY = "branch-switch.changed";
 // Where a space is
 
 /**
- * Where a space is now: the live folder of its first terminal that has one, else the folder it
- * was made in ("" when that is empty too). This is the rule the stock `spaces`, `worktree` and
- * `menu` mods use, and the stock status bar's branch comes from the same terminal — so the
- * branch label and the branches popup both resolve the repository through this one function
- * and can never show two different repositories.
+ * Where a space is now: the live folder of its first terminal that has one; undefined when no
+ * terminal of the space has one. This is the repository both views show, so the branch label and
+ * the branches popup can never show two different repositories. Not `space.folder`: the folder
+ * the space was made in is not where a terminal is now, and until a terminal with a folder
+ * exists there is nothing to ask git about — the label hides and the popup reports no
+ * repository, as the stock label shows nothing when there is no branch.
  *
  * `ps` is `panes()`, read once by the caller (each read copies every pane). A pane without a
  * folder (a mod pane) is skipped; only panes in the space's own tabs count.
  *
  * @param {object|null|undefined} space   the space (spaces()[i]); null/undefined gives undefined
  * @param {object[]} ps                   panes()
- * @returns {string|undefined}            the folder to ask git about; "" or undefined when there is none
+ * @returns {string|undefined}            the folder to ask git about; undefined when there is none
  * @example
  * const cwd = place(spaces().find((s) => s.active), panes()) || null;
  */
 export function place(space, ps) {
   if (!space) return undefined;
   const tabs = new Set((space.tabs ?? []).map((c) => c.id));
-  return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || space.folder;
+  return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd;
 }
 
 // Parsing git output
@@ -405,68 +406,6 @@ export function dirtyMarker(changed) {
  */
 export function rowMarker(row) {
   return row.kind === "local" ? syncMarker(row) : "";
-}
-
-// The status-bar label's tooltip
-
-/** The modifiers as a Mac menu spells them, in Apple's order; `fn` is a key there, not a glyph. */
-const MAC_MODIFIERS = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘", fn: "fn" };
-/** The same on every other platform. `cmd` is keys.json's platform modifier: Super outside a Mac. */
-const OTHER_MODIFIERS = { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: "Super", fn: "Fn" };
-const MODIFIER_ORDER = ["ctrl", "alt", "shift", "cmd", "fn"];
-/** Keys with a name shorter than the word for them, as System Settings shows them. */
-const KEY_NAMES = { escape: "Esc" };
-
-/**
- * A keys.json binding as people read it: `cmd-shift-g` is `⇧⌘G` on macOS and `Shift+Super+G`
- * elsewhere (the stock `workspace-status` hint and `new-menu` shortcut spell the modifiers the
- * same way; `cmd` is keys.json's platform modifier, Super outside a Mac). Modifiers always come
- * out in Apple's order (⌃ ⌥ ⇧ ⌘, the Finder's own ⇧⌘G); an upper-case key means Shift;
- * `secondary` is the platform modifier; a sequence (keys separated by spaces) joins its strokes
- * with a space. No binding gives "", so a tooltip can stay plain.
- *
- * @param {string|null|undefined} keys    a binding's `keys` ("cmd-shift-g")
- * @param {string} [platform]             window()?.platform
- * @returns {string}
- * @example
- * const b = keys().find((k) => k.section === "global" && k.action === "mod.open:branches");
- * tooltipWith("Switch branch", hotkeyText(b?.keys, window()?.platform));   // "Switch branch (⇧⌘G)"
- */
-export function hotkeyText(keys, platform) {
-  const strokes = (keys ?? "").trim().split(/\s+/).filter(Boolean);
-  if (!strokes.length) return "";
-  const mac = platform === "macos";
-  const names = mac ? MAC_MODIFIERS : OTHER_MODIFIERS;
-  const alias = { secondary: mac ? "cmd" : "ctrl", super: "cmd", win: "cmd" };
-  return strokes
-    .map((stroke) => {
-      const parts = stroke.split("-");
-      let key = parts.pop();
-      // A binding for the dash itself spells it as a trailing empty part: "cmd-shift--".
-      if (key === "") {
-        key = "-";
-        parts.pop();
-      }
-      const held = new Set(parts.map((m) => alias[m.toLowerCase()] ?? m.toLowerCase()));
-      if (/^[A-Z]$/.test(key)) held.add("shift");
-      const lower = key.toLowerCase();
-      const label = KEY_NAMES[lower] ?? (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1).toLowerCase());
-      return [...MODIFIER_ORDER.filter((m) => held.has(m)).map((m) => names[m]), label].join(mac ? "" : "+");
-    })
-    .join(" ");
-}
-
-/**
- * A tooltip with its hotkey in brackets when one is bound, plain otherwise.
- *
- * @param {string} text      "Switch branch"
- * @param {string} [hotkey]  hotkeyText(...) of the bound key
- * @returns {string}
- * @example
- * tooltipWith("Switch branch", "⌘⇧G")   // "Switch branch (⌘⇧G)"
- */
-export function tooltipWith(text, hotkey) {
-  return hotkey ? `${text} (${hotkey})` : text;
 }
 
 // Where the label opens the popup

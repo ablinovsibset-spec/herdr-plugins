@@ -57,11 +57,18 @@ restore_file() {
   echo "rollback: could not restore $2, the backup is kept at $1" >&2
 }
 
+# any_change: true when any of the run's change flags above is set — the sum rollback's guard
+# needs. Each new flag joins it here, and nowhere else.
+any_change() {
+  [ "$((CREATED_CLONE + CREATED_LAYOUT + PATCHED_CLONE + PATCHED_LAYOUT + CREATED_BRANCHES + \
+      SHOWN_CHANGED + PATCHED_KEYS + REMOVED_LAYOUT_REF + REMOVED_KEYS + NOTE_CHANGED))" -ne 0 ]
+}
+
 # rollback: best-effort restore of everything this run changed; never fails itself. The shown layout
 # goes back first, so nothing on screen refers to a mod that is about to disappear.
 rollback() {
   local item name state
-  if [ $((CREATED_CLONE + CREATED_LAYOUT + PATCHED_CLONE + PATCHED_LAYOUT + CREATED_BRANCHES + SHOWN_CHANGED + PATCHED_KEYS + REMOVED_LAYOUT_REF + REMOVED_KEYS + NOTE_CHANGED)) -eq 0 ] \
+  if ! any_change \
      && [ -z "$STASHED_CLONE$BRANCHES_ASIDE$CLONE_ASIDE$TEMP_FILE$TEMP_DIR$HELPERS_BEFORE" ]; then
     return 0
   fi

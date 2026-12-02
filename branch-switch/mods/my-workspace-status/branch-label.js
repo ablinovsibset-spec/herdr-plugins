@@ -13,8 +13,8 @@
 // A space on another machine keeps the stock label: no click, chevron or markers.
 
 import { div, svg } from "gpui-kit";
-import { panes, keys, window, shared, watchFolder, openOverlay, checking } from "herdr";
-import { POPUP, CHANGED_KEY, place, dirtyMarker, hotkeyText, tooltipWith, abovePoint, labelAnchor } from "./logic.js";
+import { panes, window, shared, watchFolder, openOverlay, checking } from "herdr";
+import { POPUP, CHANGED_KEY, place, dirtyMarker, abovePoint, labelAnchor } from "./logic.js";
 import { resolveRepo, readHead, readDirty } from "./repo.js";
 
 // The watch is one call per batch of changes, limited app-wide and reclaimable: a slow fallback,
@@ -22,15 +22,13 @@ import { resolveRepo, readHead, readDirty } from "./repo.js";
 const POLL_MS = 60000;
 // After a batch, how long the rest of a burst (a checkout writes HEAD, the index, logs) may land.
 const WATCH_PAUSE_MS = 150;
-/** The keys.json action that opens the popup by hotkey; its binding goes into the tooltip. */
-const OPEN_ACTION = "mod.open:branches";
 
 export class BranchLabel {
   // Made from the view's init, so `cx` is the AsyncContext that outlives a frame: a read that a
   // render asks for spawns from it. Nothing here needs a host call but the fallback poll.
   constructor(cx) {
     this.cx = cx;
-    this.cwd = null; // the place the label is about (place() of the active space); null: no folder
+    this.cwd = undefined; // the place the label is about (place() of the active space); null: no folder, undefined: the first render has not looked
     this.ping = null; // shared(CHANGED_KEY) at the last look
     this.info = undefined; // undefined: not read yet (the stock text shows); null: no repository (hidden); else what git said
     this.reading = false; // a read is running; a request meanwhile re-reads once more after it
@@ -93,12 +91,11 @@ export class BranchLabel {
     const dirty = dirtyMarker(info.dirty);
     // Only the non-zero halves, as syncMarker's rule; ↑ and ↓ coloured as the spaces sidebar does.
     const { ahead, behind } = info.counts ?? {};
-    const bound = keys().find((k) => k.section === "global" && k.action === OPEN_ACTION);
     return label("branch", name)
       .id("branch-label")
       .cursor_pointer()
       .hover((s) => s.text_color(t.foreground))
-      .tooltip(tooltipWith("Switch branch", hotkeyText(bound?.keys, window()?.platform)))
+      .tooltip("Switch branch")
       // `*` in the warning colour: the theme has no warning token, and the toast maps one to "working".
       .when(Boolean(dirty), (el) => el.child(div().flex_none().text_color(t.working).child(dirty)))
       .when(ahead > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`↑${ahead}`)))

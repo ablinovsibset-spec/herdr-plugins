@@ -1,5 +1,7 @@
 // place: where a space is now, the folder the branch label and the branches popup both take the
-// repository from. The stock mods' own rule (spaces, worktree, menu), so label and list agree.
+// repository from: the cwd of the space's first shown terminal that has one — never space.folder
+// and never the focused pane's cwd — so until a terminal with a folder exists there is nothing to
+// ask git about (the label hides; the popup reports no repository), and label and list agree.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { place } from "../../mods/branches/logic.js";
@@ -33,13 +35,13 @@ describe("place", () => {
     assert.equal(place(sp, ps), "/live/one");
   });
 
-  test("no terminal with a folder: the folder the space was made in", () => {
-    assert.equal(place(space("s1", ["t1"], "/made/here"), [pane("t1", null)]), "/made/here");
-    assert.equal(place(space("s1", [], "/made/here"), []), "/made/here");
+  test("no terminal with a folder: nothing to ask git about — not the folder the space was made in", () => {
+    assert.equal(place(space("s1", ["t1"], "/made/here"), [pane("t1", null)]), undefined);
+    assert.equal(place(space("s1", [], "/made/here"), []), undefined);
+    assert.equal(place(space("s1", ["t1"], ""), [pane("t1", null)]), undefined);
   });
 
-  test("neither a terminal folder nor a made-in folder: nothing to ask git about", () => {
-    assert.equal(place(space("s1", ["t1"], ""), [pane("t1", null)]), "");
+  test("no space at all: nothing to ask git about", () => {
     assert.equal(place(undefined, []), undefined);
     assert.equal(place(null, []), undefined);
   });

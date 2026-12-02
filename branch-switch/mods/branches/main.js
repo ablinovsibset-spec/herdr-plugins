@@ -212,7 +212,6 @@ export default class Branches extends View {
       else if (section.key === "remote") list.push(this.header(t, section.remote));
       for (const r of section.rows) list.push(this.row(r, sel, t));
     }
-    const note = this.busy ? "Switching…" : this.repo ? folderName(this.repo.top) : "";
     return v_flex()
       .id("branches")
       .track_focus(this.handle)
@@ -224,12 +223,7 @@ export default class Branches extends View {
       .text_size(13)
       .on_key_down((e, cx) => this.key(e, cx))
       .child(
-        h_flex()
-          .flex_none()
-          .items_center()
-          .justify_between()
-          .child(div().text_size(13).font_semibold().text_color(t.foreground).child(TITLE))
-          .when(Boolean(note), (el) => el.child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(note))),
+        h_flex().flex_none().items_center().child(div().text_size(13).font_semibold().text_color(t.foreground).child(TITLE)),
       )
       .child(
         h_flex().h(36).flex_none().px(10).gap(8).items_center().rounded(9).border_1().border_color(t.accent).bg(t.background)
