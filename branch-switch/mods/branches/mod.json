@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Branches",
+  "overlay": { "kind": "popup", "at": "top", "offset": 40, "width": 360, "height": 320 },
+  "palette": [
+    { "title": "Switch branch…", "command": "mod.open", "args": { "name": "branches" }, "words": "git checkout switch branch" }
+  ]
+}

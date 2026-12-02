@@ -1,0 +1,30 @@
+# TUI `herdr` plugin manifest (https://herdr.dev/tui/docs/plugins/).
+#
+# A thin wrapper over install.sh: Herdr desktop knows nothing about plugins, the script works on its
+# own (`bash install.sh`). The actions run with the plugin root as cwd, argv-style, no shell.
+# Nothing here runs at TUI start, nothing is built.
+
+id = "branch-switch"
+name = "branch-switch"
+version = "0.1.0"
+description = "Click the branch name in the Herdr desktop status bar to switch branches from a popup list: a clone of the stock workspace-status mod, the branches mod and a cmd-shift-g binding, installed, refreshed and uninstalled by install.sh."
+min_herdr_version = "0.9.0"
+platforms = ["macos", "linux"]
+
+[[actions]]
+id = "install"
+title = "Branch switch: install"
+description = "Clone the stock workspace-status mod and main layout through Herdr, make the status bar's branch label open the branches popup, put the branches mod next to it, bind cmd-shift-g when it is free, show the cloned layout. Idempotent."
+command = ["bash", "install.sh", "install"]
+
+[[actions]]
+id = "refresh"
+title = "Branch switch: refresh"
+description = "After a Herdr or plugin update: re-create the status-bar clone from the current stock mod and re-apply the patch, replace the branches mod with the plugin's copy; tells when the layout clone is stale."
+command = ["bash", "install.sh", "refresh"]
+
+[[actions]]
+id = "uninstall"
+title = "Branch switch: uninstall"
+description = "Return the status bar of my-layout to the stock mod, remove cmd-shift-g when it opens branches, delete both mod folders and the agent note. my-layout and my-files (files-drag) stay."
+command = ["bash", "install.sh", "uninstall"]
