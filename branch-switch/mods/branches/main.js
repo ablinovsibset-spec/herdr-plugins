@@ -14,6 +14,7 @@ import {
   place,
   filterBranches,
   groupBranches,
+  listHeight,
   orderBranches,
   switchArgs,
   rowMarker,
@@ -205,8 +206,9 @@ export default class Branches extends View {
     // The filter may have hidden rows: the highlight stays on a row that is still shown.
     this.at = clampSelection(this.at, rows.length);
     const sel = rows[this.at];
+    const sections = groupBranches(rows);
     const list = [];
-    for (const section of groupBranches(rows)) {
+    for (const section of sections) {
       // The current branch needs no header: its mark says it. The others are named by their group.
       if (section.key === "local") list.push(this.header(t, "Local"));
       else if (section.key === "remote") list.push(this.header(t, section.remote));
@@ -232,8 +234,9 @@ export default class Branches extends View {
       )
       .child(
         v_flex()
-          .flex_1()
-          .min_h(0)
+          // The popup's surface is as tall as its content (no size is promised to a `popup`), so
+          // the list carries its own height: its rows and headers, capped (listHeight).
+          .h(listHeight(rows))
           .overflow_y_scrollbar()
           .children(list)
           .when(rows.length === 0, (el) => el.child(div().px(10).py(6).text_color(t.dim).child(this.empty()))),

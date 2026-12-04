@@ -117,13 +117,15 @@ assert_patched_clone() {
   assert_whole_line_count "$file" "$MOD_EDIT_LABEL" 1
 }
 
-# assert_clone_helpers: the helper and the two shared modules are in the clone, as the plugin ships them.
+# assert_clone_helpers: the helper, the two shared modules and the fetch button's icon are in the
+# clone, as the plugin ships them.
 assert_clone_helpers() {
   local d
   d=$(clone_dir)
   assert_same_file "$d/branch-label.js" "$PLUGIN_DIR/mods/my-workspace-status/branch-label.js"
   assert_same_file "$d/logic.js" "$PLUGIN_DIR/mods/branches/logic.js"
   assert_same_file "$d/repo.js" "$PLUGIN_DIR/mods/branches/repo.js"
+  assert_same_file "$d/branch-sync.svg" "$PLUGIN_DIR/mods/my-workspace-status/branch-sync.svg"
 }
 
 # assert_branches_mod: the branches mod's own four files are the plugin's.

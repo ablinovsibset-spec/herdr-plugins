@@ -7,11 +7,13 @@ import {
   REV_PARSE_SHORT_ARGS,
   REV_LIST_COUNT_ARGS,
   STATUS_PORCELAIN_ARGS,
+  FETCH_ARGS,
+  FETCH_TIMEOUT_MS,
   parseBranches,
 } from "../../mods/branches/logic.js";
 import { local, remote } from "./fixtures.mjs";
 
-const LISTS = { FOR_EACH_REF_ARGS, SYMBOLIC_REF_ARGS, REV_PARSE_SHORT_ARGS, REV_LIST_COUNT_ARGS, STATUS_PORCELAIN_ARGS };
+const LISTS = { FOR_EACH_REF_ARGS, SYMBOLIC_REF_ARGS, REV_PARSE_SHORT_ARGS, REV_LIST_COUNT_ARGS, STATUS_PORCELAIN_ARGS, FETCH_ARGS };
 
 describe("git argument lists", () => {
   test("each is a frozen array of non-empty strings, without the program name", () => {
@@ -38,6 +40,19 @@ describe("git argument lists", () => {
 
   test("the dirty check takes no locks and wakes no fsmonitor: it must not touch .git and re-trigger the folder watch", () => {
     assert.deepEqual(STATUS_PORCELAIN_ARGS, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"]);
+  });
+
+  test("FETCH_ARGS: every remote, pruned, without tags, credential prompts refused instead of waited for", () => {
+    // The config flag before the subcommand, as STATUS_PORCELAIN_ARGS puts it; exec has no
+    // environment for GIT_TERMINAL_PROMPT, so -c carries the refusal. A repository without
+    // remotes exits 0: the quiet no-op the label's button relies on.
+    assert.deepEqual(FETCH_ARGS, ["-c", "credential.interactive=false", "fetch", "--all", "--prune", "--no-tags"]);
+  });
+
+  test("FETCH_TIMEOUT_MS: explicit, above exec's 30 s default, within its 10 min cap", () => {
+    assert.ok(Number.isInteger(FETCH_TIMEOUT_MS));
+    assert.ok(FETCH_TIMEOUT_MS > 30000, "above the default");
+    assert.ok(FETCH_TIMEOUT_MS <= 600000, "at most the cap");
   });
 
   test("parseBranches reads exactly the fields FOR_EACH_REF_ARGS asks git for", () => {

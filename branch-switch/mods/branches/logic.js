@@ -1,7 +1,7 @@
 // Pure branch logic for the `branches` mod and the status-bar branch label: git argument
-// lists, parsers for git output, the order and filter of the branch list, the arguments of a
-// `git switch`, the status-bar markers, where a space is (the repository both views show) and
-// where the label opens the popup. No imports, no I/O, no DOM: everything
+// lists, parsers for git output, the order, filter and height of the branch list, the arguments
+// of a `git switch`, the status-bar markers, where a space is (the repository both views show)
+// and where the label opens the popup. No imports, no I/O, no DOM: everything
 // here is a function of its input, so it runs unchanged in Herdr's QuickJS mod runtime and under
 // `node --test` (tests/logic/*.test.mjs).
 
@@ -44,6 +44,23 @@ export const REV_LIST_COUNT_ARGS = Object.freeze(["rev-list", "--left-right", "-
  * would re-trigger the folder watch on `.git` and loop; this leaves `.git` untouched.
  */
 export const STATUS_PORCELAIN_ARGS = Object.freeze(["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"]);
+
+/**
+ * `git -c credential.interactive=false fetch --all --prune --no-tags`, for the label's fetch
+ * button. Every remote at once — the list shows more than origin; `--prune` drops branches
+ * deleted on the remote, so the list says what exists; `--no-tags` spares the download of tags
+ * the list never reads. `credential.interactive=false` turns a credential prompt (a private
+ * remote, no stored credentials) into a quick refusal instead of a silent wait for input that
+ * will never come — exec has no environment to set GIT_TERMINAL_PROMPT through. A repository
+ * without remotes fetches nothing and exits 0.
+ */
+export const FETCH_ARGS = Object.freeze(["-c", "credential.interactive=false", "fetch", "--all", "--prune", "--no-tags"]);
+
+/**
+ * How long a fetch may take: a first fetch of a large remote outruns exec's 30 s default.
+ * Explicit on every fetch, within the 10 min cap; the label's spinner runs meanwhile.
+ */
+export const FETCH_TIMEOUT_MS = 60000;
 
 // What the status-bar label and the branches popup must agree on. The popup's view and the label
 // both import these, so they cannot drift; mod.json declares the same size for `mod.open`.
@@ -336,6 +353,50 @@ export function groupBranches(rows) {
     groups.push(group);
   }
   return groups;
+}
+
+// The popup's list height
+
+/** One row of the list, as `row()` draws it: `.h(28)`. */
+export const ROW_HEIGHT = 28;
+
+/** One group header, as `header()` draws it: `.pt(6).pb(2)` around an 11px text line. */
+export const HEADER_HEIGHT = 24;
+
+/** The one placeholder line ("Loading…", "No branches."): `.px(10).py(6)` around a 13px text line. */
+export const EMPTY_HEIGHT = 30;
+
+/**
+ * The popup's chrome around its list: the root's `p(12)` above and below, the title row (a 13px
+ * text line) and the input row (`h(36)`), with the root's `gap(8)` between the three.
+ */
+export const LIST_CHROME = 12 * 2 + 18 + 8 + 36 + 8; // 94
+
+/**
+ * The most the list itself may be: POPUP.height minus the chrome, so a full list keeps the whole
+ * popup near POPUP.height. The popup's surface is as tall as its content — for a `popup` no size
+ * is promised (the `window` kind's "as big as its content unless width/height" is not said of it,
+ * and on 0.1.18 the declared height does not stretch it) — so the view gives every part its own
+ * height, the list included.
+ */
+export const LIST_CAP = POPUP.height - LIST_CHROME;
+
+/**
+ * The height the branches popup's list container gets: every visible row and every group header
+ * the list draws — the current branch's section draws none, its mark is on the row — capped at
+ * LIST_CAP, so a long list scrolls instead of growing the popup over the screen. An empty list
+ * (still loading, nothing found, no repository) is the height of its one placeholder line, so
+ * the popup hugs its content the way short lists do.
+ *
+ * @param {BranchRow[]} rows   the filtered rows (filterBranches), in list order
+ * @returns {number}            pixels for the list container's `.h(...)`
+ * @example
+ * .h(listHeight(rows))
+ */
+export function listHeight(rows) {
+  if (!rows.length) return Math.min(LIST_CAP, EMPTY_HEIGHT);
+  const headers = groupBranches(rows).filter((section) => section.key !== "current").length;
+  return Math.min(LIST_CAP, rows.length * ROW_HEIGHT + headers * HEADER_HEIGHT);
 }
 
 // Switching

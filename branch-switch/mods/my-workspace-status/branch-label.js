@@ -6,16 +6,19 @@
 // What it adds to the stock text: the branch is read from git itself (the stock's space.branch
 // only stands in until then, since what refreshes it is undocumented); `*` when the tree is
 // dirty and `↑N ↓M` against the upstream; a chevron, a pointer cursor, a brighter hover and a
-// "Switch branch" tooltip; and a click opens the `branches` popup above the bar. The label
+// "Switch branch" tooltip; a click opens the `branches` popup above the bar; and a button beside
+// the name fetches every remote of the repository (a sync icon, a spinner while it runs, git's
+// refusal as a toast), so the list sees branches that exist on the remotes without leaving Herdr.
+// The label
 // re-reads when the repository's git folder changes (a checkout, a commit, a fetch: the stock
 // spaces sidebar's watch), when the active space or its first terminal moves, when the popup
 // switched (its ping in shared state) and, gently, every minute in case the watch was reclaimed.
 // A space on another machine keeps the stock label: no click, chevron or markers.
 
 import { div, svg } from "gpui-kit";
-import { panes, window, shared, watchFolder, openOverlay, checking } from "herdr";
-import { POPUP, CHANGED_KEY, place, dirtyMarker, abovePoint, labelAnchor } from "./logic.js";
-import { resolveRepo, readHead, readDirty } from "./repo.js";
+import { panes, window, shared, watchFolder, openOverlay, notify, checking } from "herdr";
+import { POPUP, CHANGED_KEY, place, dirtyMarker, abovePoint, labelAnchor, clipError } from "./logic.js";
+import { resolveRepo, readHead, readDirty, fetchRemote } from "./repo.js";
 
 // The watch is one call per batch of changes, limited app-wide and reclaimable: a slow fallback,
 // the stock spaces sidebar's 60 s, and only while the window is in front.
@@ -35,6 +38,7 @@ export class BranchLabel {
     this.again = false;
     this.watching = null; // { common, pending }: the watch on the repository's git folder
     this.stopped = false; // stop() was called (the view is gone): a read still in flight ends without starting anything
+    this.fetching = false; // a fetch is running: the button shows a spinner and takes no more clicks
     // During `herdr-app check` init runs for real with no window: no timer is left behind.
     this.poll = checking() ? null : cx.timer.every(POLL_MS, () => { if (window()?.visible) this.look(); });
   }
@@ -101,8 +105,54 @@ export class BranchLabel {
       .when(ahead > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`↑${ahead}`)))
       .when(behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`↓${behind}`)))
       .child(svg("mods/workspace-chrome/chevron-down.svg").size(11))
+      .child(this.fetchButton(t))
       // The left button only: the popup opens above the bar, from the label's own box.
       .on_mouse_down("left", (e) => this.popup(e));
+  }
+
+  // The fetch button at the row's end: a sync icon; a spinner while the fetch runs. Its own mouse
+  // down is stopped, so pressing it never opens the popup the label around it opens.
+  fetchButton(t) {
+    return div()
+      .id("branch-fetch")
+      .flex_none()
+      .cursor_pointer()
+      .hover((s) => s.text_color(t.foreground))
+      .tooltip("Fetch branches")
+      .on_mouse_down("left", (_e, cx) => {
+        cx.stop_propagation();
+        this.fetch();
+      })
+      .child(
+        this.fetching
+          ? svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.dim).spin(900)
+          : svg("mods/my-workspace-status/branch-sync.svg").size(11).flex_none(),
+      );
+  }
+
+  // Fetches every remote of the repository shown (fetchRemote, one at a time — further clicks
+  // wait for the running one): branches that exist on the remotes reach the list, and the label's
+  // markers follow on their own through the git-folder watch. Success is silent: nothing changed
+  // means nothing to say, and new refs announce themselves to the label. A refusal is a toast
+  // with git's own words — the one place a fetch can speak from, the label has no error line.
+  fetch() {
+    if (this.fetching || !this.info) return;
+    const top = this.info.top;
+    this.fetching = true;
+    this.cx.spawn(async (cx) => {
+      let r = null;
+      try {
+        r = await fetchRemote(top);
+      } catch (e) {
+        notify({ title: "Fetch", body: `Could not fetch: ${clipError(String(e?.message ?? e))}`, level: "error" });
+      }
+      if (r && r.code !== 0) {
+        const why = clipError(r.stderr || r.stdout);
+        notify({ title: "Fetch", body: why || `git fetch exited with code ${r.code}.`, level: "error" });
+      }
+      this.fetching = false;
+      cx.notify();
+    });
   }
 
   popup(e) {

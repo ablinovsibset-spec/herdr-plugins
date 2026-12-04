@@ -12,6 +12,8 @@ import {
   REV_PARSE_SHORT_ARGS,
   REV_LIST_COUNT_ARGS,
   STATUS_PORCELAIN_ARGS,
+  FETCH_ARGS,
+  FETCH_TIMEOUT_MS,
   parseBranches,
   parseHead,
   parseAheadBehind,
@@ -100,6 +102,25 @@ export async function readBranches(top) {
   const r = await exec("git", FOR_EACH_REF_ARGS, { cwd: top });
   if (r.code !== 0) throw new Error(clipError(r.stderr) || "git for-each-ref failed.");
   return parseBranches(r.stdout);
+}
+
+/**
+ * Asks every remote of the repository for their branches: FETCH_ARGS (all remotes, pruned, no
+ * tags, credential prompts refused instead of waited for). The refusal comes back as the result,
+ * not as a rejection — git's own stderr is what the fetch button's toast says — and only a fetch
+ * that could not run at all (git missing, the folder gone, a timeout) rejects. A repository
+ * without remotes fetches nothing and succeeds. Nothing here touches the worktree; new refs wake
+ * the label's watch on the git folder, so the label re-reads on its own when a fetch brought
+ * something.
+ *
+ * @param {string} top   the repository's worktree root (resolveRepo)
+ * @returns {Promise<{ code: number, stdout: string, stderr: string }>}  an ExecResult
+ * @example
+ * const r = await fetchRemote(repo.top);
+ * if (r.code !== 0) notify({ title: "Fetch", body: clipError(r.stderr), level: "error" });
+ */
+export async function fetchRemote(top) {
+  return exec("git", FETCH_ARGS, { cwd: top, timeout: FETCH_TIMEOUT_MS });
 }
 
 /**
