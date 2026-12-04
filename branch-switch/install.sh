@@ -214,13 +214,15 @@ KEYS_ERROR_FILE="$HERDR_HOME/keys.json.error"
 NOTES_FILE="$HERDR_HOME/AGENTS.local.md"
 OLD_MODS_DIR="$HERDR_HOME/mods-old"
 
-# The plugin's own files: the branches mod (copied whole) and the helpers the status-bar clone imports.
+# The plugin's own files: the branches mod (copied whole), the files the status-bar clone uses
+# (the helpers it imports as ./name.js and the fetch button's icon at the clone's asset prefix).
 PLUGIN_BRANCHES_DIR="$SCRIPT_DIR/mods/branches"
 PLUGIN_LABEL="$SCRIPT_DIR/mods/my-workspace-status/branch-label.js"
+PLUGIN_ICON="$SCRIPT_DIR/mods/my-workspace-status/branch-sync.svg"
 PLUGIN_LOGIC="$PLUGIN_BRANCHES_DIR/logic.js"
 PLUGIN_REPO="$PLUGIN_BRANCHES_DIR/repo.js"
 BRANCHES_FILES="mod.json main.js logic.js repo.js"
-CLONE_HELPERS="branch-label.js logic.js repo.js"
+CLONE_HELPERS="branch-label.js logic.js repo.js branch-sync.svg"
 REFERENCE_CLONE_JS="$SCRIPT_DIR/reference/my-workspace-status.main.js"
 
 # The status-bar edit: three whole-line anchors of the stock workspace-status/main.js (l.3, l.17, l.25 on
@@ -268,6 +270,7 @@ for f in $BRANCHES_FILES; do
   [ -f "$PLUGIN_BRANCHES_DIR/$f" ] || fail "the plugin's file mods/$BRANCHES_NAME/$f is missing: the plugin folder is incomplete, re-install it"
 done
 [ -f "$PLUGIN_LABEL" ] || fail "the plugin's file mods/$CLONE_MOD_NAME/branch-label.js is missing: the plugin folder is incomplete, re-install it"
+[ -f "$PLUGIN_ICON" ] || fail "the plugin's file mods/$CLONE_MOD_NAME/branch-sync.svg is missing: the plugin folder is incomplete, re-install it"
 [ -f "$REFERENCE_CLONE_JS" ] || fail "the plugin's file reference/my-workspace-status.main.js is missing: the plugin folder is incomplete, re-install it"
 
 # --- Herdr's CLI -------------------------------------------------------------------------------
@@ -671,12 +674,14 @@ keys_taken_message() {
 
 # --- The pieces of an install ------------------------------------------------------------------
 
-# plugin_helper NAME: the plugin's file the clone imports as ./NAME.js.
+# plugin_helper NAME: the plugin's file the clone uses as NAME (the .js helpers it imports, the
+# icon it references at its asset path).
 plugin_helper() {
   case "$1" in
     logic.js) echo "$PLUGIN_LOGIC" ;;
     repo.js) echo "$PLUGIN_REPO" ;;
     branch-label.js) echo "$PLUGIN_LABEL" ;;
+    branch-sync.svg) echo "$PLUGIN_ICON" ;;
     *) fail "internal error: unknown helper $1" ;;
   esac
 }
@@ -812,8 +817,10 @@ write_note() {
 
 - `mods/my-workspace-status` is a clone of the stock `workspace-status` mod with three small edits in
   `main.js` (an import, an `init`/`close` pair, the branch-label line); everything else lives in
-  `branch-label.js` next to it, with the shared `logic.js` and `repo.js`. The label reads the branch
-  from git, shows `*` (uncommitted changes) and `↑N ↓M` (ahead/behind), and a click opens `branches`.
+  `branch-label.js` next to it, with the shared `logic.js` and `repo.js` and the fetch button's icon
+  (`branch-sync.svg`). The label reads the branch from git, shows `*` (uncommitted changes) and
+  `↑N ↓M` (ahead/behind), a click opens `branches`, and the button beside the name fetches every
+  remote of the repository.
 - `mods/branches` is the plugin's own mod (not a clone): the popup list of branches, with the palette
   entry "Switch branch…". The hotkey is the `cmd-shift-g` binding in `keys.json` (`mod.open:branches`),
   which the installer wrote only when the chord was free.
