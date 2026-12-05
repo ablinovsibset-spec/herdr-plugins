@@ -24,6 +24,8 @@ bash branch-switch/tests/logic/run.sh     # branch logic, node --test, no deps, 
 
 Real drag behavior, popups, hotkeys and actual cloning commands are verified manually (`herdr plugin link …`) — see each plugin's README. Tests check only the script's external behavior (exit code, output, file tree, stub state), not internals.
 
+CI (`.github/workflows/tests.yml`) runs the three suites plus ShellCheck on every push and every PR. The matrix is deliberate: the suites pin their own PATH, so `ubuntu-latest` exercises Bash 5 + GNU tools and `macos-latest` Bash 3.2 + BSD tools — both legs are required checks on `main`. ShellCheck (upstream v0.10.0, `-s bash -S warning -e SC2034`) runs on the Ubuntu leg.
+
 ## Agent skills
 
 ### Issue tracker

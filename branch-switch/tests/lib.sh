@@ -222,13 +222,13 @@ assert_installed() {
 
 # hand_clone_mod: create the status-bar clone the way Herdr does (unpatched).
 hand_clone_mod() {
-  herdr-app do mod.clone '{"name":"workspace-status","as":"my-workspace-status"}' > /dev/null
+  herdr-app 'do' mod.clone '{"name":"workspace-status","as":"my-workspace-status"}' > /dev/null
   assert_same_file "$(clone_dir)/main.js" "$FIXTURES/workspace-status-main.js"
 }
 
 # hand_clone_layout: create the layout clone the way Herdr does (unpatched, provenance recorded).
 hand_clone_layout() {
-  herdr-app do layout.clone '{"name":"main","as":"my-layout"}' > /dev/null
+  herdr-app 'do' layout.clone '{"name":"main","as":"my-layout"}' > /dev/null
   assert_line_count "$(layout_file)" "$LAYOUT_ANCHOR" 1
 }
 

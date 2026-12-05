@@ -39,7 +39,7 @@ rollback() {
   if [ "$SHOWN_CHANGED" = 1 ]; then
     if [ -z "$SHOWN_BEFORE" ]; then
       echo "rollback: the layout shown before this run is unknown; check 'herdr-app status' and switch if needed" >&2
-    elif [ "$SHOWN_BEFORE" != "$CLONE_LAYOUT_NAME" ] && ! herdr-app do layout.switch "{\"name\":\"$SHOWN_BEFORE\"}" >/dev/null 2>&1; then
+    elif [ "$SHOWN_BEFORE" != "$CLONE_LAYOUT_NAME" ] && ! herdr-app 'do' layout.switch "{\"name\":\"$SHOWN_BEFORE\"}" >/dev/null 2>&1; then
       echo "rollback: could not show layout $SHOWN_BEFORE again; run: herdr-app do layout.switch '{\"name\":\"$SHOWN_BEFORE\"}'" >&2
     fi
   fi
@@ -167,7 +167,7 @@ no_window_error() { [ "$1" -eq 2 ] || grep -qF 'no Herdr window' "$WORK_DIR/err"
 # herdr_do COMMAND JSON: `herdr-app do COMMAND JSON`, which needs Herdr's window: refuse when there is
 # none. Otherwise HERDR_RC holds the exit code for the caller's own failure message.
 herdr_do() {
-  run_herdr do "$1" "$2"
+  run_herdr 'do' "$1" "$2"
   if no_window_error "$HERDR_RC"; then
     fail "no Herdr window is running for $HERDR_HOME (herdr-app do $1 exited $HERDR_RC): open Herdr and re-run"
   fi

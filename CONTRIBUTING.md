@@ -24,6 +24,10 @@ bash branch-switch/tests/run.sh           # установщик branch-switch
 bash branch-switch/tests/logic/run.sh     # логика веток, node --test
 ```
 
+Эти же сьюты плюс shellcheck гоняются в CI (`.github/workflows/tests.yml`) на каждый пуш и на каждый
+PR — матрицей ubuntu-latest (Bash 5 + GNU-утилиты) и macos-latest (Bash 3.2 + BSD-утилиты); обе ноги
+обязательны для мерджа. Локальный прогон перед PR не обязателен, но экономит круг туда-обратно.
+
 То, что автотесты не покрывают (drag, popup, хоткеи, настоящее клонирование модов), проверяется
 руками через `herdr plugin link` — см. README плагина.
 

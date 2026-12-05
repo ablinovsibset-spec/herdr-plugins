@@ -45,6 +45,7 @@ test_manifest_is_a_thin_wrapper_running_the_install_script_on_demand_only() {
         [ -z "$a_id" ] || records="$records$a_id	$a_title	$a_description	$a_command"$'\n'
         a_id="" a_title="" a_description="" a_command=""
         section=${line#\[\[}; section=${section%\]\]}
+        # shellcheck disable=SC2254  # allowed_tables is a pattern by design: | separated table names
         case "$section" in
           $allowed_tables) ;;
           *) fail "unexpected [[$section]] table in the manifest: nothing may run at TUI start, be built, add panes, events, link handlers or keybindings" ;;
