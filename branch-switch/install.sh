@@ -76,7 +76,7 @@ rollback() {
   if [ "$SHOWN_CHANGED" = 1 ]; then
     if [ -z "$SHOWN_BEFORE" ]; then
       echo "rollback: the layout shown before this run is unknown; check 'herdr-app status' and switch if needed" >&2
-    elif [ "$SHOWN_BEFORE" != "$CLONE_LAYOUT_NAME" ] && ! herdr-app do layout.switch "{\"name\":\"$SHOWN_BEFORE\"}" >/dev/null 2>&1; then
+    elif [ "$SHOWN_BEFORE" != "$CLONE_LAYOUT_NAME" ] && ! herdr-app 'do' layout.switch "{\"name\":\"$SHOWN_BEFORE\"}" >/dev/null 2>&1; then
       echo "rollback: could not show layout $SHOWN_BEFORE again; run: herdr-app do layout.switch '{\"name\":\"$SHOWN_BEFORE\"}'" >&2
     fi
   fi
@@ -247,10 +247,13 @@ export MOD_STOP_LINE='    this.branchLabel?.stop();'
 export MOD_REPLACEMENT_LABEL='      .children(this.branchLabel.render(space, label, t))'
 # The status block of the stock main layout (and of a clone of it) keeps its id ("status") and only
 # points at the mod clone. Herdr re-serialises cloned layouts, so never anchor on more than this line.
+# shellcheck disable=SC2089  # the quotes are data for awk's ENVIRON, never re-parsed by the shell
 export LAYOUT_ANCHOR='"mod": "workspace-status"'
+# shellcheck disable=SC2089  # the quotes are data for awk's ENVIRON, never re-parsed by the shell
 export LAYOUT_REPLACEMENT='"mod": "my-workspace-status"'
 # The direction of the layout edit: install points the block at the clone, uninstall back at the stock mod.
 LAYOUT_FROM="$LAYOUT_ANCHOR" LAYOUT_TO="$LAYOUT_REPLACEMENT"
+# shellcheck disable=SC2090  # consumed through awk's ENVIRON, so the quotes survive as data
 export LAYOUT_FROM LAYOUT_TO
 # The hotkey, in the string form keys.json uses for mod.open (like "cmd-p": "mod.open:picker").
 KEYS_ACTION_NAME=mod.open:branches
@@ -289,7 +292,7 @@ no_window_error() { [ "$1" -eq 2 ] || grep -qF 'no Herdr window' "$WORK_DIR/err"
 # herdr_do COMMAND JSON: `herdr-app do COMMAND JSON`, which needs Herdr's window: refuse when there is
 # none. Otherwise HERDR_RC holds the exit code for the caller's own failure message.
 herdr_do() {
-  run_herdr do "$1" "$2"
+  run_herdr 'do' "$1" "$2"
   if no_window_error "$HERDR_RC"; then
     fail "no Herdr window is running for $HERDR_HOME (herdr-app do $1 exited $HERDR_RC): open Herdr and re-run"
   fi

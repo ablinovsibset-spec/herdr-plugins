@@ -2,14 +2,14 @@
 
 # hand_clone_layout: create the layout clone the way Herdr does (unpatched, provenance recorded).
 hand_clone_layout() {
-  herdr-app do layout.clone '{"name":"main","as":"my-layout"}' > /dev/null
+  herdr-app 'do' layout.clone '{"name":"main","as":"my-layout"}' > /dev/null
   assert_patched_layout_missing
 }
 assert_patched_layout_missing() { assert_line_count "$HERDR_APP_HOME/layouts/my-layout.json" '"mod": "files"' 1; }
 
 # hand_clone_mod: create the mod clone the way Herdr does (unpatched).
 hand_clone_mod() {
-  herdr-app do mod.clone '{"name":"files","as":"my-files"}' > /dev/null
+  herdr-app 'do' mod.clone '{"name":"files","as":"my-files"}' > /dev/null
   assert_line_count "$HERDR_APP_HOME/mods/my-files/main.js" '.drag_paths(' 0
 }
 

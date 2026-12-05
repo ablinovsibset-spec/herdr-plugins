@@ -11,6 +11,7 @@ TESTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 . "$TESTS_DIR/lib.sh" || exit 2
 for f in "$TESTS_DIR"/cases/*.sh; do
+  # shellcheck disable=SC1090  # the case list is a glob by design, not a constant path
   . "$f" || { echo "tests: cannot load $f (syntax error?)" >&2; exit 2; }
 done
 
