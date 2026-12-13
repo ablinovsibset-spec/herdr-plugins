@@ -1,0 +1,34 @@
+{
+  "id": "root",
+  "type": "column",
+  "titlebar": "none",
+  "traffic_lights": [16, 18],
+  "theme": "graphite",
+  "font_size": 15,
+  "background": "#131619",
+  "padding": [6, 6],
+  "gap": 8,
+  "children": [
+    {
+      "id": "tabs",
+      "type": "block",
+      "size": { "px": 38 },
+      "window_drag": true,
+      "content": { "mod": "terminals-bar" }
+    },
+    {
+      "id": "main",
+      "type": "block",
+      "content": {
+        "tab": "active",
+        "pane": {
+          "header": { "content": { "mod": "terminals-pane" }, "height": 38 },
+          "background": "#17191c",
+          "radius": 12,
+          "gap": 8,
+          "lone": true
+        }
+      }
+    }
+  ]
+}

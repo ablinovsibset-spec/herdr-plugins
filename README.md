@@ -7,6 +7,7 @@
 |---|---|
 | [`files-drag`](files-drag/) | Любой ряд панели Files (файл или папку) можно перетащить на терминальную панель: Herdr печатает абсолютный путь в кавычках, без Enter. |
 | [`branch-switch`](branch-switch/) | Имя ветки в статус-баре становится кликабельным: всплывающий список веток с фильтром (клик, `cmd-shift-g` или палитра), выбор сразу выполняет `git switch`, ошибка git показывается в списке. |
+| [`space-folder`](space-folder/) | «+» в сайдбаре Spaces и `cmd-n` спрашивают, в какой папке жить новому space: штатный системный диалог выбора папки, выбранная папка становится рабочей папкой нового space (терминалы, Files, авто-имя); Esc ничего не создаёт, на удалённой машине — как раньше. |
 
 ## Установка
 
@@ -17,6 +18,8 @@ herdr plugin install ablinovsibset-spec/herdr-plugins/files-drag
 herdr plugin action invoke files-drag.install
 herdr plugin install ablinovsibset-spec/herdr-plugins/branch-switch
 herdr plugin action invoke branch-switch.install
+herdr plugin install ablinovsibset-spec/herdr-plugins/space-folder
+herdr plugin action invoke space-folder.install
 ```
 
 Для локальной проверки без публикации плагин линкуется своей папкой:

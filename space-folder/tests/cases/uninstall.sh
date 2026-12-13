@@ -128,6 +128,33 @@ test_uninstall_restores_the_application_default_when_the_note_lost_the_previous_
   assert_missing "$(overlay_dir)"
 }
 
+test_uninstall_says_what_it_left_shown_when_the_note_lost_the_creation_marker() {
+  # The layout twin of the keys fallback above: the note lost its creation marker (re-created or
+  # trimmed by hand), so uninstall cannot prove it owns the shown layout — it never switches away
+  # from one it cannot prove it created, and it says so, naming the layout and the manual remedy,
+  # instead of leaving the app on my-layout in silence.
+  new_home
+  run_install install
+  assert_status 0
+  grep -vF -- "created my-layout from" "$(notes_file)" > "$TEST_ROOT/notes.json" && mv "$TEST_ROOT/notes.json" "$(notes_file)"
+  assert_line_count "$(notes_file)" 'created my-layout from' 0
+  run_install uninstall
+  assert_status 0
+  # The reference, the folders and the note are still returned as always.
+  assert_line_count "$(layout_file)" '"mod": "spaces"' 1
+  assert_missing "$(clone_dir)"
+  assert_missing "$(overlay_dir)"
+  assert_no_note
+  assert_keys_unchanged
+  # The shown layout is left alone — with the message, not in silence.
+  assert_shown my-layout
+  assert_stub_calls 'do layout.switch' 0
+  assert_out "does not record"
+  assert_out "my-layout"
+  assert_out 'layout.switch'
+  assert_stdout "uninstalled"
+}
+
 test_uninstall_works_without_a_keys_json() {
   installed_home
   rm "$(keys_file)"

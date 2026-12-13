@@ -5,6 +5,7 @@ test_help_lists_the_modes_and_the_rollback_hint() {
   run_install --help
   assert_status 0
   assert_stdout "install"
+  assert_stdout "refresh"
   assert_stdout "uninstall"
   assert_stdout 'layout.switch'
   assert_stdout "ctrl-alt-shift-escape"
@@ -20,10 +21,11 @@ test_bad_arguments_are_rejected_with_the_usage() {
   assert_status 2
   assert_out "unexpected argument 'frobnicate'"
   assert_out "install"
+  assert_out "refresh"
   assert_out "uninstall"
   assert_no_out "unbound"
 
-  run_install install extra
+  run_install refresh extra
   assert_status 2
   assert_out "unexpected argument 'extra'"
   assert_no_out "unbound"

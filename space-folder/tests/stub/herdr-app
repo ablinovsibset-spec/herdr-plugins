@@ -140,11 +140,12 @@ case "${1:-}" in
         [ -e "$home/mods/$to" ] && refuse "cannot clone mod: $to already exists"
         case "${STUB_FAIL_CLONE:-0}" in 1 | mod) refuse "cannot clone mod: $to (stub failure)" ;; esac
         cp -R "$home/mods/$from" "$home/mods/$to" || refuse "cannot clone mod: copy failed"
-        # Herdr rewrites the clone's own mods/<name>/ asset paths to the new name (spaces has none
-        # of its own: its clone's main.js stays byte-identical to the stock one).
+        # Herdr rewrites the clone's own asset paths and self-opening overlay names to the new name
+        # (verified on Herdr 0.1.20 cloning sheet-side, which opens itself as the machines-menu
+        # overlay; spaces has neither, so its clone's main.js stays byte-identical to the stock one).
         for f in "$home/mods/$to"/*.js; do
           [ -e "$f" ] || continue
-          sed "s|mods/$from/|mods/$to/|g" "$f" > "$f.stub-tmp" && mv "$f.stub-tmp" "$f"
+          sed "s|mods/$from/|mods/$to/|g; s|mod: \"$from\"|mod: \"$to\"|g" "$f" > "$f.stub-tmp" && mv "$f.stub-tmp" "$f"
         done
         printf '{ "place": "none", "cloned_from": { "name": "%s", "version": "%s" } }\n' "$from" "$version" > "$home/mods/$to/mod.json"
         printf '{ "mod": "%s" }\n' "$to"

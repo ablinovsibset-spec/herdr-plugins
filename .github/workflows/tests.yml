@@ -1,8 +1,8 @@
-# Runs all three test suites on every push (any branch) and on every PR to main.
+# Runs all five test suites on every push (any branch) and on every PR to main.
 # The matrix is deliberate: the suites pin their own PATH (/usr/bin:/bin:/usr/sbin:/sbin), so the
 # macOS leg exercises Bash 3.2 + BSD awk/sed/grep and the Ubuntu leg Bash 5 + GNU tools — the two
-# environments the installers support (see the headers of files-drag/install.sh and
-# branch-switch/install.sh). ShellCheck runs on the Ubuntu leg only: it is OS-independent.
+# environments the installers support (see the headers of the plugins' install.sh). ShellCheck runs
+# on the Ubuntu leg only: it is OS-independent.
 name: Tests
 
 on:
@@ -53,3 +53,7 @@ jobs:
         run: bash branch-switch/tests/run.sh
       - name: branch logic tests
         run: bash branch-switch/tests/logic/run.sh
+      - name: space-folder installer tests
+        run: bash space-folder/tests/run.sh
+      - name: space-folder logic tests
+        run: bash space-folder/tests/logic/run.sh
