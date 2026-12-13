@@ -4,8 +4,9 @@
 // chosen, plus the picker's confirm-button text. No imports, no I/O, no DOM: everything here is
 // a function of its input, so it runs unchanged in Herdr's QuickJS mod runtime and under
 // `node --test` (tests/logic/*.test.mjs). The entry points that consult it live in
-// space-folder.js (imported by a clone of the stock spaces mod); later versions of this plugin
-// give the other creation entry points the same decisions.
+// space-folder.js, imported by the patched clone of either sidebar renderer (the standalone
+// `spaces` mod or `sheet-side`); later versions of this plugin give the other creation entry
+// points the same decisions.
 
 /** The folder picker's confirm-button text (`pickFolder({ prompt })`): the button names what happens next. */
 export const PICKER_PROMPT = "Create space";
