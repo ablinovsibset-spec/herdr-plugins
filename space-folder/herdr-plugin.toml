@@ -7,7 +7,7 @@
 id = "space-folder"
 name = "space-folder"
 version = "0.1.0"
-description = "The plus in the Herdr desktop spaces sidebar and the cmd-n hotkey ask which folder the new space lives in, instead of the focused terminal's working directory: a clone of the sidebar renderer the layout references (spaces or sheet-side) and of the layout itself, the plugin's overlay mod bound to cmd-n, installed and uninstalled by install.sh."
+description = "The plus in the Herdr desktop spaces sidebar and the cmd-n hotkey ask which folder the new space lives in, instead of the focused terminal's working directory: a clone of the sidebar renderer the layout references (spaces or sheet-side) and of the layout itself, the plugin's overlay mod bound to cmd-n, installed, refreshed and uninstalled by install.sh."
 min_herdr_version = "0.9.0"
 platforms = ["macos", "linux"]
 
