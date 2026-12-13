@@ -72,6 +72,17 @@ new_sheet_home() {
   cp "$FIXTURES/layout-main-sheet.json" "$HERDR_APP_HOME/layouts/main.json"
 }
 
+# new_both_home: a hand-built hybrid — the stock main layout carries the 0.1.20 sheet sidebar AND a
+# standalone spaces list (a person mixing the two sidebar eras leaves this), so both stock mods exist
+# and the layout references both renderers. Install must patch every renderer the layout references.
+new_both_home() {
+  new_sheet_home
+  mkdir -p "$HERDR_APP_HOME/mods/spaces"
+  cp "$FIXTURES/spaces-main.js" "$HERDR_APP_HOME/mods/spaces/main.js"
+  cp "$FIXTURES/spaces-mod.json" "$HERDR_APP_HOME/mods/spaces/mod.json"
+  cp "$FIXTURES/layout-main-both.json" "$HERDR_APP_HOME/layouts/main.json"
+}
+
 # run_install [args...]: run the script under test; result in STATUS, OUT, ERR. The stub's call counters
 # start at zero, so its "nth call" injections (STUB_FAIL_STATUS_AT, STUB_SIGNAL_AT) count this run.
 run_install() {
@@ -214,6 +225,22 @@ assert_patched_sheet_layout() {
   assert_line_count "$file" '"id": "spaces"' 1
 }
 
+# assert_patched_both_layout: the layout clone points BOTH of its sidebar references at the clones —
+# the standalone spaces block at my-spaces, the sheet sidebar's spaces part at my-sheet-side — while
+# the other three sheet parts and the block ids stay stock.
+assert_patched_both_layout() {
+  local file
+  file=$(layout_file)
+  assert_exists "$file"
+  assert_line_count "$file" '"mod": "my-spaces"' 1
+  assert_line_count "$file" '"mod": "spaces"' 0
+  assert_line_count "$file" "$SHEET_LAYOUT_REPLACEMENT" 1
+  assert_line_count "$file" '"mod": "sheet-side"' 3
+  assert_line_count "$file" "$SHEET_LAYOUT_PART" 1
+  assert_line_count "$file" '"id": "spaces"' 1
+  assert_line_count "$file" '"id": "spaces-aside-list"' 1
+}
+
 # assert_stock_untouched: the stock mod, layout and keys are as shipped.
 assert_stock_untouched() {
   assert_same_file "$FIXTURES/spaces-main.js" "$HERDR_APP_HOME/mods/spaces/main.js"
@@ -226,6 +253,15 @@ assert_stock_untouched_sheet() {
   assert_same_file "$FIXTURES/sheet-side-main.js" "$HERDR_APP_HOME/mods/sheet-side/main.js"
   assert_same_file "$FIXTURES/sheet-side-mod.json" "$HERDR_APP_HOME/mods/sheet-side/mod.json"
   assert_same_file "$FIXTURES/layout-main-sheet.json" "$HERDR_APP_HOME/layouts/main.json"
+}
+
+# assert_stock_untouched_both: the same for the both-renderer world's stock files.
+assert_stock_untouched_both() {
+  assert_same_file "$FIXTURES/spaces-main.js" "$HERDR_APP_HOME/mods/spaces/main.js"
+  assert_same_file "$FIXTURES/spaces-mod.json" "$HERDR_APP_HOME/mods/spaces/mod.json"
+  assert_same_file "$FIXTURES/sheet-side-main.js" "$HERDR_APP_HOME/mods/sheet-side/main.js"
+  assert_same_file "$FIXTURES/sheet-side-mod.json" "$HERDR_APP_HOME/mods/sheet-side/mod.json"
+  assert_same_file "$FIXTURES/layout-main-both.json" "$HERDR_APP_HOME/layouts/main.json"
 }
 
 assert_keys_unchanged() { assert_same_file "$FIXTURES/keys.json" "$(keys_file)"; }

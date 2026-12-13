@@ -6,8 +6,8 @@
 # since 0.1.20) — with the same flow and machine guard, differing only in the anchors.
 #
 # Usage: install.sh [install|refresh|uninstall]
-#   install    (default) clone the sidebar renderer the layout to patch references and the layout
-#              itself through Herdr (the shown stock layout becomes my-layout), patch the renderer
+#   install    (default) clone the sidebar renderer the layout to patch references, and the layout
+#              itself, through Herdr (the shown stock layout becomes my-layout), patch the renderer
 #              clone's new-space button to open the OS folder picker, place the plugin's overlay mod
 #              and bind cmd-n to it in keys.json (only while the chord is the stock space.new or
 #              absent), show the cloned layout (idempotent; a layout referencing neither renderer
@@ -29,11 +29,11 @@ set -u
 # --- Rollback state ----------------------------------------------------------------------------
 # What this run has changed in the Herdr home so far. Set right BEFORE each change, so a failure in
 # the middle of a change still restores a sane state. Herdr keeps working on the last working version.
-CREATED_CLONE=0      # this run cloned the renderer mod (mods/my-spaces or mods/my-sheet-side)
+CREATED_CLONES=""    # renderer clones this run created: the my-<renderer> folder names (a layout may reference both renderers, so several)
 CREATED_LAYOUT=0     # this run cloned layouts/my-layout.json
 STASHED_CLONES=""    # refresh: the renderer clones moved to mods-old/<name>.old-<time> ("name=path" entries)
-PATCHED_CLONE=0      # this run replaced the clone's main.js (backup: $WORK_DIR/clone-main.js.bak)
-HELPERS_BEFORE=""    # this run wrote the clone's helper files: "name=present|absent ..." for each
+PATCHED_CLONES=""    # renderer clones that existed before this run and whose main.js it replaced (backup: $WORK_DIR/<name>.main.js.bak)
+HELPERS_BEFORE=""    # helper files of clones that existed before this run: "clone/helper=present|absent" entries (backup: $WORK_DIR/clone-helper.bak)
 PATCHED_LAYOUT=0     # this run replaced layouts/my-layout.json (backup: $WORK_DIR/my-layout.json.bak)
 CREATED_OVERLAY=0    # this run placed the plugin's own mod, mods/space-folder
 OVERLAY_ASIDE=""     # a mods/space-folder that existed before this run replaced it (uninstall/repair)
@@ -77,15 +77,27 @@ restore_file() {
 }
 
 # any_change: true when any of the run's change flags above is set — the sum rollback's guard
-# needs. Each new flag joins it here, and nowhere else.
+# needs. Each new flag joins it here, and nowhere else; the two list-shaped flags join as their
+# emptiness (a renderer-clone change may concern one clone or several).
 any_change() {
-  [ "$((CREATED_CLONE + CREATED_LAYOUT + PATCHED_CLONE + PATCHED_LAYOUT + CREATED_OVERLAY + PATCHED_KEYS + SHOWN_CHANGED + NOTE_CHANGED + KEYS_NOTE_CHANGED + REMOVED_LAYOUT_REF + REMOVED_KEYS))" -ne 0 ]
+  [ "$((CREATED_LAYOUT + PATCHED_LAYOUT + CREATED_OVERLAY + PATCHED_KEYS + SHOWN_CHANGED + NOTE_CHANGED + KEYS_NOTE_CHANGED + REMOVED_LAYOUT_REF + REMOVED_KEYS))" -ne 0 ] && return 0
+  [ -n "$CREATED_CLONES$PATCHED_CLONES" ] && return 0
+  return 1
+}
+
+# list_has ITEM LIST: true when ITEM is one of the space-separated words of LIST (renderer and clone
+# names never contain spaces, so the word split is safe).
+list_has() {
+  case " $2 " in
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
 }
 
 # rollback: best-effort restore of everything this run changed; never fails itself. The shown layout
 # goes back first, so nothing on screen refers to a mod that is about to disappear.
 rollback() {
-  local item name state stash
+  local item name state stash clone helper helper_state
   if ! any_change && [ -z "$TEMP_FILE$TEMP_DIR$HELPERS_BEFORE$CLONE_ASIDES$OVERLAY_ASIDE$STASHED_CLONES" ]; then
     return 0
   fi
@@ -124,22 +136,27 @@ rollback() {
       mv "$stash" "$HERDR_HOME/mods/$name" \
         || echo "rollback: the $name clone is kept at $stash; move it back to $HERDR_HOME/mods/$name" >&2
     done
-  elif [ "$CREATED_CLONE" = 1 ]; then
-    rm -rf "$CLONE_DIR"
   else
-    if [ -n "$HELPERS_BEFORE" ]; then
-      for item in $HELPERS_BEFORE; do
-        name=${item%%=*}; state=${item#*=}
-        if [ "$state" = present ]; then
-          restore_file "$WORK_DIR/clone-$name.bak" "$CLONE_DIR/$name"
-        else
-          rm -f "$CLONE_DIR/$name"
-        fi
-      done
-    fi
-    if [ "$PATCHED_CLONE" = 1 ]; then
-      restore_file "$WORK_DIR/clone-main.js.bak" "$CLONE_JS"
-    fi
+    # install: a clone this run created goes away whole; a clone that existed keeps its files — the
+    # helpers first, then the main.js that imports them. The clones are addressed by their folder
+    # names, not through set_renderer: that points at whichever renderer ran last.
+    for name in $CREATED_CLONES; do
+      rm -rf "$HERDR_HOME/mods/$name"
+    done
+    for item in $HELPERS_BEFORE; do
+      clone=${item%%/*}
+      helper_state=${item#*/}
+      helper=${helper_state%%=*}
+      state=${helper_state#*=}
+      if [ "$state" = present ]; then
+        restore_file "$WORK_DIR/$clone-$helper.bak" "$HERDR_HOME/mods/$clone/$helper"
+      else
+        rm -f "$HERDR_HOME/mods/$clone/$helper"
+      fi
+    done
+    for name in $PATCHED_CLONES; do
+      restore_file "$WORK_DIR/$name.main.js.bak" "$HERDR_HOME/mods/$name/main.js"
+    done
   fi
   if [ -n "$OVERLAY_ASIDE" ]; then
     rm -rf "$OVERLAY_DIR"
@@ -166,7 +183,7 @@ forget_changes() {
     rm -rf "$HERDR_HOME/mods/.$name.$$.old" 2>/dev/null
   done
   rm -rf "$OVERLAY_ASIDE" 2>/dev/null
-  CREATED_CLONE=0 CREATED_LAYOUT=0 STASHED_CLONES="" PATCHED_CLONE=0 HELPERS_BEFORE="" PATCHED_LAYOUT=0
+  CREATED_CLONES="" PATCHED_CLONES="" CREATED_LAYOUT=0 STASHED_CLONES="" HELPERS_BEFORE="" PATCHED_LAYOUT=0
   CREATED_OVERLAY=0 OVERLAY_ASIDE=""
   PATCHED_KEYS=0 REMOVED_KEYS=0
   KEYS_NOTE_CHANGED=0 KEYS_NOTE_BACKUP=""
@@ -188,8 +205,8 @@ case "${1:-}" in
     cat <<'EOF'
 Usage: install.sh [install|refresh|uninstall]
 
-  install    (default) Clone the sidebar renderer the layout to patch references and the layout
-             itself through Herdr, patch the renderer clone's new-space button to ask which folder
+  install    (default) Clone the sidebar renderer the layout to patch references, and the layout
+             itself, through Herdr, patch the renderer clone's new-space button to ask which folder
              the new space lives in (the OS folder picker; the chosen folder goes to the stock
              space.new command with every other argument default, a cancelled picker creates
              nothing, a remote focused space keeps the plain stock command), place the plugin's
@@ -701,16 +718,17 @@ patch_mod() {
   ' "$1" > "$2"
 }
 
-# compute_patched_clone SRC: the edit of SRC (a stock spaces main.js) in $WORK_DIR/clone-main.js,
-# verified. On Herdr 0.1.20 the result is known byte for byte; a later stock mod gets the same edits.
+# compute_patched_clone SRC: the edit of SRC (a stock renderer main.js) in $WORK_DIR/<clone>.main.js
+# (one work file per clone, so a layout referencing both renderers stages both), verified. On Herdr
+# 0.1.20 the result is known byte for byte; a later stock mod gets the same edits.
 compute_patched_clone() {
   require_mod_anchors "$1"
-  patch_mod "$1" "$WORK_DIR/clone-main.js" || fail "could not compute the patched spaces clone"
-  [ "$(count_whole_lines "$MOD_ANCHOR_PLUS" "$WORK_DIR/clone-main.js")" -eq 0 ] || fail "internal error: the stock click handler is still in the patched clone, nothing was written"
-  [ "$(count_whole_lines "$MOD_REPLACEMENT_PLUS" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the patched click handler is not unique in the patched clone, nothing was written"
-  [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the flow import is not unique in the patched clone, nothing was written"
-  [ "$(count_whole_lines "$MOD_ANCHOR_IMPORT" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the stock herdr import is not unique in the patched clone, nothing was written"
-  if ! cmp -s "$WORK_DIR/clone-main.js" "$REFERENCE_CLONE_JS"; then
+  patch_mod "$1" "$WORK_DIR/$CLONE_MOD_NAME.main.js" || fail "could not compute the patched $STOCK_MOD_NAME clone"
+  [ "$(count_whole_lines "$MOD_ANCHOR_PLUS" "$WORK_DIR/$CLONE_MOD_NAME.main.js")" -eq 0 ] || fail "internal error: the stock click handler is still in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_REPLACEMENT_PLUS" "$WORK_DIR/$CLONE_MOD_NAME.main.js")" -eq 1 ] || fail "internal error: the patched click handler is not unique in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$WORK_DIR/$CLONE_MOD_NAME.main.js")" -eq 1 ] || fail "internal error: the flow import is not unique in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_ANCHOR_IMPORT" "$WORK_DIR/$CLONE_MOD_NAME.main.js")" -eq 1 ] || fail "internal error: the stock herdr import is not unique in the patched clone, nothing was written"
+  if ! cmp -s "$WORK_DIR/$CLONE_MOD_NAME.main.js" "$REFERENCE_CLONE_JS"; then
     echo "note: the stock $STOCK_MOD_NAME mod is not Herdr 0.1.20's; the edit was applied to the current one"
   fi
 }
@@ -766,19 +784,26 @@ compute_patched_layout() {
   fi
 }
 
-# layout_renderer FILE: which sidebar renderer a layout references — "spaces", "sheet-side" or
-# "neither" — by the reference this plugin would edit: a layout already pointing at one of the
-# plugin's clones counts (that is this plugin's own edit, from an earlier install). A sheet-side
-# reference whose spaces-part sequence is absent is "sheet-side" anyway: the anchor validation stops
-# the run fail closed. A layout with no reference at all is the "neither" case — no sidebar patch.
-layout_renderer() {
-  local f="$1"
-  if [ "$(count_lines_with "$SPACES_LAYOUT_TO" "$f")" -gt 0 ]; then echo spaces; return 0; fi
-  if [ "$(count_sequence "$SHEET_SEQ_REPL" "$SHEET_SEQ_PROPS" "$SHEET_SEQ_PART" "$f")" -gt 0 ]; then echo sheet-side; return 0; fi
-  if [ "$(count_lines_with "$SPACES_LAYOUT_FROM" "$f")" -gt 0 ]; then echo spaces; return 0; fi
-  if [ "$(count_sequence "$SHEET_SEQ_MOD" "$SHEET_SEQ_PROPS" "$SHEET_SEQ_PART" "$f")" -gt 0 ]; then echo sheet-side; return 0; fi
-  if [ "$(count_lines_with "$SHEET_REF" "$f")" -gt 0 ]; then echo sheet-side; return 0; fi
-  echo neither
+# layout_renderers FILE: which sidebar renderers a layout references — "spaces" and/or "sheet-side",
+# in that fixed order (install walks the renderers in it, so the work of a both-renderer layout is
+# deterministic), nothing when neither. A reference counts when it is one this plugin would edit: a
+# layout already pointing at one of the plugin's clones counts (that is this plugin's own edit, from
+# an earlier install). A sheet-side reference whose spaces-part sequence is absent counts as
+# "sheet-side" anyway: the anchor validation stops the run fail closed. A layout with no reference
+# at all is the "neither" case — no sidebar patch. A layout referencing both renderers (a hand-built
+# mix of the two sidebar eras) yields both: install patches every renderer the layout references,
+# each with its own clone.
+layout_renderers() {
+  local f="$1" found=""
+  if [ "$(count_lines_with "$SPACES_LAYOUT_TO" "$f")" -gt 0 ] || [ "$(count_lines_with "$SPACES_LAYOUT_FROM" "$f")" -gt 0 ]; then
+    found="spaces"
+  fi
+  if [ "$(count_sequence "$SHEET_SEQ_REPL" "$SHEET_SEQ_PROPS" "$SHEET_SEQ_PART" "$f")" -gt 0 ] \
+     || [ "$(count_sequence "$SHEET_SEQ_MOD" "$SHEET_SEQ_PROPS" "$SHEET_SEQ_PART" "$f")" -gt 0 ] \
+     || [ "$(count_lines_with "$SHEET_REF" "$f")" -gt 0 ]; then
+    found="$found sheet-side"
+  fi
+  printf '%s\n' "${found# }"
 }
 
 # --- keys.json ---------------------------------------------------------------------------------
@@ -810,30 +835,48 @@ keys_cmd_n_count() {
 
 # keys_cmd_n_action FILE: the action of the chord's first binding line, as written: the string form
 # without its quotes ("space.new", "mod.open:picker"), the object form as its text. Nothing when the
-# chord is absent.
+# chord is absent. The staging and the messages read this one line; the decision reads them all
+# (keys_cmd_n_actions).
 keys_cmd_n_action() {
   grep -E '^[[:space:]]*"cmd-n"[[:space:]]*:' "$1" 2>/dev/null | head -n 1 \
     | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]*,[[:space:]]*$//; s/^"(.*)"$/\1/'
 }
 
-# cmd_n_state: set KEY_STATE and KEYS_PREVIOUS for install, mirroring cmdNKeyDecision of logic.js:
-# "ours" (the chord already opens this plugin's overlay: nothing to do), "override" (absent, or
-# exactly the stock command: write the binding — KEYS_PREVIOUS says what uninstall restores, absent
-# or the stock action), "taken:<action>" (a person's binding: left alone, with a warning), "missing"
-# (no keys.json: skipped with a message). Requires keys.json to exist for the first three.
+# keys_cmd_n_actions FILE: the action of every line that binds the chord, one per output line, in
+# file order — every section counts (a binding in a more specific one shadows the global), which is
+# what the decision needs: the first line alone never tells the whole truth.
+keys_cmd_n_actions() {
+  grep -E '^[[:space:]]*"cmd-n"[[:space:]]*:' "$1" 2>/dev/null \
+    | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]*,[[:space:]]*$//; s/^"(.*)"$/\1/'
+}
+
+# cmd_n_state: set KEY_STATE and KEYS_PREVIOUS for install, mirroring cmdNKeyDecision of logic.js
+# over every binding of the chord (a more specific section's binding shadows the global one, so the
+# first line alone never tells the whole truth): "ours" (the chord's every binding already opens
+# this plugin's overlay: nothing to do), "override" (the chord is provably free — no binding at
+# all, or exactly one and it is the stock command: write the binding — KEYS_PREVIOUS says what
+# uninstall restores, absent or the stock action), "taken:<action>" (one binding, a person's:
+# left alone, with a warning), "taken-several:<actions>" (several bindings, whatever they are —
+# a hand arrangement: left alone, with a warning) or "missing" (no keys.json: skipped with a
+# message). Requires keys.json to exist for the first four.
 cmd_n_state() {
-  local count action
+  local actions count joined
   if [ ! -f "$KEYS_FILE" ]; then KEY_STATE=missing; return 0; fi
-  count=$(keys_cmd_n_count "$KEYS_FILE")
-  action=$(keys_cmd_n_action "$KEYS_FILE")
-  if [ -n "$action" ] && [ "$action" = "$KEYS_OVERLAY_ACTION" ]; then
-    KEY_STATE=ours
-  elif [ "$count" -eq 0 ]; then
+  actions=$(keys_cmd_n_actions "$KEYS_FILE")
+  count=$(printf '%s\n' "$actions" | grep -c .)
+  if [ "$count" -eq 0 ]; then
     KEY_STATE=override; KEYS_PREVIOUS=absent
-  elif [ "$count" -eq 1 ] && [ "$action" = "$KEYS_STOCK_ACTION" ]; then
-    KEY_STATE=override; KEYS_PREVIOUS="$KEYS_STOCK_ACTION"
+  elif [ "$count" -eq 1 ]; then
+    case "$actions" in
+      "$KEYS_STOCK_ACTION") KEY_STATE=override; KEYS_PREVIOUS="$KEYS_STOCK_ACTION" ;;
+      "$KEYS_OVERLAY_ACTION") KEY_STATE=ours ;;
+      *) KEY_STATE="taken:$actions" ;;
+    esac
+  elif ! printf '%s\n' "$actions" | grep -qvxF "$KEYS_OVERLAY_ACTION"; then
+    KEY_STATE=ours # every binding of the chord is this plugin's: nothing to do
   else
-    KEY_STATE="taken:$action"
+    joined=$(printf '%s\n' "$actions" | awk 'NR > 1 { printf ", " }; { printf "%s", $0 }')
+    KEY_STATE="taken-several:$joined"
   fi
 }
 
@@ -1093,30 +1136,32 @@ layout_patched() {
 }
 
 # stage_helpers: for every helper file of the clone that differs from the plugin's, keep a copy of what
-# is there (a clone that existed before this run; a fresh one is covered by CREATED_CLONE) and stage
-# the plugin's file in $WORK_DIR.
+# is there (a clone that existed before this run; a fresh one is covered by CREATED_CLONES — and per
+# clone, so one fresh clone does not silence the backup of another) and stage the plugin's file in
+# $WORK_DIR (one work file per clone: $WORK_DIR/<clone>-<helper>).
 stage_helpers() {
   local helper
   for helper in $CLONE_HELPERS; do
     cmp -s "$CLONE_DIR/$helper" "$(plugin_helper "$helper")" && continue
-    if [ "$CREATED_CLONE" != 1 ]; then
+    if ! list_has "$CLONE_MOD_NAME" "$CREATED_CLONES"; then
       if [ -f "$CLONE_DIR/$helper" ]; then
-        cp "$CLONE_DIR/$helper" "$WORK_DIR/clone-$helper.bak" || fail "could not back up $CLONE_DIR/$helper"
-        HELPERS_BEFORE="$HELPERS_BEFORE$helper=present "
+        cp "$CLONE_DIR/$helper" "$WORK_DIR/$CLONE_MOD_NAME-$helper.bak" || fail "could not back up $CLONE_DIR/$helper"
+        HELPERS_BEFORE="$HELPERS_BEFORE$CLONE_MOD_NAME/$helper=present "
       else
-        HELPERS_BEFORE="$HELPERS_BEFORE$helper=absent "
+        HELPERS_BEFORE="$HELPERS_BEFORE$CLONE_MOD_NAME/$helper=absent "
       fi
     fi
-    cp "$(plugin_helper "$helper")" "$WORK_DIR/clone-$helper" || fail "could not stage $helper"
+    cp "$(plugin_helper "$helper")" "$WORK_DIR/$CLONE_MOD_NAME-$helper" || fail "could not stage $helper"
   done
 }
 
 # write_helpers: put the staged helper files into the clone, each through its own hidden temporary file.
+# Called after set_renderer, so it writes this renderer's staged files only.
 write_helpers() {
   local helper
   for helper in $CLONE_HELPERS; do
-    [ -f "$WORK_DIR/clone-$helper" ] || continue
-    replace_file "$WORK_DIR/clone-$helper" "$CLONE_DIR/$helper" || fail "could not write $CLONE_DIR/$helper"
+    [ -f "$WORK_DIR/$CLONE_MOD_NAME-$helper" ] || continue
+    replace_file "$WORK_DIR/$CLONE_MOD_NAME-$helper" "$CLONE_DIR/$helper" || fail "could not write $CLONE_DIR/$helper"
   done
 }
 
@@ -1230,8 +1275,9 @@ write_note() {
   of this block; uninstall restores it exactly. To restore the stock binding by hand: put
   `"cmd-n": "space.new"` back (or remove the line) in the `global` section.
 - `layouts/my-layout.json` has its spaces block pointed at the clone (the standalone block's
-  `"mod": "my-spaces"`, or the sheet sidebar's spaces part's `"mod": "my-sheet-side"`). The layout is
-  shared with files-drag and branch-switch, whose blocks this plugin leaves alone.
+  `"mod": "my-spaces"`, or the sheet sidebar's spaces part's `"mod": "my-sheet-side"` — a layout
+  referencing both renderers gets both edits). The layout is shared with files-drag and
+  branch-switch, whose blocks this plugin leaves alone.
 NOTE
     if [ -n "$LAYOUT_CREATED_FROM" ]; then
       printf '<!-- space-folder layout: created my-layout from %s -->\n' "$LAYOUT_CREATED_FROM"
@@ -1360,90 +1406,122 @@ report_no_sidebar() {
 }
 
 install_space_folder() {
-  local need_js=0 need_helpers=0 need_layout=0 need_overlay=0 need_keys=0 did_work=0 source_layout="" renderer
+  local need_js="" need_helpers="" need_layout="" need_overlay=0 need_keys=0 did_work=0 source_layout="" renderers="" r did_sidebar_work=0 clone_list="" src="" step=0
 
   # The layout to patch is my-layout, the clone the repo's plugins share (files-drag and
   # branch-switch may own it too). When it is missing, the layout Herdr shows decides whether there
   # is a sidebar to patch at all — and which renderer my-layout is cloned from: a stock shown layout
   # (Herdr 0.1.20's main, whose sidebar is sheet-side) is cloned first and the clone is what gets
   # patched; a layout already using the renderer (my-layout there, as files-drag leaves it) is
-  # re-pointed in place. With neither renderer there is no sidebar part at all — only the cmd-n flow
-  # below installs.
+  # re-pointed in place. A layout may reference BOTH renderers (a hand-built mix of the two sidebar
+  # eras): every renderer it references is patched, each with its own clone and its own layout edit.
+  # With no renderer at all there is no sidebar part — only the cmd-n flow below installs.
   if [ -f "$CLONE_LAYOUT" ]; then
-    renderer=$(layout_renderer "$CLONE_LAYOUT")
+    renderers=$(layout_renderers "$CLONE_LAYOUT")
   else
     pre_flight
     source_layout=$SHOWN_BEFORE
     [ -f "$HERDR_HOME/layouts/$source_layout.json" ] \
       || fail "the layout Herdr shows ($source_layout) has no file in $HERDR_HOME/layouts: cannot clone it as $CLONE_LAYOUT_NAME"
-    renderer=$(layout_renderer "$HERDR_HOME/layouts/$source_layout.json")
+    renderers=$(layout_renderers "$HERDR_HOME/layouts/$source_layout.json")
   fi
-  if [ "$renderer" = neither ]; then
+  if [ -z "$renderers" ]; then
     report_no_sidebar "$source_layout"
   else
-    set_renderer "$renderer"
-
-    # What is in place, by the files this plugin owns (never by a folder's listing: Herdr adds files).
-    if [ -d "$CLONE_DIR" ]; then
-      [ -f "$CLONE_JS" ] || fail "$CLONE_JS is missing: mods/$CLONE_MOD_NAME is not a working clone. Remove the folder and re-run install, or run 'install.sh refresh' to re-create it from the current stock mod"
-      [ "$(clone_js_state "$CLONE_JS")" != other ] || fail "$CLONE_JS is neither the stock mod nor this plugin's edit: run 'install.sh refresh' to re-create the clone from the current stock mod, or remove the mods/$CLONE_MOD_NAME folder and re-run install (nothing was written)"
-    fi
-    clone_js_needs_patch && need_js=1
-    helpers_needed && need_helpers=1
-    layout_patched || need_layout=1
+    # What is in place, by the files this plugin owns (never by a folder's listing: Herdr adds
+    # files) — per renderer, in the fixed order layout_renderers found them in.
+    for r in $renderers; do
+      set_renderer "$r"
+      if [ -d "$CLONE_DIR" ]; then
+        [ -f "$CLONE_JS" ] || fail "$CLONE_JS is missing: mods/$CLONE_MOD_NAME is not a working clone. Remove the folder and re-run install, or run 'install.sh refresh' to re-create it from the current stock mod"
+        [ "$(clone_js_state "$CLONE_JS")" != other ] || fail "$CLONE_JS is neither the stock mod nor this plugin's edit: run 'install.sh refresh' to re-create the clone from the current stock mod, or remove the mods/$CLONE_MOD_NAME folder and re-run install (nothing was written)"
+      fi
+      clone_js_needs_patch && need_js="$need_js $r"
+      helpers_needed && need_helpers="$need_helpers $r"
+      layout_patched || need_layout="$need_layout $r"
+    done
   fi
   overlay_ok || need_overlay=1
   # The cmd-n decision (cmd_n_state mirrors cmdNKeyDecision of logic.js): override, ours, taken or
   # missing — the binding is written only on override.
   cmd_n_state
   [ "$KEY_STATE" = override ] && need_keys=1
-  [ "$need_js$need_helpers$need_layout$need_overlay$need_keys" = "00000" ] || did_work=1
+  [ -z "$need_js$need_helpers$need_layout" ] && [ "$need_overlay$need_keys" = "00" ] || did_work=1
+  [ -z "$need_js$need_helpers$need_layout" ] || did_sidebar_work=1
 
   if [ "$did_work" = 0 ]; then
     # Everything is in place: change nothing, switch nothing.
-    if [ "$renderer" = neither ]; then
+    if [ -z "$renderers" ]; then
       echo "already installed: mods/$OVERLAY_MOD_NAME is in place, nothing to do"
     else
-      echo "already installed: mods/$CLONE_MOD_NAME, mods/$OVERLAY_MOD_NAME and layouts/$CLONE_LAYOUT_NAME.json are in place, nothing to do"
+      for r in $renderers; do
+        set_renderer "$r"
+        clone_list="$clone_list mods/$CLONE_MOD_NAME,"
+      done
+      echo "already installed:${clone_list} mods/$OVERLAY_MOD_NAME and layouts/$CLONE_LAYOUT_NAME.json are in place, nothing to do"
     fi
   else
     ensure_pre_flight
-    # Validate the anchors before creating anything: on the stock renderer mod, and on the layout the
-    # edit anchors on — the shown stock layout when my-layout is still to be cloned from it, else the
-    # clone itself.
-    if [ "$need_js" = 1 ]; then require_mod_anchors "$STOCK_MOD_JS"; fi
-    if [ "$need_layout" = 1 ]; then
-      if [ -n "$source_layout" ]; then
-        require_layout_anchors "$HERDR_HOME/layouts/$source_layout.json"
-      else
-        require_layout_anchors "$CLONE_LAYOUT"
+    # Validate the anchors before creating anything, per renderer: on the stock renderer mod, and on
+    # the layout the edit anchors on — the shown stock layout when my-layout is still to be cloned
+    # from it, else the clone itself.
+    for r in $renderers; do
+      set_renderer "$r"
+      if list_has "$r" "$need_js"; then require_mod_anchors "$STOCK_MOD_JS"; fi
+      if list_has "$r" "$need_layout"; then
+        if [ -n "$source_layout" ]; then
+          require_layout_anchors "$HERDR_HOME/layouts/$source_layout.json"
+        else
+          require_layout_anchors "$CLONE_LAYOUT"
+        fi
       fi
-    fi
+    done
 
-    if [ "$renderer" != neither ]; then
+    # The renderer clones first (the layout edit anchors on the created clone, so it must exist
+    # before anything else), then the layout clone.
+    for r in $renderers; do
+      set_renderer "$r"
       if [ ! -d "$CLONE_DIR" ]; then
-        CREATED_CLONE=1
+        CREATED_CLONES="$CREATED_CLONES $CLONE_MOD_NAME"
         herdr_clone mod "$STOCK_MOD_NAME" "$CLONE_MOD_NAME"
       fi
-      if [ -n "$source_layout" ]; then
-        CREATED_LAYOUT=1
-        LAYOUT_CREATED_FROM=$source_layout
-        SHOWN_CHANGED=1 SHOWN_TO=$CLONE_LAYOUT_NAME # layout.clone shows the clone
-        herdr_clone layout "$source_layout" "$CLONE_LAYOUT_NAME"
-      fi
+    done
+    if [ -n "$renderers" ] && [ -n "$source_layout" ]; then
+      CREATED_LAYOUT=1
+      LAYOUT_CREATED_FROM=$source_layout
+      SHOWN_CHANGED=1 SHOWN_TO=$CLONE_LAYOUT_NAME # layout.clone shows the clone
+      herdr_clone layout "$source_layout" "$CLONE_LAYOUT_NAME"
+    fi
+    for r in $renderers; do
+      set_renderer "$r"
       [ -f "$CLONE_JS" ] || fail "Herdr did not create $CLONE_JS"
-      [ -f "$CLONE_LAYOUT" ] || fail "Herdr did not create $CLONE_LAYOUT"
+    done
+    [ -z "$renderers" ] || [ -f "$CLONE_LAYOUT" ] || fail "Herdr did not create $CLONE_LAYOUT"
 
-      # Compute every edit outside the Herdr home and validate it before anything is replaced.
-      if [ "$need_js" = 1 ]; then
+    # Compute every edit outside the Herdr home and validate it before anything is replaced: each
+    # renderer's clone edit and helpers under its clone's own name, the layout edits chained through
+    # work files — only the renderers whose reference needs patching, one write from one backup (the
+    # reverse of uninstall's revert chain).
+    for r in $renderers; do
+      set_renderer "$r"
+      if list_has "$r" "$need_js"; then
         compute_patched_clone "$CLONE_JS"
-        [ "$CREATED_CLONE" = 1 ] || cp "$CLONE_JS" "$WORK_DIR/clone-main.js.bak" || fail "could not back up $CLONE_JS"
+        list_has "$CLONE_MOD_NAME" "$CREATED_CLONES" \
+          || cp "$CLONE_JS" "$WORK_DIR/$CLONE_MOD_NAME.main.js.bak" || fail "could not back up $CLONE_JS"
       fi
-      if [ "$need_helpers" = 1 ]; then stage_helpers; fi
-      if [ "$need_layout" = 1 ]; then
-        compute_patched_layout "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json"
-        [ "$CREATED_LAYOUT" = 1 ] || cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
-      fi
+      if list_has "$r" "$need_helpers"; then stage_helpers; fi
+    done
+    if [ -n "$need_layout" ]; then
+      src="$CLONE_LAYOUT"
+      for r in $renderers; do
+        set_renderer "$r"
+        list_has "$r" "$need_layout" || continue
+        step=$((step + 1))
+        compute_patched_layout "$src" "$WORK_DIR/my-layout.$step"
+        src="$WORK_DIR/my-layout.$step"
+      done
+      cp "$WORK_DIR/my-layout.$step" "$WORK_DIR/my-layout.json" || fail "could not stage the patched layout"
+      [ "$CREATED_LAYOUT" = 1 ] || cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
     fi
     if [ "$need_overlay" = 1 ]; then stage_overlay; fi
     if [ "$need_keys" = 1 ]; then
@@ -1454,15 +1532,18 @@ install_space_folder() {
       fi
     fi
 
-    # Write atomically. The clone's helpers go in before its main.js, which imports them: a load whose
-    # relative import is missing fails (Herdr keeps the previous version and lists the error).
-    write_helpers
-    if [ "$need_js" = 1 ]; then
-      PATCHED_CLONE=1
-      replace_file "$WORK_DIR/clone-main.js" "$CLONE_JS" || fail "could not write $CLONE_JS"
-    fi
+    # Write atomically, per clone: its helpers go in before its main.js, which imports them (a load
+    # whose relative import is missing fails; Herdr keeps the previous version and lists the error).
+    for r in $renderers; do
+      set_renderer "$r"
+      write_helpers
+      if list_has "$r" "$need_js"; then
+        list_has "$CLONE_MOD_NAME" "$CREATED_CLONES" || PATCHED_CLONES="$PATCHED_CLONES $CLONE_MOD_NAME"
+        replace_file "$WORK_DIR/$CLONE_MOD_NAME.main.js" "$CLONE_JS" || fail "could not write $CLONE_JS"
+      fi
+    done
     if [ "$need_overlay" = 1 ]; then place_overlay; fi
-    if [ "$need_layout" = 1 ]; then
+    if [ -n "$need_layout" ]; then
       PATCHED_LAYOUT=1
       replace_file "$WORK_DIR/my-layout.json" "$CLONE_LAYOUT" || fail "could not write $CLONE_LAYOUT"
     fi
@@ -1474,7 +1555,7 @@ install_space_folder() {
       replace_file "$WORK_DIR/keys.json" "$KEYS_FILE" || fail "could not write $KEYS_FILE"
       echo "bound cmd-n to $KEYS_OVERLAY_ACTION in keys.json (cmd-n was $KEYS_PREVIOUS)"
     fi
-    if [ "$renderer" = neither ]; then
+    if [ -z "$renderers" ]; then
       echo "installed: cmd-n asks for a folder for the new space (no sidebar to patch)"
     else
       echo "installed: the sidebar \"+\" asks for a folder for the new space (layout $CLONE_LAYOUT_NAME)"
@@ -1483,13 +1564,18 @@ install_space_folder() {
   case "$KEY_STATE" in
     taken:*)
       echo "cmd-n is bound to ${KEY_STATE#taken:}, not to the stock $KEYS_STOCK_ACTION: left alone (a custom binding is never overridden)" ;;
+    taken-several:*)
+      echo "cmd-n is bound in more than one section of keys.json (${KEY_STATE#taken-several:}): left alone (a hand-bound chord is never overridden)" ;;
     missing)
       echo "$KEYS_FILE does not exist, cmd-n is skipped: add \"cmd-n\": \"$KEYS_OVERLAY_ACTION\" to the \"global\" section of a keys.json yourself" ;;
   esac
 
   # Herdr's own word on the result, in both paths: the mods checked (exit code only), then the
   # status, then a note when the layout clone or a renderer clone is older than the running Herdr.
-  if [ "$renderer" != neither ]; then check_mod "$CLONE_DIR"; fi
+  for r in $renderers; do
+    set_renderer "$r"
+    check_mod "$CLONE_DIR"
+  done
   check_mod "$OVERLAY_DIR"
   show_status
   version_check
@@ -1498,10 +1584,13 @@ install_space_folder() {
   if [ "$need_keys" = 1 ] && keys_rejected; then
     fail "Herdr rejected keys.json with the cmd-n binding (the reason is in the keys.error file next to it): keys.json is restored. Add \"cmd-n\": \"$KEYS_OVERLAY_ACTION\" to it yourself, then re-run install"
   fi
-  # This run did some work: the user must end on the clone, even when only the mod or the overlay
-  # was repaired. (With neither renderer there is no layout of this plugin's to show, so the shown
-  # one stays.)
-  if [ "$did_work" = 1 ] && [ "$renderer" != neither ]; then ensure_layout_shown; fi
+  # This run did sidebar work (created or patched a renderer clone, its helpers, or the layout's
+  # reference): the user must end on the clone — the run's product is what the sidebar shows, so a
+  # user who went back to a stock layout is brought to the repaired "+" again. A repair of only the
+  # plugin's own artifacts (the overlay mod, the cmd-n binding) changes nothing on screen and never
+  # touches the shown layout: the stock layout the user switched to is a choice, not residue.
+  # (With neither renderer there is no layout of this plugin's to show, so the shown one stays.)
+  [ -n "$need_js$need_helpers$need_layout" ] && ensure_layout_shown
   finish_run
 }
 
@@ -1554,14 +1643,14 @@ refresh_space_folder() {
     # Let Herdr create the new clone from the current stock mod, then patch it exactly as install
     # does — the clone's own file is what gets patched, so the self-references Herdr's mod.clone
     # rewrote (sheet-side opens itself as an overlay) keep their rewritten names.
-    CREATED_CLONE=1
+    CREATED_CLONES="$CREATED_CLONES $CLONE_MOD_NAME"
     herdr_clone mod "$STOCK_MOD_NAME" "$CLONE_MOD_NAME"
     [ -f "$CLONE_JS" ] || fail "Herdr did not create $CLONE_JS"
     compute_patched_clone "$CLONE_JS"
     stage_helpers
 
     write_helpers
-    replace_file "$WORK_DIR/clone-main.js" "$CLONE_JS" || fail "could not write $CLONE_JS"
+    replace_file "$WORK_DIR/$CLONE_MOD_NAME.main.js" "$CLONE_JS" || fail "could not write $CLONE_JS"
     did="$did mods/$CLONE_MOD_NAME"
   done
 
@@ -1704,6 +1793,12 @@ uninstall_space_folder() {
       herdr_do layout.switch "{\"name\":\"$created_from\"}"
       [ "$HERDR_RC" -eq 0 ] || fail "Herdr could not show layout $created_from again (herdr-app do layout.switch exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err")"
       done="$done layout $created_from is shown again,"
+    elif [ -z "$created_from" ] && [ -n "$revert_renderers" ] && [ "$SHOWN_BEFORE" = "$CLONE_LAYOUT_NAME" ]; then
+      # The note lost its creation marker (re-created or trimmed by hand). Unlike the keys fallback,
+      # there is no safe default to act on: a layout the plugin cannot prove it created is never
+      # switched away from. So the app stays on the clone, and the person is told — the keys path
+      # prints the same kind of message for its lost cmd-n-previous line.
+      echo "note: the note does not record that this plugin's install created $CLONE_LAYOUT_NAME, so the shown layout is left alone (a layout the plugin cannot prove it created is never switched away from); switch by hand if it should not stay shown: herdr-app do layout.switch '{\"name\":\"main\"}'"
     fi
     if [ -n "$remove_clones" ]; then
       for r in $remove_clones; do

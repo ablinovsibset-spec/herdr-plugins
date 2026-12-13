@@ -133,9 +133,11 @@ test_install_shows_the_layout_after_a_repair_even_when_the_user_went_back_to_mai
   assert_note_once
 }
 
-test_install_restores_a_missing_overlay_mod() {
+test_install_restores_a_missing_overlay_mod_without_touching_the_shown_layout() {
   # The overlay mod is a plugin-owned artifact like the clone: losing it is repaired in place,
-  # without re-cloning anything or touching the layout.
+  # without re-cloning anything or touching the layout. A repair of only such artifacts (the
+  # overlay, the cmd-n binding) never switches the shown layout: the user may have deliberately
+  # gone back to a stock layout, and nothing on screen changed.
   new_home
   run_install install
   assert_status 0
@@ -148,7 +150,9 @@ test_install_restores_a_missing_overlay_mod() {
   assert_overlay_mod
   assert_stdout "check passed: $(overlay_dir)"
   [ "$(cksum "$(layout_file)")" = "$layout_before" ] || fail "expected the layout clone to be left alone"
-  assert_shown my-layout # this run did some work: the clone is shown again
+  assert_shown main # the repair switched nothing
+  assert_no_stdout "is now shown"
+  assert_stub_calls 'do layout.switch' 0
 }
 
 test_install_replaces_a_changed_overlay_mod_keeping_herdrs_generated_files() {

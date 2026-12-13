@@ -59,27 +59,37 @@ export const STOCK_KEY_ACTION = "space.new";
 export const OVERLAY_KEY_ACTION = "mod.open:space-folder";
 
 /**
- * The cmd-n decision: whether the plugin may bind the chord to its overlay. It may, and does, when
- * the chord is absent from keys.json (the app reports it as unbound then — there is no hidden
- * default behind the file) or bound to exactly the stock command (the application default) — this
- * is the plugin's deliberate, documented deviation from the "only write free chords" rule the
- * branch-switch installer follows: cmd-n is THE new-space hotkey, and parity with the patched "+"
- * is worth taking it over. Anything else — a person's custom binding, whatever action or form it
- * has (the object form counts as a hand edit even when it spells the stock command) — is left
- * alone, with a warning naming the current action, so muscle memory is never silently changed.
- * `previous` is what uninstall restores exactly: the binding as it was, or null when the chord was
- * absent.
+ * The cmd-n decision: whether the plugin may bind the chord to its overlay. The input is every
+ * binding the chord has in keys.json — one per section that binds it, in file order, because a
+ * binding in a more specific section shadows a broader one and the first line alone never tells
+ * the whole truth (a lone binding may be passed bare, the one-line case). The plugin may bind the
+ * chord — and does — only when it can prove the chord free in the stock sense: no binding at all
+ * (the app reports it as unbound then — there is no hidden default behind the file) or exactly one
+ * binding, and that one the stock command (the application default). This is the plugin's
+ * deliberate, documented deviation from the "only write free chords" rule the branch-switch
+ * installer follows: cmd-n is THE new-space hotkey, and parity with the patched "+" is worth
+ * taking it over. Anything else is left alone, with a warning naming what is there, so muscle
+ * memory is never silently changed: a custom action, whatever form (the object form counts as a
+ * hand edit even when it spells the stock command), or several bindings, whatever they are — even
+ * all stock (the app writes exactly one cmd-n line) or including this plugin's own overlay action
+ * (a shadowing binding would override it in its section; a multi-bound chord is a hand
+ * arrangement the rule refuses to touch). `previous` is what uninstall restores exactly: the
+ * binding as it was, or null when the chord was absent — meaningful only when overriding.
  *
- * @param {string|object|null|undefined} binding   what keys.json binds the chord to right now
+ * @param {Array<string|object>|string|object|null|undefined} bindings   every value the chord is
+ *        bound to across the sections of keys.json, in file order; a lone binding may be passed
+ *        bare; null/undefined or an empty list when the chord is absent
  * @returns {{ override: boolean, previous: string|null }}  override: write OVERLAY_KEY_ACTION;
  *           previous: what was there (null: the chord was absent) — meaningful only when overriding
  * @example
- * const plan = cmdNKeyDecision(keys_cmd_n);
+ * const plan = cmdNKeyDecision(keys_cmd_n_lines);
  * if (plan.override) bindKey(KEY_CHORD, OVERLAY_KEY_ACTION, plan.previous);
- * else warn(`${KEY_CHORD} is bound to ${keys_cmd_n}: left alone`);
+ * else warn(`${KEY_CHORD} is bound to ${keys_cmd_n_lines}: left alone`);
  */
-export function cmdNKeyDecision(binding) {
-  if (binding === undefined || binding === null) return { override: true, previous: null };
-  if (binding === STOCK_KEY_ACTION) return { override: true, previous: STOCK_KEY_ACTION };
+export function cmdNKeyDecision(bindings) {
+  if (bindings === undefined || bindings === null) return { override: true, previous: null };
+  const list = Array.isArray(bindings) ? bindings : [bindings];
+  if (list.length === 0) return { override: true, previous: null };
+  if (list.length === 1 && list[0] === STOCK_KEY_ACTION) return { override: true, previous: STOCK_KEY_ACTION };
   return { override: false, previous: null };
 }
