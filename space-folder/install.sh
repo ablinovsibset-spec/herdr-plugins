@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # space-folder (a plugin of ablinovsibset-spec/herdr-plugins): the "+" of the Herdr desktop spaces
-# sidebar asks which folder the new space lives in, instead of always taking the focused terminal's
-# working directory.
+# sidebar and the cmd-n hotkey ask which folder the new space lives in, instead of always taking the
+# focused terminal's working directory.
 #
 # Usage: install.sh [install|uninstall]
 #   install    (default) clone the stock spaces mod and main layout through Herdr, patch the sidebar
-#              clone's header "+" to open the OS folder picker, show the cloned layout (idempotent)
-#   uninstall  return the spaces block of my-layout to the stock spaces mod, delete mods/my-spaces
-#              and the agent note
+#              clone's header "+" to open the OS folder picker, place the plugin's overlay mod and
+#              bind cmd-n to it in keys.json (only while the chord is the stock space.new or absent),
+#              show the cloned layout (idempotent)
+#   uninstall  return the spaces block of my-layout to the stock spaces mod, restore the cmd-n
+#              binding as it was, delete mods/my-spaces, mods/space-folder and the agent note
 #   --help     show this help
 # Works with HERDR_APP_HOME when set, otherwise ~/.config/herdr-app. Bash 3.2 + BSD awk/grep/sed only.
 
@@ -160,10 +162,14 @@ Usage: install.sh [install|uninstall]
              sidebar clone's header "+" to ask which folder the new space lives in (the OS folder
              picker; the chosen folder goes to the stock space.new command with every other argument
              default, a cancelled picker creates nothing, a remote focused space keeps the plain
-             stock command), and show the cloned layout. Re-running it changes nothing when
+             stock command), place the plugin's overlay mod, bind cmd-n to it in keys.json — only
+             while the chord is the stock space.new or absent; a custom binding is never touched,
+             with a warning — and show the cloned layout. Re-running it changes nothing when
              everything is already in place.
-  uninstall  Return the spaces block of my-layout to the stock spaces mod, delete mods/my-spaces
-             and the agent note. my-layout itself and my-files (files-drag) are left alone.
+  uninstall  Return the spaces block of my-layout to the stock spaces mod, restore the cmd-n
+             binding as it was before the install (or its absence), delete mods/my-spaces,
+             mods/space-folder and the agent note. my-layout itself and my-files (files-drag) are
+             left alone.
 
 Home: $HERDR_APP_HOME or ~/.config/herdr-app
 Full rollback without uninstall: herdr-app do layout.switch '{"name":"main"}' (or ctrl-alt-shift-escape)
