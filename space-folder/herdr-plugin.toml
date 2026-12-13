@@ -1,0 +1,24 @@
+# TUI `herdr` plugin manifest (https://herdr.dev/tui/docs/plugins/).
+#
+# A thin wrapper over install.sh: Herdr desktop knows nothing about plugins, the script works on its
+# own (`bash install.sh`). The actions run with the plugin root as cwd, argv-style, no shell.
+# Nothing here runs at TUI start, nothing is built.
+
+id = "space-folder"
+name = "space-folder"
+version = "0.1.0"
+description = "The plus in the Herdr desktop spaces sidebar and the cmd-n hotkey ask which folder the new space lives in, instead of the focused terminal's working directory: a clone of the stock spaces mod, the plugin's overlay mod bound to cmd-n, installed and uninstalled by install.sh."
+min_herdr_version = "0.9.0"
+platforms = ["macos", "linux"]
+
+[[actions]]
+id = "install"
+title = "Space folder: install"
+description = "Clone the stock spaces mod and main layout through Herdr, patch the sidebar plus button to ask for the new space's folder (the OS picker; a cancelled picker creates nothing, a remote focused space keeps the stock command), place the overlay mod and bind cmd-n to it in keys.json (only while the chord is the stock command or absent), show the cloned layout. Idempotent."
+command = ["bash", "install.sh", "install"]
+
+[[actions]]
+id = "uninstall"
+title = "Space folder: uninstall"
+description = "Return the spaces block of my-layout to the stock spaces mod, restore the cmd-n binding as it was, delete mods/my-spaces, mods/space-folder and the agent note. my-layout and my-files (files-drag) stay."
+command = ["bash", "install.sh", "uninstall"]
