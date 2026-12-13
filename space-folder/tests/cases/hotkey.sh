@@ -203,6 +203,26 @@ test_install_rebinds_cmd_n_and_remembers_absence_after_the_user_removed_the_line
   assert_line_count "$(notes_file)" "$KEYS_NOTE_LINE_STOCK" 0
 }
 
+test_install_restores_a_lost_cmd_n_binding_without_touching_the_shown_layout() {
+  # The binding is the plugin's other own artifact: losing it (the user rolled keys.json back by
+  # hand) is repaired like the overlay — and, like the overlay repair, leaves the shown layout
+  # alone: the stock layout the user switched to is a choice, not residue to undo.
+  new_home
+  run_install install
+  assert_status 0
+  keys_remove_ours
+  stub_show main
+  local layout_before
+  layout_before=$(cksum "$(layout_file)")
+  run_install install
+  assert_status 0
+  assert_keys_cmd_n_ours_added
+  [ "$(cksum "$(layout_file)")" = "$layout_before" ] || fail "expected the layout clone to be left alone"
+  assert_shown main
+  assert_no_stdout "is now shown"
+  assert_stub_calls 'do layout.switch' 0
+}
+
 test_install_rolls_back_when_herdr_rejects_keys_json() {
   # Herdr 0.1.20 keeps the last good version and says why in keys.error next to the file: the whole
   # run is undone, and the person is told how to bind by hand.
