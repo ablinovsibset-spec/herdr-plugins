@@ -5,7 +5,8 @@
 // bound to this plugin's overlay). No imports, no I/O, no DOM: everything here is a function of
 // its input, so it runs unchanged in Herdr's QuickJS mod runtime and under `node --test`
 // (tests/logic/*.test.mjs). The entry points that consult it live in space-folder.js (imported by
-// a clone of the stock spaces mod) and in the plugin's own overlay mod (mods/space-folder);
+// the patched clone of either sidebar renderer — the standalone `spaces` mod or `sheet-side`) and
+// in the plugin's own overlay mod (mods/space-folder);
 // the installer mirrors the key decision when it edits keys.json.
 
 /** The folder picker's confirm-button text (`pickFolder({ prompt })`): the button names what happens next. */
