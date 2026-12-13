@@ -11,7 +11,7 @@ uninstall_home() {
   stub_log_clear
 }
 
-test_uninstall_returns_the_spaces_block_the_clone_and_the_note() {
+test_uninstall_returns_the_spaces_block_the_clone_the_overlay_and_the_note() {
   uninstall_home
   local files_drag_block files_drag_mod
   files_drag_block=$(files_drag_note_text)
@@ -25,10 +25,13 @@ test_uninstall_returns_the_spaces_block_the_clone_and_the_note() {
   assert_line_count "$(layout_file)" '"mod": "my-spaces"' 0
   assert_line_count "$(layout_file)" '"mod": "my-files"' 1
   assert_line_count "$(layout_file)" '"id": "spaces"' 1
-  # The mod clone is gone; the stock mod and the keys stay.
+  # The mod clone and the overlay mod are gone; the stock mod and the keys stay.
   assert_missing "$(clone_dir)"
+  assert_missing "$(overlay_dir)"
   assert_exists "$HERDR_APP_HOME/mods/spaces/main.js"
+  # The cmd-n binding is the stock one again, byte for byte: install remembered what it replaced.
   assert_keys_unchanged
+  assert_out "cmd-n"
   # The plugin's block is gone from the notes; the files-drag block is as it was.
   assert_no_note
   [ "$(cat "$(notes_file)")" = "$files_drag_block" ] || fail "expected the files-drag note to be kept as it was"
@@ -73,6 +76,65 @@ test_uninstall_leaves_a_layout_whose_spaces_block_was_changed_by_hand() {
   assert_status 0
   [ "$(cksum "$(layout_file)")" = "$before" ] || fail "expected the layout to be untouched"
   assert_missing "$(clone_dir)"
+}
+
+test_uninstall_restores_the_absence_of_cmd_n_exactly() {
+  # The chord was unbound before the install (its line absent from keys.json): uninstall removes
+  # the binding again, and the file is the pre-install one byte for byte.
+  new_home
+  keys_cmd_n_absent
+  run_install install
+  assert_status 0
+  run_install uninstall
+  assert_status 0
+  grep -vF -- "$KEYS_STOCK_LINE" "$FIXTURES/keys.json" > "$TEST_ROOT/keys-expected.json"
+  assert_same_file "$TEST_ROOT/keys-expected.json" "$(keys_file)"
+  assert_line_count "$(keys_file)" '"cmd-n"' 0
+  assert_out "cmd-n"
+}
+
+test_uninstall_leaves_a_hand_rewritten_cmd_n_binding_alone() {
+  # The person rebound cmd-n after the install: their binding wins, with a message.
+  installed_home
+  keys_cmd_n_custom "app.settings"
+  run_install uninstall
+  assert_status 0
+  assert_line_count "$(keys_file)" '"cmd-n": "app.settings"' 1
+  assert_out 'cmd-n is bound to app.settings, not to this plugin'
+  assert_missing "$(overlay_dir)"
+}
+
+test_uninstall_removes_another_chord_bound_to_the_plugin() {
+  # A hand-added chord that opens the plugin's mod would dangle once the mod is gone: it is removed,
+  # while the cmd-n line itself is restored to the stock command.
+  installed_home
+  keys_add_other_chord_ours
+  run_install uninstall
+  assert_status 0
+  assert_line_count "$(keys_file)" '"cmd-alt-n"' 0
+  assert_keys_unchanged
+}
+
+test_uninstall_restores_the_application_default_when_the_note_lost_the_previous_value() {
+  # The note (the only memory of what cmd-n was) was re-created or trimmed by hand: the override
+  # condition still narrows the previous state to absent or the stock command, and the stock command
+  # is the safe one to restore — with a message saying what happened.
+  installed_home
+  grep -vF -- "cmd-n-previous" "$(notes_file)" > "$TEST_ROOT/notes.json" && mv "$TEST_ROOT/notes.json" "$(notes_file)"
+  run_install uninstall
+  assert_status 0
+  assert_keys_unchanged
+  assert_out "does not say"
+  assert_missing "$(overlay_dir)"
+}
+
+test_uninstall_works_without_a_keys_json() {
+  installed_home
+  rm "$(keys_file)"
+  run_install uninstall
+  assert_status 0
+  assert_missing "$(overlay_dir)"
+  assert_missing "$(keys_file)"
 }
 
 test_uninstall_works_without_a_layout_clone() {

@@ -18,7 +18,10 @@
 # Failure injection: STUB_NO_WINDOW=1, STUB_FAIL_CLONE=1|mod|layout, STUB_FAIL_CHECK=<exit> (every check)
 # or STUB_FAIL_CHECK_MOD=<name> (exit 1, only the check of mods/<name>), STUB_FAIL_SWITCH=1,
 # STUB_FAIL_STATUS=<exit> (every status) or STUB_FAIL_STATUS_AT=<n> (exit 1 at the nth status only),
-# STUB_FAIL_VERSION=1; version via STUB_HERDR_VERSION (default 0.1.20).
+# STUB_FAIL_VERSION=1; version via STUB_HERDR_VERSION (default 0.1.20). STUB_KEYS_ERROR=1 → every
+# `status` after keys.json carries the plugin's binding leaves an error file next to it (the 0.1.20
+# name keys.error, or STUB_KEYS_ERROR_FILE — the 0.1.18-era keys.json.error, to exercise the
+# installer watching both).
 # Interrupt injection: STUB_SIGNAL_ON=<subcommand> (--version, status, check, mod.clone, layout.clone,
 # layout.switch), optionally STUB_SIGNAL_AT=<n> (the nth matching call; default 1): once that call is
 # handled, the stub sends SIGTERM to its parent (install.sh), as a Ctrl-C in another terminal or a kill
@@ -81,6 +84,12 @@ case "${1:-}" in
     if [ -n "${STUB_FAIL_STATUS:-}" ] || [ "${STUB_FAIL_STATUS_AT:-0}" = "$n" ]; then
       echo '{ "error": "status failed (stub failure)" }' >&2
       exit "${STUB_FAIL_STATUS:-1}"
+    fi
+    # Herdr rejected keys.json: it keeps the last good version in memory and says why next to the
+    # file. Only a keys.json that carries the plugin's binding is refused (the one install.sh
+    # writes); the error file's name is keys.error on 0.1.20 (keys.json.error on 0.1.18-era builds).
+    if [ "${STUB_KEYS_ERROR:-0}" = "1" ] && grep -qF 'mod.open:space-folder' "$home/keys.json" 2>/dev/null; then
+      printf 'keys.json: expected `,` or `}` (stub rejection)\n' > "$home/${STUB_KEYS_ERROR_FILE:-keys.error}"
     fi
     printf '{\n  "layout": "%s",\n  "errors": [],\n  "space": "stub-space",\n  "floats": {}\n}\n' "$(shown)"
     signal_parent status
