@@ -1727,6 +1727,12 @@ uninstall_space_folder() {
       herdr_do layout.switch "{\"name\":\"$created_from\"}"
       [ "$HERDR_RC" -eq 0 ] || fail "Herdr could not show layout $created_from again (herdr-app do layout.switch exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err")"
       done="$done layout $created_from is shown again,"
+    elif [ -z "$created_from" ] && [ -n "$revert_renderers" ] && [ "$SHOWN_BEFORE" = "$CLONE_LAYOUT_NAME" ]; then
+      # The note lost its creation marker (re-created or trimmed by hand). Unlike the keys fallback,
+      # there is no safe default to act on: a layout the plugin cannot prove it created is never
+      # switched away from. So the app stays on the clone, and the person is told — the keys path
+      # prints the same kind of message for its lost cmd-n-previous line.
+      echo "note: the note does not record that this plugin's install created $CLONE_LAYOUT_NAME, so the shown layout is left alone (a layout the plugin cannot prove it created is never switched away from); switch by hand if it should not stay shown: herdr-app do layout.switch '{\"name\":\"main\"}'"
     fi
     if [ -n "$remove_clones" ]; then
       for r in $remove_clones; do
