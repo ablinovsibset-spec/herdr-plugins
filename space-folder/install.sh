@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # space-folder (a plugin of ablinovsibset-spec/herdr-plugins): the "+" of the Herdr desktop spaces
-# sidebar asks which folder the new space lives in, instead of always taking the focused terminal's
-# working directory.
+# sidebar and the cmd-n hotkey ask which folder the new space lives in, instead of always taking the
+# focused terminal's working directory.
 #
 # Usage: install.sh [install|uninstall]
 #   install    (default) clone the stock spaces mod and main layout through Herdr, patch the sidebar
-#              clone's header "+" to open the OS folder picker, show the cloned layout (idempotent)
-#   uninstall  return the spaces block of my-layout to the stock spaces mod, delete mods/my-spaces
-#              and the agent note
+#              clone's header "+" to open the OS folder picker, place the plugin's overlay mod and
+#              bind cmd-n to it in keys.json (only while the chord is the stock space.new or absent),
+#              show the cloned layout (idempotent)
+#   uninstall  return the spaces block of my-layout to the stock spaces mod, restore the cmd-n
+#              binding as it was, delete mods/my-spaces, mods/space-folder and the agent note
 #   --help     show this help
 # Works with HERDR_APP_HOME when set, otherwise ~/.config/herdr-app. Bash 3.2 + BSD awk/grep/sed only.
 
@@ -21,11 +23,23 @@ CREATED_LAYOUT=0     # this run cloned layouts/my-layout.json
 PATCHED_CLONE=0      # this run replaced the clone's main.js (backup: $WORK_DIR/clone-main.js.bak)
 HELPERS_BEFORE=""    # this run wrote the clone's helper files: "name=present|absent ..." for each
 PATCHED_LAYOUT=0     # this run replaced layouts/my-layout.json (backup: $WORK_DIR/my-layout.json.bak)
+CREATED_OVERLAY=0    # this run placed the plugin's own mod, mods/space-folder
+OVERLAY_ASIDE=""     # a mods/space-folder that existed before this run replaced it (uninstall/repair)
+PATCHED_KEYS=0       # this run bound cmd-n in keys.json (backup: $WORK_DIR/keys.json.bak)
+REMOVED_KEYS=0       # uninstall: this run restored or removed the cmd-n binding (backup as above)
+KEYS_ERROR_BEFORE="" # the two keys-error files' state before the binding was written (keys_error_signature)
+KEY_STATE=""         # the cmd-n decision of this run (cmd_n_state): ours, override, taken:<action>, missing
+KEYS_PREVIOUS=""     # what the chord was bound to before this run touched it (stage_keys_restore sets it on uninstall)
+KEYS_LINE_WANTED=0   # this run made the binding ours: the note's cmd-n-previous line must say the truth
+KEYS_LINE_VALUE=""   # what it must say: the chord's previous action, or absent
+KEYS_NOTE_CHANGED=0  # this run wrote the note's cmd-n-previous line (backup: $WORK_DIR/keys-note.bak)
+KEYS_NOTE_BACKUP=""  # the notes file as it was before that
 NOTE_CHANGED=0       # this run appended the note to AGENTS.local.md, or uninstall removed the block
 NOTE_BACKUP=""       # the notes file as it was before that ("" while NOTE_CHANGED is 1: it did not exist)
 REMOVED_LAYOUT_REF=0 # uninstall: this run returned the spaces block to the stock mod (backup as above)
 CLONE_ASIDE=""       # uninstall: where mods/my-spaces was moved to
 TEMP_FILE=""         # a hidden temporary file in the Herdr home on its way onto a target (replace_file)
+TEMP_DIR=""          # a hidden temporary directory in the Herdr home on its way onto a target (place_overlay)
 KEEP_WORK_DIR=0      # a rollback could not restore a backup: keep $WORK_DIR (and the backup) for the person
 SHOWN_BEFORE=""      # the layout Herdr showed before this run
 SHOWN_CHANGED=0      # this run switched the shown layout (layout.clone switches too)
@@ -52,14 +66,14 @@ restore_file() {
 # any_change: true when any of the run's change flags above is set — the sum rollback's guard
 # needs. Each new flag joins it here, and nowhere else.
 any_change() {
-  [ "$((CREATED_CLONE + CREATED_LAYOUT + PATCHED_CLONE + PATCHED_LAYOUT + SHOWN_CHANGED + NOTE_CHANGED + REMOVED_LAYOUT_REF))" -ne 0 ]
+  [ "$((CREATED_CLONE + CREATED_LAYOUT + PATCHED_CLONE + PATCHED_LAYOUT + CREATED_OVERLAY + PATCHED_KEYS + SHOWN_CHANGED + NOTE_CHANGED + KEYS_NOTE_CHANGED + REMOVED_LAYOUT_REF + REMOVED_KEYS))" -ne 0 ]
 }
 
 # rollback: best-effort restore of everything this run changed; never fails itself. The shown layout
 # goes back first, so nothing on screen refers to a mod that is about to disappear.
 rollback() {
   local item name state
-  if ! any_change && [ -z "$TEMP_FILE$HELPERS_BEFORE" ]; then
+  if ! any_change && [ -z "$TEMP_FILE$TEMP_DIR$HELPERS_BEFORE" ]; then
     return 0
   fi
   echo "rolling back: restoring $HERDR_HOME to the state before this run" >&2
@@ -76,6 +90,12 @@ rollback() {
     else
       restore_file "$NOTE_BACKUP" "$NOTES_FILE"
     fi
+  fi
+  if [ "$KEYS_NOTE_CHANGED" = 1 ]; then
+    restore_file "$KEYS_NOTE_BACKUP" "$NOTES_FILE"
+  fi
+  if [ "$REMOVED_KEYS$PATCHED_KEYS" != "00" ]; then
+    restore_file "$WORK_DIR/keys.json.bak" "$KEYS_FILE"
   fi
   if [ -n "$CLONE_ASIDE" ]; then
     rm -rf "$CLONE_DIR"
@@ -97,6 +117,13 @@ rollback() {
       restore_file "$WORK_DIR/clone-main.js.bak" "$CLONE_JS"
     fi
   fi
+  if [ -n "$OVERLAY_ASIDE" ]; then
+    rm -rf "$OVERLAY_DIR"
+    mv "$OVERLAY_ASIDE" "$OVERLAY_DIR" || echo "rollback: the space-folder mod is kept at $OVERLAY_ASIDE; move it back to $OVERLAY_DIR" >&2
+  elif [ "$CREATED_OVERLAY" = 1 ]; then
+    rm -rf "$OVERLAY_DIR"
+  fi
+  [ -z "$TEMP_DIR" ] || rm -rf "$TEMP_DIR"
   if [ "$CREATED_LAYOUT" = 1 ]; then
     rm -f "$CLONE_LAYOUT"
   elif [ "$PATCHED_LAYOUT$REMOVED_LAYOUT_REF" != "00" ]; then
@@ -109,9 +136,12 @@ rollback() {
 # forget_changes: the mode worked and was verified by Herdr; from here on a failure must not undo it
 # (e.g. a note that cannot be written). What was set aside for a rollback is deleted for real now.
 forget_changes() {
-  rm -rf "$CLONE_ASIDE" 2>/dev/null
+  rm -rf "$CLONE_ASIDE" "$OVERLAY_ASIDE" 2>/dev/null
   CREATED_CLONE=0 CREATED_LAYOUT=0 PATCHED_CLONE=0 HELPERS_BEFORE="" PATCHED_LAYOUT=0
-  NOTE_CHANGED=0 NOTE_BACKUP="" REMOVED_LAYOUT_REF=0 CLONE_ASIDE="" TEMP_FILE="" SHOWN_CHANGED=0
+  CREATED_OVERLAY=0 OVERLAY_ASIDE=""
+  PATCHED_KEYS=0 REMOVED_KEYS=0
+  KEYS_NOTE_CHANGED=0 KEYS_NOTE_BACKUP=""
+  NOTE_CHANGED=0 NOTE_BACKUP="" REMOVED_LAYOUT_REF=0 CLONE_ASIDE="" TEMP_FILE="" TEMP_DIR="" SHOWN_CHANGED=0
 }
 
 # fail MESSAGE...: report and exit 1, after restoring everything this run had changed.
@@ -132,10 +162,14 @@ Usage: install.sh [install|uninstall]
              sidebar clone's header "+" to ask which folder the new space lives in (the OS folder
              picker; the chosen folder goes to the stock space.new command with every other argument
              default, a cancelled picker creates nothing, a remote focused space keeps the plain
-             stock command), and show the cloned layout. Re-running it changes nothing when
+             stock command), place the plugin's overlay mod, bind cmd-n to it in keys.json — only
+             while the chord is the stock space.new or absent; a custom binding is never touched,
+             with a warning — and show the cloned layout. Re-running it changes nothing when
              everything is already in place.
-  uninstall  Return the spaces block of my-layout to the stock spaces mod, delete mods/my-spaces
-             and the agent note. my-layout itself and my-files (files-drag) are left alone.
+  uninstall  Return the spaces block of my-layout to the stock spaces mod, restore the cmd-n
+             binding as it was before the install (or its absence), delete mods/my-spaces,
+             mods/space-folder and the agent note. my-layout itself and my-files (files-drag) are
+             left alone.
 
 Home: $HERDR_APP_HOME or ~/.config/herdr-app
 Full rollback without uninstall: herdr-app do layout.switch '{"name":"main"}' (or ctrl-alt-shift-escape)
@@ -180,14 +214,35 @@ CLONE_DIR="$HERDR_HOME/mods/$CLONE_MOD_NAME"
 CLONE_JS="$CLONE_DIR/main.js"
 CLONE_LAYOUT_NAME=my-layout
 CLONE_LAYOUT="$HERDR_HOME/layouts/$CLONE_LAYOUT_NAME.json"
+KEYS_FILE="$HERDR_HOME/keys.json"
 NOTES_FILE="$HERDR_HOME/AGENTS.local.md"
 
-# The plugin's own files: the flow and the decision module the spaces clone imports as ./name.js.
+# The plugin's own files: the flow the spaces clone imports as ./space-folder.js, and the decision
+# module both that flow and the plugin's own overlay mod (mods/space-folder below) import as
+# ./logic.js.
 PLUGIN_HELPER_DIR="$SCRIPT_DIR/mods/my-spaces"
+PLUGIN_OVERLAY_DIR="$SCRIPT_DIR/mods/space-folder"
 PLUGIN_FLOW="$PLUGIN_HELPER_DIR/space-folder.js"
-PLUGIN_LOGIC="$PLUGIN_HELPER_DIR/logic.js"
+PLUGIN_LOGIC="$PLUGIN_OVERLAY_DIR/logic.js"
 CLONE_HELPERS="space-folder.js logic.js"
+# The plugin's own mod (not a clone): what cmd-n opens. The four files land in mods/space-folder
+# together — the flow and the decision module are the very files the sidebar clone gets, so the two
+# entry points cannot drift apart.
+OVERLAY_MOD_NAME=space-folder
+OVERLAY_DIR="$HERDR_HOME/mods/$OVERLAY_MOD_NAME"
+OVERLAY_FILES="mod.json main.js logic.js space-folder.js"
 REFERENCE_CLONE_JS="$SCRIPT_DIR/reference/spaces.main.js"
+
+# plugin_helper NAME: the plugin's file installed as NAME (in the spaces clone and/or the overlay
+# mod): the flow and the decision module both carry, the overlay's view and manifest.
+plugin_helper() {
+  case "$1" in
+    space-folder.js) echo "$PLUGIN_FLOW" ;;
+    logic.js) echo "$PLUGIN_LOGIC" ;;
+    mod.json | main.js) echo "$PLUGIN_OVERLAY_DIR/$1" ;;
+    *) fail "internal error: unknown helper $1" ;;
+  esac
+}
 
 # The sidebar edit: two whole-line anchors of the stock spaces/main.js (l.8 and l.566 on 0.1.20),
 # each occurring exactly once. The clone gains an import of the flow helper, and the header "+"
@@ -212,6 +267,14 @@ LAYOUT_FROM="$LAYOUT_ANCHOR" LAYOUT_TO="$LAYOUT_REPLACEMENT"
 export LAYOUT_FROM LAYOUT_TO
 export NOTE_START='<!-- space-folder start -->'
 export NOTE_END='<!-- space-folder end -->'
+# The cmd-n binding: the chord the plugin takes over (the stock new-space hotkey), the stock command
+# it replaces, and the overlay action it is bound to. cmdNKeyDecision in logic.js pins the rule.
+KEYS_STOCK_ACTION=space.new
+KEYS_OVERLAY_ACTION=mod.open:space-folder
+KEYS_CMD_N_LINE='    "cmd-n": "mod.open:space-folder",'
+# What the note remembers for uninstall, as a marked line inside the plugin's block: the chord's
+# previous action, or absent.
+KEYS_NOTE_PREVIOUS_PREFIX='<!-- space-folder keys: cmd-n-previous: '
 
 # Scratch space for Herdr output, patched files and backups: outside the Herdr home, which Herdr watches.
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-space-folder.XXXXXX") || fail "cannot create a temporary directory"
@@ -220,8 +283,8 @@ trap '[ "$KEEP_WORK_DIR" = 1 ] || rm -rf "$WORK_DIR"' EXIT
 trap 'fail "interrupted, rolling back"' INT TERM HUP
 
 # The plugin folder must be whole: its files are what gets installed.
-for f in $CLONE_HELPERS; do
-  [ -f "$PLUGIN_HELPER_DIR/$f" ] || fail "the plugin's file mods/$CLONE_MOD_NAME/$f is missing: the plugin folder is incomplete, re-install it"
+for f in $CLONE_HELPERS $OVERLAY_FILES; do
+  [ -f "$(plugin_helper "$f")" ] || fail "the plugin's file $(plugin_helper "$f") is missing: the plugin folder is incomplete, re-install it"
 done
 [ -f "$REFERENCE_CLONE_JS" ] || fail "the plugin's file reference/spaces.main.js is missing: the plugin folder is incomplete, re-install it"
 
@@ -458,17 +521,293 @@ compute_patched_layout() {
   [ "$(count_lines_with "$LAYOUT_TO" "$WORK_DIR/my-layout.json")" -eq 1 ] || fail "internal error: $LAYOUT_TO is not unique in the patched layout, nothing was written"
 }
 
-# --- The pieces of an install ------------------------------------------------------------------
+# --- keys.json ---------------------------------------------------------------------------------
+# keys.json is pretty-printed JSON with sections ("global", "terminal", ...), one binding per line,
+# written by Herdr. This plugin binds cmd-n to its overlay mod — a deliberate, documented deviation
+# from branch-switch's "only write free chords" rule: cmd-n is THE new-space hotkey, and it must
+# behave like the patched "+". The binding is written only while the chord is absent or bound to
+# exactly the stock command (cmdNKeyDecision in logic.js pins the same rule); a custom binding is
+# never touched, and what was there is remembered so uninstall restores it exactly. Herdr reads the
+# file live: a file it refuses keeps the last good version working, and the reason lands next to the
+# file — keys.error on 0.1.20, keys.json.error on 0.1.18-era builds — both names are watched, and a
+# refusal rolls the whole run back. Every edit is line-based, computed in $WORK_DIR first, and
+# reproduces the file byte for byte apart from the lines it changes.
 
-# plugin_helper NAME: the plugin's file the clone uses as NAME (the flow and the decision module it
-# imports as ./name.js).
-plugin_helper() {
-  case "$1" in
-    space-folder.js) echo "$PLUGIN_FLOW" ;;
-    logic.js) echo "$PLUGIN_LOGIC" ;;
-    *) fail "internal error: unknown helper $1" ;;
-  esac
+# count_chars FILE CHAR: how many times CHAR occurs in FILE.
+count_chars() { tr -dc "$2" < "$1" 2>/dev/null | wc -c | tr -d ' '; }
+
+# line_count FILE: the number of lines of FILE (its newlines; a last line without one still counts
+# as a line for awk, which is why the keys edits compare newline counts on both sides).
+line_count() { wc -l < "$1" | tr -d ' '; }
+
+# keys_cmd_n_count FILE: the number of lines that bind the chord (every section counts: a binding in
+# a more specific one shadows the global).
+keys_cmd_n_count() {
+  local n
+  n=$(grep -cE '^[[:space:]]*"cmd-n"[[:space:]]*:' "$1" 2>/dev/null) || n=0
+  printf '%s\n' "${n:-0}"
 }
+
+# keys_cmd_n_action FILE: the action of the chord's first binding line, as written: the string form
+# without its quotes ("space.new", "mod.open:picker"), the object form as its text. Nothing when the
+# chord is absent.
+keys_cmd_n_action() {
+  grep -E '^[[:space:]]*"cmd-n"[[:space:]]*:' "$1" 2>/dev/null | head -n 1 \
+    | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]*,[[:space:]]*$//; s/^"(.*)"$/\1/'
+}
+
+# cmd_n_state: set KEY_STATE and KEYS_PREVIOUS for install, mirroring cmdNKeyDecision of logic.js:
+# "ours" (the chord already opens this plugin's overlay: nothing to do), "override" (absent, or
+# exactly the stock command: write the binding — KEYS_PREVIOUS says what uninstall restores, absent
+# or the stock action), "taken:<action>" (a person's binding: left alone, with a warning), "missing"
+# (no keys.json: skipped with a message). Requires keys.json to exist for the first three.
+cmd_n_state() {
+  local count action
+  if [ ! -f "$KEYS_FILE" ]; then KEY_STATE=missing; return 0; fi
+  count=$(keys_cmd_n_count "$KEYS_FILE")
+  action=$(keys_cmd_n_action "$KEYS_FILE")
+  if [ -n "$action" ] && [ "$action" = "$KEYS_OVERLAY_ACTION" ]; then
+    KEY_STATE=ours
+  elif [ "$count" -eq 0 ]; then
+    KEY_STATE=override; KEYS_PREVIOUS=absent
+  elif [ "$count" -eq 1 ] && [ "$action" = "$KEYS_STOCK_ACTION" ]; then
+    KEY_STATE=override; KEYS_PREVIOUS="$KEYS_STOCK_ACTION"
+  else
+    KEY_STATE="taken:$action"
+  fi
+}
+
+# keys_global_open FILE: the "global" section's opening line as "<line> multi" (the entries follow on
+# their own lines, possibly none) or "<line> empty" ("global": {} on one line); nothing when the file
+# has no such line, or more than one, or one with entries on the same line (then the binding is
+# skipped). From branch-switch, which binds its free chord the same way.
+keys_global_open() {
+  local found
+  found=$(awk '
+    /^[ \t]*"global":[ \t]*\{[ \t]*$/             { print NR " multi"; next }
+    /^[ \t]*"global":[ \t]*\{\}[ \t]*,?[ \t]*$/   { print NR " empty"; next }
+    /^[ \t]*"global":[ \t]*\{/                   { print NR " other"; next }' "$1" 2>/dev/null)
+  [ "$(printf '%s\n' "$found" | grep -c .)" -eq 1 ] || return 0
+  case "$found" in *other) return 0 ;; esac
+  printf '%s\n' "$found"
+}
+
+# patch_keys_cmd_n SRC DST FROM TO: DST is SRC with the chord's standalone binding line's value FROM
+# (the string form) replaced by TO — the line keeps its place, indentation and trailing comma, and
+# every other byte is reproduced exactly. Install swaps the stock command for the overlay action;
+# uninstall swaps it back.
+patch_keys_cmd_n() {
+  KEYS_VALUE_FROM="$3" KEYS_VALUE_TO="$4" awk '
+    function out(s) { if (n++) printf "\n"; printf "%s", s }
+    /^[ \t]*"cmd-n"[ \t]*:/ {
+      line = $0
+      match(line, /^[ \t]*/)
+      indent = substr(line, 1, RLENGTH)
+      value = substr(line, RLENGTH + 1)
+      sub(/^"cmd-n"[ \t]*:[ \t]*/, "", value)
+      comma = ""
+      if (value ~ /,[ \t]*$/) { comma = ","; sub(/[ \t]*,$/, "", value) }
+      if (value == "\"" ENVIRON["KEYS_VALUE_FROM"] "\"") {
+        out(indent "\"cmd-n\": \"" ENVIRON["KEYS_VALUE_TO"] "\"" comma)
+        next
+      }
+    }
+    { out($0) }' "$1" > "$2"
+}
+
+# patch_keys_add SRC DST OPEN FORM: DST is SRC with the chord's binding appended as the last entry of
+# the "global" section that opens on line OPEN (FORM multi: the entries follow on their own lines;
+# FORM empty: "global": {} on one line). Comma-safe: the previous last entry gets its comma, an empty
+# object is opened up. From branch-switch, which appends its free chord the same way.
+patch_keys_add() {
+  KEYS_OPEN_LINE="$3" KEYS_FORM="$4" KEYS_ENTRY="\"cmd-n\": \"$KEYS_OVERLAY_ACTION\"" awk '
+    function out(s) { if (n++) printf "\n"; printf "%s", s }
+    function indent_of(s) { match(s, /^[ \t]*/); return substr(s, 1, RLENGTH) }
+    NR == ENVIRON["KEYS_OPEN_LINE"] + 0 {
+      if (ENVIRON["KEYS_FORM"] == "empty") {
+        i = indent_of($0)
+        out(i "\"global\": {"); out(i "  " ENVIRON["KEYS_ENTRY"])
+        out(i "}" ($0 ~ /,[ \t]*$/ ? "," : ""))
+        next
+      }
+      out($0); open_indent = indent_of($0); inside = 1; next
+    }
+    !inside { out($0); next }
+    # The section closes at its own indentation (a deeper } closes the object of an entry).
+    index($0, open_indent) == 1 && substr($0, length(open_indent) + 1) ~ /^\},?$/ {
+      if (held_valid && held ~ /[^ \t]/) {
+        h = held; sub(/[ \t]*$/, "", h); sub(/,$/, "", h)
+        out(h ","); out(entry_indent ENVIRON["KEYS_ENTRY"])
+      } else {
+        if (held_valid) { out(held) }
+        out(open_indent "  " ENVIRON["KEYS_ENTRY"])
+      }
+      out($0); inside = 0; held_valid = 0; next
+    }
+    # Every other line inside the section is held back, so the last entry can get its comma.
+    {
+      if (held_valid) { out(held) }
+      held = $0; held_valid = 1; entry_indent = indent_of($0); next
+    }
+    END { if (inside && held_valid) out(held) }' "$1" > "$2"
+}
+
+# patch_keys_remove SRC DST: DST is SRC without every line whose value is the overlay action (the
+# chord may differ: a person may have bound another one), comma-safe: when the removed line was the
+# last entry of its section, the new last entry loses the comma it no longer needs. Uninstall undoes
+# the bindings with it. From branch-switch, which removes its own the same way.
+patch_keys_remove() {
+  awk '
+    function out(s) { if (n++) printf "\n"; printf "%s", s }
+    $0 ~ /^[ \t]*"[^"]*"[ \t]*:[ \t]*"mod\.open:space-folder"[ \t]*,?[ \t]*$/ {
+      removed++
+      if ($0 !~ /,[ \t]*$/ && held_valid) { h = held; sub(/[ \t]*$/, "", h); sub(/,$/, "", h); held = h }
+      next
+    }
+    # Every other line is held back, so the entry before a removed last one can lose its comma.
+    {
+      if (held_valid) { out(held) }
+      held = $0; held_valid = 1; next
+    }
+    END { if (held_valid) out(held) }' "$1" > "$2"
+}
+
+# count_ours_bindings FILE: the number of lines whose value is the overlay action (the string form,
+# the only form this plugin writes; a hand-written object form is left for a person, as it would not
+# dangle silently the way an unresolvable mod.open does).
+count_ours_bindings() {
+  local n
+  n=$(grep -cE '^[[:space:]]*"[^"]*"[[:space:]]*:[[:space:]]*"mod\.open:space-folder"[[:space:]]*,?[[:space:]]*$' "$1" 2>/dev/null) || n=0
+  printf '%s\n' "${n:-0}"
+}
+
+# same_ending SRC DST: DST was written line by line without a final newline; give it one when SRC has one.
+same_ending() { [ -n "$(tail -c 1 "$1")" ] || printf '\n' >> "$2"; }
+
+# verify_keys_shape SRC DST LINES: the computed keys.json has LINES more lines than SRC (negative when
+# bindings were removed), every brace and bracket of SRC exactly as often, and pairs still balanced.
+verify_keys_shape() {
+  [ "$(line_count "$2")" -eq $(( $(line_count "$1") + $3 )) ] || fail "internal error: the computed keys.json has an unexpected number of lines, nothing was written"
+  [ "$(count_chars "$2" '{')" -eq "$(count_chars "$1" '{')" ] || fail "internal error: the computed keys.json has an unexpected number of braces, nothing was written"
+  [ "$(count_chars "$2" '}')" -eq "$(count_chars "$1" '}')" ] || fail "internal error: the computed keys.json has an unexpected number of braces, nothing was written"
+  [ "$(count_chars "$2" '[')" -eq "$(count_chars "$1" '[')" ] || fail "internal error: the computed keys.json has an unexpected number of brackets, nothing was written"
+  [ "$(count_chars "$2" ']')" -eq "$(count_chars "$1" ']')" ] || fail "internal error: the computed keys.json has an unexpected number of brackets, nothing was written"
+  [ "$(count_chars "$2" '{')" -eq "$(count_chars "$2" '}')" ] || fail "internal error: the computed keys.json has unbalanced braces, nothing was written"
+  [ "$(count_chars "$2" '[')" -eq "$(count_chars "$2" ']')" ] || fail "internal error: the computed keys.json has unbalanced brackets, nothing was written"
+}
+
+# stage_keys: compute the keys.json with the chord bound to the overlay in $WORK_DIR/keys.json and
+# verify it. Only called with KEY_STATE=override. Returns 1, saying why, when keys.json is not in the
+# shape this script edits (the binding is skipped then, the rest of the install goes on).
+stage_keys() {
+  local open form lines
+  if [ "$(keys_cmd_n_count "$KEYS_FILE")" -eq 1 ]; then
+    # The stock command, on a line of its own: its value is swapped in place (mid-section is fine).
+    patch_keys_cmd_n "$KEYS_FILE" "$WORK_DIR/keys.json" "$KEYS_STOCK_ACTION" "$KEYS_OVERLAY_ACTION" || fail "could not compute the keys.json with cmd-n"
+    if [ "$(keys_cmd_n_action "$WORK_DIR/keys.json")" != "$KEYS_OVERLAY_ACTION" ]; then
+      echo "the cmd-n line of $KEYS_FILE is not a binding on a line of its own, so it cannot be edited in place: the binding is skipped. Add \"cmd-n\": \"$KEYS_OVERLAY_ACTION\" to keys.json yourself"
+      return 1
+    fi
+    lines=0
+  else
+    # The chord is absent: the binding is appended as the last entry of "global".
+    open=$(keys_global_open "$KEYS_FILE")
+    if [ -z "$open" ]; then
+      echo "cannot find the \"global\" section of $KEYS_FILE as Herdr writes it: the binding is skipped. Add \"cmd-n\": \"$KEYS_OVERLAY_ACTION\" to it yourself"
+      return 1
+    fi
+    form=${open#* }
+    case "$form" in multi) lines=1 ;; empty) lines=2 ;; esac
+    patch_keys_add "$KEYS_FILE" "$WORK_DIR/keys.json" "${open%% *}" "$form" || fail "could not compute the keys.json with cmd-n"
+  fi
+  same_ending "$KEYS_FILE" "$WORK_DIR/keys.json"
+  [ "$(count_lines_with "\"$KEYS_OVERLAY_ACTION\"" "$WORK_DIR/keys.json")" -eq 1 ] || fail "internal error: the cmd-n binding is not in the computed keys.json exactly once, nothing was written"
+  verify_keys_shape "$KEYS_FILE" "$WORK_DIR/keys.json" "$lines"
+  return 0
+}
+
+# stage_keys_restore: the opposite, for uninstall: the chord's binding goes back to what the note
+# says it was before the install (absent, or the stock action — or unknown, when the note lost the
+# line: then the stock action, the only other value the override rule allows), and every other chord
+# bound to this plugin's overlay is removed (it would dangle once the mod is deleted). Sets
+# KEYS_PREVIOUS for the messages: absent, the stock action, fallback (the note did not say), or
+# foreign (the chord is bound to something else: left alone).
+stage_keys_restore() {
+  local previous swapped lines
+  cp "$KEYS_FILE" "$WORK_DIR/keys-stage" || fail "could not read $KEYS_FILE"
+  previous=$(keys_note_previous)
+  swapped=0
+  if [ "$(keys_cmd_n_action "$WORK_DIR/keys-stage")" = "$KEYS_OVERLAY_ACTION" ]; then
+    if [ "$previous" = absent ]; then
+      patch_keys_remove "$WORK_DIR/keys-stage" "$WORK_DIR/keys.json" || fail "could not compute the keys.json without the cmd-n binding"
+      KEYS_PREVIOUS=absent
+    else
+      patch_keys_cmd_n "$WORK_DIR/keys-stage" "$WORK_DIR/keys.json" "$KEYS_OVERLAY_ACTION" "$KEYS_STOCK_ACTION" || fail "could not compute the keys.json with cmd-n restored"
+      if [ "$previous" = "$KEYS_STOCK_ACTION" ]; then KEYS_PREVIOUS="$KEYS_STOCK_ACTION"; else KEYS_PREVIOUS=fallback; fi
+      swapped=1
+    fi
+  else
+    cp "$WORK_DIR/keys-stage" "$WORK_DIR/keys.json" || fail "could not read the computed keys.json"
+    KEYS_PREVIOUS=foreign
+  fi
+  # Chords still bound to the overlay go too (a no-op after the absent branch, which removed them).
+  if [ "$swapped" = 1 ] || [ "$KEYS_PREVIOUS" = foreign ]; then
+    patch_keys_remove "$WORK_DIR/keys.json" "$WORK_DIR/keys-stage2" || fail "could not compute the keys.json without this plugin's bindings"
+    mv "$WORK_DIR/keys-stage2" "$WORK_DIR/keys.json" || fail "could not compute the keys.json without this plugin's bindings"
+  fi
+  same_ending "$KEYS_FILE" "$WORK_DIR/keys.json"
+  [ "$(count_lines_with "\"$KEYS_OVERLAY_ACTION\"" "$WORK_DIR/keys.json")" -eq 0 ] || fail "internal error: a binding to this plugin's overlay is still in the computed keys.json, nothing was written"
+  lines=$((0 - $(count_ours_bindings "$KEYS_FILE") + swapped))
+  verify_keys_shape "$KEYS_FILE" "$WORK_DIR/keys.json" "$lines"
+  return 0
+}
+
+# keys_cmd_n_taken_message: what to tell when cmd-n is bound, but not to this plugin's overlay (a
+# hand rewrite: it stays). From branch-switch, which says the same about its own chord.
+keys_cmd_n_taken_message() {
+  local action
+  [ -f "$KEYS_FILE" ] || return 0
+  action=$(keys_cmd_n_action "$KEYS_FILE")
+  [ -n "$action" ] && [ "$action" != "$KEYS_OVERLAY_ACTION" ] || return 0
+  echo "cmd-n is bound to $action, not to this plugin: left alone"
+}
+
+# keys_error_signature: the state of the two error files Herdr writes next to keys.json when it
+# refuses it (keys.error on 0.1.20, keys.json.error on 0.1.18-era builds), so a refusal after the
+# write is told from an error that was already there.
+keys_error_signature() {
+  local f name sig=""
+  for f in "$HERDR_HOME/keys.error" "$HERDR_HOME/keys.json.error"; do
+    name=${f##*/}
+    if [ -e "$f" ]; then
+      sig="$sig $name=$(cksum < "$f" 2>/dev/null) "
+    else
+      sig="$sig $name=absent "
+    fi
+  done
+  printf '%s' "$sig"
+}
+
+# keys_rejected: after the binding was written, Herdr (which reads keys.json live) had its chance to
+# refuse the file: an error file that appeared, changed, or was rewritten since then says it did.
+keys_rejected() {
+  local f name now
+  sleep 1
+  for f in "$HERDR_HOME/keys.error" "$HERDR_HOME/keys.json.error"; do
+    [ -e "$f" ] || continue
+    name=${f##*/}
+    now=$(cksum < "$f" 2>/dev/null)
+    case "$KEYS_ERROR_BEFORE" in
+      *" $name=absent "*) return 0 ;;
+      *" $name=$now "*) ;;
+      *) return 0 ;;
+    esac
+    [ "$f" -nt "$WORK_DIR/keys-before" ] && return 0
+  done
+  return 1
+}
+
+# --- The pieces of an install ------------------------------------------------------------------
 
 # clone_js_needs_patch: true when the spaces clone's main.js is missing or still the stock mod.
 clone_js_needs_patch() { [ ! -f "$CLONE_JS" ] || [ "$(clone_js_state "$CLONE_JS")" = stock ]; }
@@ -514,6 +853,52 @@ write_helpers() {
   done
 }
 
+# overlay_ok: true when mods/space-folder holds the plugin's files, byte for byte (nothing else is
+# required: Herdr adds its generated files to any folder it loads).
+overlay_ok() {
+  local f
+  [ -d "$OVERLAY_DIR" ] || return 1
+  for f in $OVERLAY_FILES; do
+    cmp -s "$OVERLAY_DIR/$f" "$(plugin_helper "$f")" || return 1
+  done
+  return 0
+}
+
+# stage_overlay: assemble the plugin's own mod in $WORK_DIR/overlay from the plugin's files, plus
+# whatever Herdr generated inside an existing folder (those files survive a replace).
+stage_overlay() {
+  local f e
+  rm -rf "$WORK_DIR/overlay"
+  mkdir "$WORK_DIR/overlay" || fail "could not assemble the $OVERLAY_MOD_NAME mod"
+  for f in $OVERLAY_FILES; do
+    cp "$(plugin_helper "$f")" "$WORK_DIR/overlay/$f" || fail "could not copy the plugin's $f"
+    cmp -s "$WORK_DIR/overlay/$f" "$(plugin_helper "$f")" || fail "could not copy the plugin's $f"
+  done
+  if [ -d "$OVERLAY_DIR" ]; then
+    for e in "$OVERLAY_DIR"/* "$OVERLAY_DIR"/.[!.]* "$OVERLAY_DIR"/..?*; do
+      [ -e "$e" ] || continue
+      case "${e##*/}" in mod.json | main.js | logic.js | space-folder.js) continue ;; esac
+      cp -R "$e" "$WORK_DIR/overlay/" || fail "could not keep $e while replacing the $OVERLAY_MOD_NAME mod"
+    done
+  fi
+}
+
+# place_overlay: the assembled mod goes into mods/ in one go, through a hidden name Herdr ignores; a
+# previous folder is set aside until the run is over (rollback-able, like every change).
+place_overlay() {
+  TEMP_DIR="$HERDR_HOME/mods/.$OVERLAY_MOD_NAME.$$.tmp"
+  rm -rf "$TEMP_DIR"
+  mv "$WORK_DIR/overlay" "$TEMP_DIR" || fail "could not move the $OVERLAY_MOD_NAME mod into $HERDR_HOME/mods"
+  if [ -e "$OVERLAY_DIR" ]; then
+    OVERLAY_ASIDE="$HERDR_HOME/mods/.$OVERLAY_MOD_NAME.$$.old"
+    mv "$OVERLAY_DIR" "$OVERLAY_ASIDE" || fail "could not set the previous $OVERLAY_MOD_NAME mod aside"
+  else
+    CREATED_OVERLAY=1
+  fi
+  mv "$TEMP_DIR" "$OVERLAY_DIR" || fail "could not move the $OVERLAY_MOD_NAME mod into place"
+  TEMP_DIR=""
+}
+
 # --- The agent note ----------------------------------------------------------------------------
 
 # with_script_dir: copy stdin to stdout with every @@SCRIPT_DIR@@ replaced by the script's own directory.
@@ -521,9 +906,6 @@ write_helpers() {
 with_script_dir() {
   awk -v p='@@SCRIPT_DIR@@' '{ while ((i = index($0, p)) > 0) $0 = substr($0, 1, i - 1) ENVIRON["SCRIPT_DIR"] substr($0, i + length(p)); print }'
 }
-
-# same_ending SRC DST: DST was written line by line without a final newline; give it one when SRC has one.
-same_ending() { [ -n "$(tail -c 1 "$1")" ] || printf '\n' >> "$2"; }
 
 # note_failed: the note could not be appended. The install is done and verified by Herdr, so this does
 # not undo it; the notes file is put back as it was, and the run fails.
@@ -565,6 +947,14 @@ write_note() {
   and it is shown and focused at once; a cancelled picker creates nothing) and `logic.js` (the
   machine-guard and command-argument decisions, dependency-free, tested with node --test). A focused
   space on a remote machine keeps today's behavior: the plain stock command, no dialog.
+- `mods/space-folder` is this plugin's own mod (not a clone): the overlay `mod.open` opens, it runs
+  the very same `newSpace()` flow and closes itself. It carries the same `space-folder.js` and
+  `logic.js` the sidebar clone has, so the two entry points cannot drift.
+- `keys.json` binds `cmd-n` to `mod.open:space-folder`, so the hotkey opens the same dialog as the
+  "+". The installer overrides `cmd-n` only while it is the stock `space.new` or absent — never a
+  person's custom binding — and remembers what it was in the marked `cmd-n-previous` line at the top
+  of this block; uninstall restores it exactly. To restore the stock binding by hand: put
+  `"cmd-n": "space.new"` back (or remove the line) in the `global` section.
 - `layouts/my-layout.json` has its spaces block pointed at the clone (`"mod": "my-spaces"`). The
   layout is shared with files-drag and branch-switch, whose blocks this plugin leaves alone.
 - Both clones belong to the user: Herdr never updates them. The clone was made by Herdr's own
@@ -573,8 +963,9 @@ write_note() {
   `herdr plugin action invoke space-folder.install`. The path is the script's own directory: the
   `space-folder` folder of a clone of `ablinovsibset-spec/herdr-plugins`, or the installed plugin
   directory; after a plugin update or reinstall it may change (`herdr plugin list`).
-- Uninstall (returns the spaces block to the stock `spaces` mod, deletes `mods/my-spaces` and this
-  block; `my-layout` and the other plugins' blocks stay):
+- Uninstall (returns the spaces block to the stock `spaces` mod, restores the cmd-n binding, deletes
+  `mods/my-spaces`, `mods/space-folder` and this block; `my-layout` and the other plugins' blocks
+  stay):
   `bash "@@SCRIPT_DIR@@/install.sh" uninstall`, or `herdr plugin action invoke space-folder.uninstall`.
 - If the script says the anchor was not found, Herdr's stock mod or layout changed: the script needs
   a new anchor. Do not patch stock files (Herdr rewrites them on every start).
@@ -585,6 +976,53 @@ NOTE
   } >> "$NOTES_FILE" || note_failed
   NOTE_CHANGED=0 NOTE_BACKUP=""
   echo "appended the note to $NOTES_FILE"
+}
+
+# keys_note_previous: what the note says the chord was bound to before this plugin overrode it (the
+# marked line write_keys_note_line keeps): an action string, absent, or nothing when the note does
+# not say — an older install, or a note re-created by hand.
+keys_note_previous() {
+  [ -f "$NOTES_FILE" ] || return 0
+  sed -n 's/^<!-- space-folder keys: cmd-n-previous: \(.*\) -->$/\1/p' "$NOTES_FILE" 2>/dev/null | head -n 1
+}
+
+# write_keys_note_line: record what the chord was bound to before this plugin overrode it — "absent"
+# or the action string — as a marked line inside the plugin's note block, right after the start
+# marker, so uninstall restores the previous state exactly. Only called when this run made the
+# binding ours; an existing line is replaced, never duplicated. Like the note itself, a line that
+# cannot be written does not undo the install.
+write_keys_note_line() {
+  [ "$KEYS_LINE_WANTED" = 1 ] || return 0
+  [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE" || return 0
+  cp "$NOTES_FILE" "$WORK_DIR/keys-note.bak" || keys_note_failed
+  KEYS_NOTE_BACKUP="$WORK_DIR/keys-note.bak"
+  KEYS_NOTE_VALUE="$KEYS_LINE_VALUE" awk '
+    function out(s) { if (n++) printf "\n"; printf "%s", s }
+    $0 == ENVIRON["NOTE_START"] {
+      out($0)
+      out("<!-- space-folder keys: cmd-n-previous: " ENVIRON["KEYS_NOTE_VALUE"] " -->")
+      next
+    }
+    /^<!-- space-folder keys: cmd-n-previous: / { next }
+    { out($0) }' "$NOTES_FILE" > "$WORK_DIR/keys-note" || keys_note_failed
+  same_ending "$NOTES_FILE" "$WORK_DIR/keys-note"
+  KEYS_NOTE_CHANGED=1
+  replace_file "$WORK_DIR/keys-note" "$NOTES_FILE" || keys_note_failed
+  KEYS_NOTE_CHANGED=0 KEYS_NOTE_BACKUP=""
+}
+
+# keys_note_failed: the cmd-n-previous line could not be recorded. Like a failed note, this does not
+# undo the install (Herdr verified it); the notes file is put back as it was, and the run fails —
+# uninstall then falls back to restoring the application default.
+keys_note_failed() {
+  if [ -z "$KEYS_NOTE_BACKUP" ]; then
+    rm -f "$NOTES_FILE"
+  else
+    restore_file "$KEYS_NOTE_BACKUP" "$NOTES_FILE"
+  fi
+  KEYS_NOTE_CHANGED=0 KEYS_NOTE_BACKUP=""
+  printf 'install.sh: error: could not record the cmd-n binding in %s\n' "$NOTES_FILE" >&2
+  exit 1
 }
 
 # remove_note SRC DST: DST is SRC without the block from NOTE_START to NOTE_END (both inclusive) and
@@ -608,16 +1046,18 @@ remove_note() {
 # --- How the modes end -------------------------------------------------------------------------
 
 # finish_run: the install is done and verified by Herdr. From here on a failure must not undo the
-# work (the changes are forgotten), then the agent note is written.
+# work (the changes are forgotten), then the agent note is written, and the cmd-n-previous line in
+# it when this run made the binding ours.
 finish_run() {
   forget_changes
   write_note
+  write_keys_note_line
 }
 
 # --- install -----------------------------------------------------------------------------------
 
 install_space_folder() {
-  local need_js=0 need_helpers=0 need_layout=0 did_work=0
+  local need_js=0 need_helpers=0 need_layout=0 need_overlay=0 need_keys=0 did_work=0
 
   # What is in place, by the files this plugin owns (never by a folder's listing: Herdr adds files).
   if [ -d "$CLONE_DIR" ]; then
@@ -627,11 +1067,16 @@ install_space_folder() {
   clone_js_needs_patch && need_js=1
   helpers_needed && need_helpers=1
   layout_patched || need_layout=1
-  [ "$need_js$need_helpers$need_layout" = "000" ] || did_work=1
+  overlay_ok || need_overlay=1
+  # The cmd-n decision (cmd_n_state mirrors cmdNKeyDecision of logic.js): override, ours, taken or
+  # missing — the binding is written only on override.
+  cmd_n_state
+  [ "$KEY_STATE" = override ] && need_keys=1
+  [ "$need_js$need_helpers$need_layout$need_overlay$need_keys" = "00000" ] || did_work=1
 
   if [ "$did_work" = 0 ]; then
     # Everything is in place: change nothing, switch nothing.
-    echo "already installed: mods/$CLONE_MOD_NAME and layouts/$CLONE_LAYOUT_NAME.json are in place, nothing to do"
+    echo "already installed: mods/$CLONE_MOD_NAME, mods/$OVERLAY_MOD_NAME and layouts/$CLONE_LAYOUT_NAME.json are in place, nothing to do"
   else
     pre_flight
     # Validate the anchors on the stock sources before creating anything.
@@ -656,9 +1101,17 @@ install_space_folder() {
       [ "$CREATED_CLONE" = 1 ] || cp "$CLONE_JS" "$WORK_DIR/clone-main.js.bak" || fail "could not back up $CLONE_JS"
     fi
     if [ "$need_helpers" = 1 ]; then stage_helpers; fi
+    if [ "$need_overlay" = 1 ]; then stage_overlay; fi
     if [ "$need_layout" = 1 ]; then
       compute_patched_layout "$CLONE_LAYOUT"
       [ "$CREATED_LAYOUT" = 1 ] || cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
+    fi
+    if [ "$need_keys" = 1 ]; then
+      if stage_keys; then
+        cp "$KEYS_FILE" "$WORK_DIR/keys.json.bak" || fail "could not back up $KEYS_FILE"
+      else
+        need_keys=0 # keys.json is not in the shape this script edits: skipped, said above
+      fi
     fi
 
     # Write atomically. The clone's helpers go in before its main.js, which imports them: a load whose
@@ -668,18 +1121,38 @@ install_space_folder() {
       PATCHED_CLONE=1
       replace_file "$WORK_DIR/clone-main.js" "$CLONE_JS" || fail "could not write $CLONE_JS"
     fi
+    if [ "$need_overlay" = 1 ]; then place_overlay; fi
     if [ "$need_layout" = 1 ]; then
       PATCHED_LAYOUT=1
       replace_file "$WORK_DIR/my-layout.json" "$CLONE_LAYOUT" || fail "could not write $CLONE_LAYOUT"
     fi
+    if [ "$need_keys" = 1 ]; then
+      KEYS_ERROR_BEFORE=$(keys_error_signature)
+      touch "$WORK_DIR/keys-before"
+      PATCHED_KEYS=1
+      KEYS_LINE_WANTED=1 KEYS_LINE_VALUE="$KEYS_PREVIOUS"
+      replace_file "$WORK_DIR/keys.json" "$KEYS_FILE" || fail "could not write $KEYS_FILE"
+      echo "bound cmd-n to $KEYS_OVERLAY_ACTION in keys.json (cmd-n was $KEYS_PREVIOUS)"
+    fi
     echo "installed: the sidebar \"+\" asks for a folder for the new space (layout $CLONE_LAYOUT_NAME)"
   fi
+  case "$KEY_STATE" in
+    taken:*)
+      echo "cmd-n is bound to ${KEY_STATE#taken:}, not to the stock $KEYS_STOCK_ACTION: left alone (a custom binding is never overridden)" ;;
+    missing)
+      echo "$KEYS_FILE does not exist, cmd-n is skipped: add \"cmd-n\": \"$KEYS_OVERLAY_ACTION\" to the \"global\" section of a keys.json yourself" ;;
+  esac
 
-  # Herdr's own word on the result, in both paths: the mod checked (exit code only), then the status,
-  # then a note when the layout clone is older than the running Herdr.
+  # Herdr's own word on the result, in both paths: both mods checked (exit code only), then the
+  # status, then a note when the layout clone is older than the running Herdr.
   check_mod "$CLONE_DIR"
+  check_mod "$OVERLAY_DIR"
   show_status
   version_check
+  # Herdr reads keys.json live: by now it has refused the file if it does not accept the binding.
+  if [ "$need_keys" = 1 ] && keys_rejected; then
+    fail "Herdr rejected keys.json with the cmd-n binding (the reason is in the keys.error file next to it): keys.json is restored. Add \"cmd-n\": \"$KEYS_OVERLAY_ACTION\" to it yourself, then re-run install"
+  fi
   # This run did some work: the user must end on the clone, even when only the mod was repaired.
   if [ "$did_work" = 1 ]; then ensure_layout_shown; fi
   finish_run
@@ -691,22 +1164,33 @@ install_space_folder() {
 # my-files may belong to files-drag: never re-created, never switched away from.
 
 uninstall_space_folder() {
-  local need_layout=0 need_clone=0 need_note=0 did_work=0 done=""
+  local need_layout=0 need_clone=0 need_overlay=0 need_keys=0 need_note=0 did_work=0 done=""
 
   if [ -f "$CLONE_LAYOUT" ] && [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$CLONE_LAYOUT")" -gt 0 ]; then need_layout=1; fi
+  # The chord's binding is undone only while it still points at this plugin's overlay (a hand
+  # rewrite to another action wins, with a message); any other chord bound to the overlay is
+  # removed, because it would dangle once the mod is gone.
+  if [ -f "$KEYS_FILE" ]; then
+    if [ "$(count_ours_bindings "$KEYS_FILE")" -ge 1 ]; then need_keys=1; fi
+  fi
   [ -e "$CLONE_DIR" ] && need_clone=1
+  [ -e "$OVERLAY_DIR" ] && need_overlay=1
   if [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; then need_note=1; fi
-  [ "$need_layout$need_clone$need_note" = "000" ] || did_work=1
+  [ "$need_layout$need_keys$need_clone$need_overlay$need_note" = "00000" ] || did_work=1
 
   pre_flight
   if [ "$did_work" = 0 ]; then
-    echo "nothing to uninstall: neither mods/$CLONE_MOD_NAME, its spaces block nor the note is in $HERDR_HOME"
+    echo "nothing to uninstall: neither mods/$CLONE_MOD_NAME, mods/$OVERLAY_MOD_NAME, their spaces block, the cmd-n binding nor the note is in $HERDR_HOME"
   else
     # Compute every edit outside the Herdr home and validate it before anything is replaced.
     if [ "$need_layout" = 1 ]; then
       LAYOUT_FROM="$LAYOUT_REPLACEMENT" LAYOUT_TO="$LAYOUT_ANCHOR"
       compute_patched_layout "$CLONE_LAYOUT"
       cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
+    fi
+    if [ "$need_keys" = 1 ]; then
+      stage_keys_restore
+      cp "$KEYS_FILE" "$WORK_DIR/keys.json.bak" || fail "could not back up $KEYS_FILE"
     fi
     if [ "$need_note" = 1 ]; then
       if [ "$(count_lines_with "$NOTE_START" "$NOTES_FILE")" -eq 1 ] && [ "$(count_lines_with "$NOTE_END" "$NOTES_FILE")" -eq 1 ] \
@@ -719,17 +1203,34 @@ uninstall_space_folder() {
       fi
     fi
 
-    # Write. The layout first (it points at the folder), then the folder, set aside until the run is
-    # over, then the note.
+    # Write. The layout and the keys first (they point at the folders), then the folders, set aside
+    # until the run is over, then the note.
     if [ "$need_layout" = 1 ]; then
       REMOVED_LAYOUT_REF=1
       replace_file "$WORK_DIR/my-layout.json" "$CLONE_LAYOUT" || fail "could not write $CLONE_LAYOUT"
       done="$done the spaces block of layouts/$CLONE_LAYOUT_NAME.json points at spaces again,"
     fi
+    if [ "$need_keys" = 1 ]; then
+      REMOVED_KEYS=1
+      replace_file "$WORK_DIR/keys.json" "$KEYS_FILE" || fail "could not write $KEYS_FILE"
+      case "$KEYS_PREVIOUS" in
+        absent) done="$done cmd-n is absent from keys.json again," ;;
+        "$KEYS_STOCK_ACTION") done="$done cmd-n in keys.json is the stock $KEYS_STOCK_ACTION again," ;;
+        fallback)
+          done="$done cmd-n in keys.json is the stock $KEYS_STOCK_ACTION again,"
+          echo "note: the note does not say what cmd-n was bound to before the install; the stock $KEYS_STOCK_ACTION (the only other value the override rule allows) is restored — remove the line by hand if the chord was unbound" ;;
+        foreign) done="$done this plugin's chords are removed from keys.json," ;;
+      esac
+    fi
     if [ "$need_clone" = 1 ]; then
       CLONE_ASIDE="$HERDR_HOME/mods/.$CLONE_MOD_NAME.$$.old"
       mv "$CLONE_DIR" "$CLONE_ASIDE" || { CLONE_ASIDE=""; fail "could not remove $CLONE_DIR"; }
       done="$done mods/$CLONE_MOD_NAME is removed,"
+    fi
+    if [ "$need_overlay" = 1 ]; then
+      OVERLAY_ASIDE="$HERDR_HOME/mods/.$OVERLAY_MOD_NAME.$$.old"
+      mv "$OVERLAY_DIR" "$OVERLAY_ASIDE" || { OVERLAY_ASIDE=""; fail "could not remove $OVERLAY_DIR"; }
+      done="$done mods/$OVERLAY_MOD_NAME is removed,"
     fi
     if [ "$need_note" = 1 ]; then
       NOTE_CHANGED=1 NOTE_BACKUP="$WORK_DIR/AGENTS.local.md.bak"
@@ -738,6 +1239,7 @@ uninstall_space_folder() {
     fi
     echo "uninstalled:${done%,}"
   fi
+  keys_cmd_n_taken_message
   show_status
   forget_changes
 }
