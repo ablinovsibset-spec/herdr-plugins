@@ -508,11 +508,36 @@ recorded_version() {
     }' "$1" 2>/dev/null
 }
 
+# recorded_clone_name FILE: the layout a layout clone was made from (cloned_from.name), read the same
+# way (the first "name" after the first "cloned_from"). The re-clone hint uses it, so the instruction
+# names the layout Herdr itself recorded — not a hard-coded one (a clone may come from any stock
+# layout, either sidebar style).
+recorded_clone_name() {
+  awk '
+    {
+      if (!seen) {
+        i = index($0, "\"cloned_from\"")
+        if (!i) next
+        seen = 1
+        rest = substr($0, i)
+      } else rest = $0
+      j = index(rest, "\"name\"")
+      if (!j) next
+      rest = substr(rest, j + length("\"name\""))
+      sub(/^[^:]*:/, "", rest)
+      sub(/[ \t]*[},].*$/, "", rest)
+      gsub(/[ \t"]/, "", rest)
+      print rest
+      exit
+    }' "$1" 2>/dev/null
+}
+
 # version_check: the layout clone was made from the stock layout of some Herdr version. Herdr never
 # updates clones, so after an update the clone may lack what the stock layout gained: say how to
-# re-clone it. Nothing is re-cloned here (manual layout edits must survive).
+# re-clone it. Nothing is re-cloned here (manual layout edits must survive). The instruction names
+# the source layout Herdr itself recorded in the clone — any stock layout, either sidebar style.
 version_check() {
-  local recorded current
+  local recorded current source
   [ -f "$CLONE_LAYOUT" ] || return 0
   recorded=$(recorded_version "$CLONE_LAYOUT")
   if [ -z "$recorded" ]; then
@@ -527,18 +552,52 @@ version_check() {
   fi
   current=${current#herdr-app }
   [ "$current" = "$recorded" ] && return 0
+  source=$(recorded_clone_name "$CLONE_LAYOUT")
+  [ -n "$source" ] || source=main # the stock layout, either sidebar style, when the record does not say
   cat <<EOF
-note: Herdr $current is running, but $CLONE_LAYOUT was cloned from Herdr $recorded.
+note: Herdr $current is running, but $CLONE_LAYOUT was cloned from Herdr $recorded's $source.
       The stock layout may have changed since. To re-clone it (manual edits of my-layout are not
       kept; copy them over afterwards):
-        herdr-app do layout.switch '{"name":"main"}'
+        herdr-app do layout.switch '{"name":"$source"}'
         mv "$CLONE_LAYOUT" "$CLONE_LAYOUT.old-\$(date +%Y%m%d-%H%M%S)"
         bash "$SCRIPT_DIR/install.sh" install
-      (install clones main as my-layout again, re-applies the spaces-block edit and shows it; the
-        edits of files-drag and branch-switch, if they are installed, need their own install
-        afterwards. Or, by hand: herdr-app do layout.clone '{"name":"main","as":"my-layout"}' once
-        the old clone is gone, then re-run install.)
+      (install clones $source as my-layout again, re-applies this plugin's spaces-block edit —
+        whichever of the two sidebar renderers that layout references — and shows it; the edits of
+        files-drag and branch-switch, if they are installed, need their own install afterwards.
+        Or, by hand: herdr-app do layout.clone '{"name":"$source","as":"my-layout"}' once the old
+        clone is gone, then re-run install.)
 EOF
+}
+
+# clone_version_check: the renderer clones were made from the stock mod of some Herdr version —
+# refresh is what re-creates them, so their staleness says so. Advice only, like the layout check:
+# nothing is re-cloned behind the user's back. Refresh itself does not run this (it just re-created
+# the clones at the running version); install does, where a stale clone otherwise hides behind
+# "already installed". The clone folders are addressed by their my-<renderer> names directly, not
+# through set_renderer: that would re-point this run's rollback state at the last renderer checked.
+clone_version_check() {
+  local r recorded current mod_json
+  run_herdr --version
+  current=$(head -n 1 "$WORK_DIR/out")
+  if [ "$HERDR_RC" -ne 0 ] || [ -z "$current" ]; then
+    echo "note: Herdr's version is unavailable (herdr-app --version exited $HERDR_RC), the renderer clone version check is skipped"
+    return 0
+  fi
+  current=${current#herdr-app }
+  for r in spaces sheet-side; do
+    mod_json="$HERDR_HOME/mods/my-$r/mod.json"
+    [ -f "$mod_json" ] || continue
+    recorded=$(recorded_version "$mod_json")
+    [ -n "$recorded" ] || continue
+    if [ "$recorded" != "$current" ]; then
+      cat <<EOF
+note: Herdr $current is running, but mods/my-$r was cloned from Herdr $recorded's $r.
+      The stock mod may have changed since. To re-create the clone from the current stock mod (the
+      previous clone is kept under mods-old/):
+        bash "$SCRIPT_DIR/install.sh" refresh
+EOF
+    fi
+  done
 }
 
 # --- The edits ---------------------------------------------------------------------------------
@@ -1423,11 +1482,12 @@ install_space_folder() {
   esac
 
   # Herdr's own word on the result, in both paths: the mods checked (exit code only), then the
-  # status, then a note when the layout clone is older than the running Herdr.
+  # status, then a note when the layout clone or a renderer clone is older than the running Herdr.
   if [ "$renderer" != neither ]; then check_mod "$CLONE_DIR"; fi
   check_mod "$OVERLAY_DIR"
   show_status
   version_check
+  clone_version_check
   # Herdr reads keys.json live: by now it has refused the file if it does not accept the binding.
   if [ "$need_keys" = 1 ] && keys_rejected; then
     fail "Herdr rejected keys.json with the cmd-n binding (the reason is in the keys.error file next to it): keys.json is restored. Add \"cmd-n\": \"$KEYS_OVERLAY_ACTION\" to it yourself, then re-run install"
