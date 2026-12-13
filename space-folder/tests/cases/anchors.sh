@@ -63,15 +63,18 @@ test_install_refuses_when_the_plus_anchor_is_not_unique() {
   assert_nothing_created
 }
 
-test_install_refuses_when_the_layout_anchor_is_missing() {
+test_install_reports_when_the_layout_references_neither_renderer() {
+  # A stock main layout with no spaces sidebar at all: with both renderers now patchable, this is the
+  # "neither renderer" case of issue #8 — no anchor to lose, so nothing is refused; the install says
+  # clearly that the sidebar was not patched and succeeds without creating anything.
   new_home
   corrupt_stock layout remove
   local before
   before=$(snapshot)
   run_install install
-  assert_nonzero
+  assert_status 0
+  assert_out "not patched"
   assert_out "$HERDR_APP_HOME/layouts/main.json"
-  assert_out "anchor not found"
   [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
   assert_nothing_created
 }
@@ -89,19 +92,57 @@ test_install_refuses_when_the_layout_anchor_is_not_unique() {
   assert_nothing_created
 }
 
-test_install_refuses_when_the_layout_has_no_spaces_sidebar() {
-  # A layout whose sidebar is not the standalone spaces renderer (the 0.1.20 sheet-style main, or
-  # terminals/win98): the block this plugin patches is not there, so nothing is created. The
-  # sheet-side sidebar is a later version of this plugin.
-  new_home
-  sed 's/"mod": "spaces"/"mod": "sheet-side"/' "$HERDR_APP_HOME/layouts/main.json" > "$TEST_ROOT/layout.json" \
-    && mv "$TEST_ROOT/layout.json" "$HERDR_APP_HOME/layouts/main.json"
+test_install_refuses_when_the_sheet_sequence_anchor_is_missing() {
+  # The sheet-side spaces-part block is anchored as the three-line "mod"/"props"/"part" sequence (the
+  # "mod" line alone appears once per part). A layout whose "part" line moved (a Herdr update, or a
+  # hand-edited layout) has the reference but not the anchor: refuse, nothing created.
+  new_sheet_home
+  corrupt_stock sheet-part remove
   local before
   before=$(snapshot)
   run_install install
   assert_nonzero
   assert_out "$HERDR_APP_HOME/layouts/main.json"
   assert_out "anchor not found"
+  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
+  assert_nothing_created
+}
+
+test_install_refuses_when_the_sheet_sequence_anchor_is_not_unique() {
+  new_sheet_home
+  corrupt_stock sheet-seq twice
+  local before
+  before=$(snapshot)
+  run_install install
+  assert_nonzero
+  assert_out "$HERDR_APP_HOME/layouts/main.json"
+  assert_out "anchor found 2 times"
+  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
+  assert_nothing_created
+}
+
+test_install_refuses_when_the_sheet_import_anchor_is_missing() {
+  new_sheet_home
+  corrupt_stock sheet-import remove
+  local before
+  before=$(snapshot)
+  run_install install
+  assert_nonzero
+  assert_out "$HERDR_APP_HOME/mods/sheet-side/main.js"
+  assert_out "anchor not found"
+  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
+  assert_nothing_created
+}
+
+test_install_refuses_when_the_sheet_plus_anchor_is_not_unique() {
+  new_sheet_home
+  corrupt_stock sheet-plus twice
+  local before
+  before=$(snapshot)
+  run_install install
+  assert_nonzero
+  assert_out "$HERDR_APP_HOME/mods/sheet-side/main.js"
+  assert_out "anchor found 2 times"
   [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
   assert_nothing_created
 }
