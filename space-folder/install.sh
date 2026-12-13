@@ -1409,9 +1409,10 @@ install_space_folder() {
   if [ "$need_keys" = 1 ] && keys_rejected; then
     fail "Herdr rejected keys.json with the cmd-n binding (the reason is in the keys.error file next to it): keys.json is restored. Add \"cmd-n\": \"$KEYS_OVERLAY_ACTION\" to it yourself, then re-run install"
   fi
-  # This run did sidebar work: the user must end on the clone, even when only the mod was repaired.
-  # (With neither renderer there is no layout of this plugin's to show, so the shown one stays.)
-  if [ "$need_js$need_helpers$need_layout" != "000" ]; then ensure_layout_shown; fi
+  # This run did some work: the user must end on the clone, even when only the mod or the overlay
+  # was repaired. (With neither renderer there is no layout of this plugin's to show, so the shown
+  # one stays.)
+  if [ "$did_work" = 1 ] && [ "$renderer" != neither ]; then ensure_layout_shown; fi
   finish_run
 }
 

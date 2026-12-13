@@ -27,9 +27,10 @@ test_install_sheet_side_repoints_a_cloned_layout_in_place() {
   changed=$(diff "$TEST_ROOT/layout-before.json" "$(layout_file)" | grep -c '^[<>]') || true
   [ "$changed" -eq 2 ] || fail "expected exactly one changed line in the layout (one < and one >), got $changed"
 
-  # The stock files are byte-identical; the hotkey map is never touched by this plugin.
+  # The stock files are byte-identical; the cmd-n binding is the one keys.json change of the
+  # combined install (issue #9), on the stock chord line.
   assert_stock_untouched_sheet
-  assert_keys_unchanged
+  assert_keys_cmd_n_ours
 
   # The layout was edited in place (no re-clone, no switch: the clone it patched is the one shown).
   assert_stub_calls 'do mod.clone {"name":"sheet-side","as":"my-sheet-side"}' 1
@@ -55,7 +56,7 @@ test_install_sheet_side_clones_a_stock_shown_layout_and_switches_to_the_clone() 
   assert_patched_sheet_layout
   assert_line_count "$(layout_file)" '"cloned_from"' 1
   assert_stock_untouched_sheet
-  assert_keys_unchanged
+  assert_keys_cmd_n_ours
 
   # Herdr did the cloning: the renderer mod first, then the layout (the layout edit anchors on the
   # created clone, so it must exist before anything else).
@@ -79,46 +80,51 @@ test_install_sheet_side_clones_a_stock_shown_layout_and_switches_to_the_clone() 
 
 test_install_reports_when_the_shown_layout_references_neither_renderer() {
   # The stock terminals layout: no spaces sidebar at all (issue #8: no sidebar patch, a clear
-  # report, and the install still succeeds — the cmd-n flow of the next version will land here too).
+  # report, and the install still succeeds). The cmd-n flow of issue #9 still installs: the
+  # overlay and its binding are the plugin's other entry point, layout-independent by design.
   new_sheet_home
   cp "$FIXTURES/layout-terminals.json" "$HERDR_APP_HOME/layouts/terminals.json"
   stub_show terminals
-  local before
-  before=$(snapshot)
   run_install install
   assert_status 0
   assert_out "not patched"
   assert_out "terminals"
   assert_out "$HERDR_APP_HOME/layouts/terminals.json"
-  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
+  assert_out "installed regardless"
+  # No sidebar piece was touched: no renderer clone, no layout clone, no switch.
   assert_missing "$(sheet_clone_dir)"
   assert_missing "$(layout_file)"
-  assert_no_note
-  assert_nothing_stashed
-  assert_no_leftover_temp_files
-  assert_shown terminals
   assert_stub_calls 'do mod.clone' 0
   assert_stub_calls 'do layout.clone' 0
+  assert_stub_calls 'do layout.switch' 0
+  assert_shown terminals
+  # The hotkey flow is installed: the overlay mod, the cmd-n binding, the note.
+  assert_overlay_mod
+  assert_keys_cmd_n_ours
+  assert_note_once
+  assert_stdout "check passed: $(overlay_dir)"
   assert_stdout '"layout": "terminals"'
+  assert_no_leftover_temp_files
 }
 
 test_install_reports_when_my_layout_references_neither_renderer() {
   # my-layout exists but has no spaces sidebar (a clone of terminals, say): the plugin converges on
-  # my-layout like the other plugins, so this is the "neither" case too — reported, not refused.
+  # my-layout like the other plugins, so this is the "neither" case too — reported, not refused, and
+  # the cmd-n flow installs anyway.
   new_sheet_home
   cp "$FIXTURES/layout-terminals.json" "$HERDR_APP_HOME/layouts/main.json"
   herdr-app 'do' layout.clone '{"name":"main","as":"my-layout"}' > /dev/null
   assert_line_count "$(layout_file)" '"mod": "terminals-bar"' 1
-  local before
-  before=$(snapshot)
   run_install install
   assert_status 0
   assert_out "not patched"
   assert_out "my-layout"
-  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
   assert_missing "$(sheet_clone_dir)"
-  assert_no_note
+  assert_overlay_mod
+  assert_keys_cmd_n_ours
+  assert_note_once
   assert_shown my-layout
+  assert_stub_calls 'do layout.switch' 0
 }
 
 # --- uninstall ----------------------------------------------------------------------------------
@@ -218,7 +224,8 @@ test_uninstall_sheet_side_removes_an_orphaned_renderer_clone_too() {
 }
 
 test_uninstall_sheet_side_reports_when_nothing_is_installed() {
-  # The neither-renderer install left nothing behind, so there is nothing to uninstall either.
+  # The neither-renderer install left only the hotkey flow behind (issue #9), so the uninstall
+  # returns exactly that: the binding and the overlay and the note — no sidebar pieces to revert.
   new_sheet_home
   cp "$FIXTURES/layout-terminals.json" "$HERDR_APP_HOME/layouts/terminals.json"
   stub_show terminals
@@ -226,10 +233,12 @@ test_uninstall_sheet_side_reports_when_nothing_is_installed() {
   assert_status 0
   run_install uninstall
   assert_status 0
-  assert_stdout "nothing to uninstall"
+  assert_stdout "uninstalled"
   assert_missing "$(sheet_clone_dir)"
+  assert_missing "$(overlay_dir)"
   assert_missing "$(layout_file)"
   assert_no_note
+  assert_keys_unchanged
   assert_shown terminals
   assert_stub_calls 'do layout.switch' 0
 }

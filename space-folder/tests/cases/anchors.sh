@@ -66,17 +66,25 @@ test_install_refuses_when_the_plus_anchor_is_not_unique() {
 test_install_reports_when_the_layout_references_neither_renderer() {
   # A stock main layout with no spaces sidebar at all: with both renderers now patchable, this is the
   # "neither renderer" case of issue #8 — no anchor to lose, so nothing is refused; the install says
-  # clearly that the sidebar was not patched and succeeds without creating anything.
+  # clearly that the sidebar was not patched and succeeds. The cmd-n flow of issue #9 still installs.
   new_home
   corrupt_stock layout remove
-  local before
-  before=$(snapshot)
   run_install install
   assert_status 0
   assert_out "not patched"
   assert_out "$HERDR_APP_HOME/layouts/main.json"
-  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
-  assert_nothing_created
+  assert_out "installed regardless"
+  # No sidebar piece was created: no renderer clone, no layout clone, no switch.
+  assert_missing "$(clone_dir)"
+  assert_missing "$(layout_file)"
+  assert_stub_calls 'do mod.clone' 0
+  assert_stub_calls 'do layout.clone' 0
+  assert_stub_calls 'do layout.switch' 0
+  assert_shown main
+  # The hotkey flow is installed: the overlay mod, the cmd-n binding, the note.
+  assert_overlay_mod
+  assert_keys_cmd_n_ours
+  assert_note_once
 }
 
 test_install_refuses_when_the_layout_anchor_is_not_unique() {
