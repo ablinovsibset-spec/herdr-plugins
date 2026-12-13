@@ -1243,6 +1243,12 @@ NOTE
   `herdr plugin action invoke space-folder.install`. The path is the script's own directory: the
   `space-folder` folder of a clone of `ablinovsibset-spec/herdr-plugins`, or the installed plugin
   directory; after a plugin update or reinstall it may change (`herdr plugin list`).
+- Refresh, after a Herdr or plugin update (re-creates the renderer clones from the current stock
+  mods and re-applies the patch, replaces `mods/space-folder` with the plugin's copy; the layout
+  clone and `keys.json` are not touched): `bash "@@SCRIPT_DIR@@/install.sh" refresh`, or
+  `herdr plugin action invoke space-folder.refresh`. The clones it replaces are kept under
+  `<home Herdr>/mods-old/my-spaces.old-<time>` and `my-sheet-side.old-<time>` (outside `mods/`):
+  delete them once the new ones work.
 - Uninstall (returns the spaces block to the stock renderer, restores the cmd-n binding, deletes
   `mods/my-spaces`, `mods/my-sheet-side`, `mods/space-folder` and this block; `my-layout` and the
   other plugins' blocks stay — and when this plugin's install created my-layout, the layout Herdr

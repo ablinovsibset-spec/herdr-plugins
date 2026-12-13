@@ -18,6 +18,11 @@ test_note_keeps_existing_notes_and_is_never_duplicated() {
   assert_status 0
   [ "$(cat "$(notes_file)")" = "$notes" ] || fail "expected a re-run not to touch the notes"
   assert_note_once
+
+  run_install refresh
+  assert_status 0
+  [ "$(cat "$(notes_file)")" = "$notes" ] || fail "expected refresh not to touch the notes"
+  assert_note_once
 }
 
 test_note_is_written_when_the_notes_file_does_not_exist_yet() {
@@ -64,7 +69,10 @@ test_note_tells_an_agent_how_to_maintain_the_setup() {
   grep -qF 'mod.open:space-folder' "$notes" || fail "expected the note to name the overlay action"
   grep -qF 'files-drag' "$notes" || fail "expected the note to mention the shared layout"
   grep -qF 'install.sh" uninstall' "$notes" || fail "expected the note to name the uninstall command"
+  grep -qF 'install.sh" refresh' "$notes" || fail "expected the note to name the refresh command"
+  grep -qF 'space-folder.refresh' "$notes" || fail "expected the note to name the plugin's refresh action"
   grep -qF 'space-folder.uninstall' "$notes" || fail "expected the note to name the plugin's uninstall action"
+  grep -qF 'mods-old' "$notes" || fail "expected the note to say where refresh keeps the replaced clones and that they can be removed"
   grep -qF 'anchor' "$notes" || fail "expected the note to explain the anchor message"
   grep -qF 'Do not patch stock files' "$notes" || fail "expected the note to warn against patching stock files"
   grep -qF 'layout.switch' "$notes" || fail "expected the note to explain the rollback"
