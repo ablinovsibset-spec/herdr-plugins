@@ -24,9 +24,9 @@ test_install_from_scratch_clones_the_spaces_renderer_and_repoints_the_layout() {
   assert_line_count "$(layout_file)" '"cloned_from"' 1
   assert_line_count "$(layout_file)" '"mod": "files"' 1
 
-  # The stock files are byte-identical; the hotkey map is never touched by this plugin.
+  # The stock files are byte-identical; the hotkey map carries exactly this plugin's cmd-n edit.
   assert_stock_untouched
-  assert_keys_unchanged
+  assert_keys_cmd_n_ours
 
   # Herdr did the cloning: the spaces mod first, then the layout (the clone's main.js is what gets
   # patched, so it must exist before anything else).

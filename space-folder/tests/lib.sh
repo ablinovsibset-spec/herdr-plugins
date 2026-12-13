@@ -21,6 +21,12 @@ LAYOUT_ANCHOR='"mod": "spaces"'
 LAYOUT_REPLACEMENT='"mod": "my-spaces"'
 NOTE_START='<!-- space-folder start -->'
 NOTE_END='<!-- space-folder end -->'
+KEYS_OURS_ENTRY='"cmd-n": "mod.open:space-folder"'
+KEYS_STOCK_ENTRY='"cmd-n": "space.new"'
+KEYS_STOCK_LINE='    "cmd-n": "space.new",'
+KEYS_OURS_LINE='    "cmd-n": "mod.open:space-folder",'
+KEYS_NOTE_LINE_STOCK='<!-- space-folder keys: cmd-n-previous: space.new -->'
+KEYS_NOTE_LINE_ABSENT='<!-- space-folder keys: cmd-n-previous: absent -->'
 
 fail() { printf 'not ok: %s\n' "$*" >&2; exit 1; }
 
@@ -164,6 +170,114 @@ assert_stock_untouched() {
 
 assert_keys_unchanged() { assert_same_file "$FIXTURES/keys.json" "$(keys_file)"; }
 
+# assert_json_balanced FILE: braces and brackets pair up in FILE (the shape check of a hand-edited
+# keys.json; the exact contents are asserted separately).
+assert_json_balanced() {
+  local o c
+  o=$(tr -cd '{' < "$1" | wc -c | tr -d ' '); c=$(tr -cd '}' < "$1" | wc -c | tr -d ' ')
+  [ "$o" = "$c" ] || fail "expected balanced braces in $1, found $o opening and $c closing"
+  o=$(tr -cd '[' < "$1" | wc -c | tr -d ' '); c=$(tr -cd ']' < "$1" | wc -c | tr -d ' ')
+  [ "$o" = "$c" ] || fail "expected balanced brackets in $1, found $o opening and $c closing"
+}
+
+# assert_keys_cmd_n_ours: cmd-n is bound to the plugin's overlay, on the very line the stock binding
+# had (mid-section), with the rest of the file byte-identical to the fixture, and Herdr accepted it
+# (neither error name is next to it).
+assert_keys_cmd_n_ours() {
+  local file
+  file=$(keys_file)
+  assert_exists "$file"
+  assert_line_count "$file" "$KEYS_OURS_ENTRY" 1
+  assert_line_count "$file" "$KEYS_STOCK_ENTRY" 0
+  # With the value swapped back, the file is the fixture again — byte for byte.
+  sed 's/"cmd-n": "mod.open:space-folder"/"cmd-n": "space.new"/' "$file" > "$TEST_ROOT/keys-restored.json"
+  assert_same_file "$TEST_ROOT/keys-restored.json" "$FIXTURES/keys.json"
+  assert_json_balanced "$file"
+  assert_missing "$HERDR_APP_HOME/keys.error"
+  assert_missing "$HERDR_APP_HOME/keys.json.error"
+}
+
+# assert_keys_cmd_n_ours_added: the chord was absent and the binding was appended as the last entry
+# of "global": the entry is there exactly once, the entry before it ends with the comma it needed,
+# the next line closes the section, and the file minus the entry (and that comma) is the fixture
+# without the stock cmd-n line — byte for byte. Herdr accepted the file.
+assert_keys_cmd_n_ours_added() {
+  local file n next before
+  file=$(keys_file)
+  assert_line_count "$file" "$KEYS_OURS_ENTRY" 1
+  n=$(grep -nF -- "$KEYS_OURS_ENTRY" "$file" | cut -d: -f1)
+  next=$(sed -n "$((n + 1))p" "$file")
+  case "$next" in
+    '  },' | '  }') ;;
+    *) fail "expected the cmd-n binding to be the last entry of global (the next line closes the section), got: $next" ;;
+  esac
+  before=$(sed -n "$((n - 1))p" "$file")
+  case "$before" in
+    *,) ;;
+    *) fail "expected the entry before the cmd-n binding to end with a comma, got: $before" ;;
+  esac
+  # Without the binding (and the comma it made the previous entry need), the file is the original.
+  grep -vF -- "$KEYS_OURS_ENTRY" "$file" | sed "$((n - 1))s/,\$//" > "$TEST_ROOT/keys-without-binding.json"
+  grep -vF -- "$KEYS_STOCK_LINE" "$FIXTURES/keys.json" > "$TEST_ROOT/keys-original.json"
+  assert_same_file "$TEST_ROOT/keys-without-binding.json" "$TEST_ROOT/keys-original.json"
+  assert_json_balanced "$file"
+  assert_missing "$HERDR_APP_HOME/keys.error"
+  assert_missing "$HERDR_APP_HOME/keys.json.error"
+}
+
+# keys_checksum: keys.json's checksum, for "left exactly as it was" assertions.
+keys_checksum() { cksum < "$(keys_file)"; }
+assert_keys_untouched() { [ "$(keys_checksum)" = "$1" ] || fail "expected keys.json to be untouched"; }
+
+# keys_cmd_n_absent: the home's keys.json with the stock cmd-n line removed (the chord is unbound:
+# the app reports no hidden default behind the file).
+keys_cmd_n_absent() {
+  grep -vF -- "$KEYS_STOCK_LINE" "$(keys_file)" > "$TEST_ROOT/keys.json" && mv "$TEST_ROOT/keys.json" "$(keys_file)"
+  assert_line_count "$(keys_file)" '"cmd-n"' 0
+}
+
+# keys_cmd_n_custom ACTION: the home's keys.json with cmd-n bound to ACTION (the string form) — a
+# person's binding, wherever the line sits: before the install (over the stock command) or after it
+# (over this plugin's binding).
+keys_cmd_n_custom() {
+  sed "s/\"cmd-n\": \"space.new\"/\"cmd-n\": \"$1\"/; s/\"cmd-n\": \"mod.open:space-folder\"/\"cmd-n\": \"$1\"/" "$(keys_file)" > "$TEST_ROOT/keys.json" && mv "$TEST_ROOT/keys.json" "$(keys_file)"
+  assert_line_count "$(keys_file)" "\"cmd-n\": \"$1\"" 1
+}
+
+# keys_cmd_n_object_form: the home's keys.json with cmd-n bound to the object form of the stock
+# command (a deliberate hand edit: the string form is what the app itself writes).
+keys_cmd_n_object_form() {
+  sed 's/"cmd-n": "space.new"/"cmd-n": { "command": "space.new", "args": {} }/' "$(keys_file)" > "$TEST_ROOT/keys.json" && mv "$TEST_ROOT/keys.json" "$(keys_file)"
+  assert_line_count "$(keys_file)" '"command": "space.new"' 1
+}
+
+# keys_cmd_n_in_terminal ACTION: the home's keys.json with a second, terminal-section cmd-n binding
+# (a binding there shadows the global one whenever a terminal has the keyboard).
+keys_cmd_n_in_terminal() {
+  KEYS_ACTION="$1" awk '
+    function out(s) { if (n++) printf "\n"; printf "%s", s }
+    { out($0); if ($0 == "  \"terminal\": {") out("    \"cmd-n\": \"" ENVIRON["KEYS_ACTION"] "\",") }' "$(keys_file)" > "$TEST_ROOT/keys.json" \
+    && mv "$TEST_ROOT/keys.json" "$(keys_file)"
+  assert_line_count "$(keys_file)" '"cmd-n"' 2
+}
+
+# keys_remove_ours: the home's keys.json with the plugin's cmd-n line removed (the user rolled the
+# binding back to nothing by hand; the line is mid-section, so the file stays valid).
+keys_remove_ours() {
+  grep -vF -- "$KEYS_OURS_LINE" "$(keys_file)" > "$TEST_ROOT/keys.json" && mv "$TEST_ROOT/keys.json" "$(keys_file)"
+  assert_line_count "$(keys_file)" '"cmd-n"' 0
+}
+
+# keys_add_other_chord_ours: the home's keys.json with another chord bound to the plugin's mod by
+# hand (what a person might add after finding the overlay by name).
+keys_add_other_chord_ours() {
+  KEYS_ACTION='mod.open:space-folder' awk '
+    function out(s) { if (n++) printf "\n"; printf "%s", s }
+    { out($0); if ($0 == "  \"global\": {") out("    \"cmd-alt-n\": \"" ENVIRON["KEYS_ACTION"] "\",") }' "$(keys_file)" > "$TEST_ROOT/keys.json" \
+    && mv "$TEST_ROOT/keys.json" "$(keys_file)"
+  assert_line_count "$(keys_file)" '"cmd-alt-n": "mod.open:space-folder"' 1
+}
+
 assert_note_once() {
   local file
   file=$(notes_file)
@@ -188,7 +302,7 @@ assert_installed() {
   assert_clone_helpers
   assert_overlay_mod
   assert_patched_layout
-  assert_keys_unchanged
+  assert_keys_cmd_n_ours
   assert_note_once
 }
 
