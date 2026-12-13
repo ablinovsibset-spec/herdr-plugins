@@ -6,8 +6,8 @@
 # since 0.1.20) — with the same flow and machine guard, differing only in the anchors.
 #
 # Usage: install.sh [install|refresh|uninstall]
-#   install    (default) clone the sidebar renderer the layout to patch references and the layout
-#              itself through Herdr (the shown stock layout becomes my-layout), patch the renderer
+#   install    (default) clone the sidebar renderer the layout to patch references, and the layout
+#              itself, through Herdr (the shown stock layout becomes my-layout), patch the renderer
 #              clone's new-space button to open the OS folder picker, place the plugin's overlay mod
 #              and bind cmd-n to it in keys.json (only while the chord is the stock space.new or
 #              absent), show the cloned layout (idempotent; a layout referencing neither renderer
@@ -188,8 +188,8 @@ case "${1:-}" in
     cat <<'EOF'
 Usage: install.sh [install|refresh|uninstall]
 
-  install    (default) Clone the sidebar renderer the layout to patch references and the layout
-             itself through Herdr, patch the renderer clone's new-space button to ask which folder
+  install    (default) Clone the sidebar renderer the layout to patch references, and the layout
+             itself, through Herdr, patch the renderer clone's new-space button to ask which folder
              the new space lives in (the OS folder picker; the chosen folder goes to the stock
              space.new command with every other argument default, a cancelled picker creates
              nothing, a remote focused space keeps the plain stock command), place the plugin's
