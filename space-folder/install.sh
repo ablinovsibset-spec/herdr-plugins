@@ -810,30 +810,48 @@ keys_cmd_n_count() {
 
 # keys_cmd_n_action FILE: the action of the chord's first binding line, as written: the string form
 # without its quotes ("space.new", "mod.open:picker"), the object form as its text. Nothing when the
-# chord is absent.
+# chord is absent. The staging and the messages read this one line; the decision reads them all
+# (keys_cmd_n_actions).
 keys_cmd_n_action() {
   grep -E '^[[:space:]]*"cmd-n"[[:space:]]*:' "$1" 2>/dev/null | head -n 1 \
     | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]*,[[:space:]]*$//; s/^"(.*)"$/\1/'
 }
 
-# cmd_n_state: set KEY_STATE and KEYS_PREVIOUS for install, mirroring cmdNKeyDecision of logic.js:
-# "ours" (the chord already opens this plugin's overlay: nothing to do), "override" (absent, or
-# exactly the stock command: write the binding — KEYS_PREVIOUS says what uninstall restores, absent
-# or the stock action), "taken:<action>" (a person's binding: left alone, with a warning), "missing"
-# (no keys.json: skipped with a message). Requires keys.json to exist for the first three.
+# keys_cmd_n_actions FILE: the action of every line that binds the chord, one per output line, in
+# file order — every section counts (a binding in a more specific one shadows the global), which is
+# what the decision needs: the first line alone never tells the whole truth.
+keys_cmd_n_actions() {
+  grep -E '^[[:space:]]*"cmd-n"[[:space:]]*:' "$1" 2>/dev/null \
+    | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]*,[[:space:]]*$//; s/^"(.*)"$/\1/'
+}
+
+# cmd_n_state: set KEY_STATE and KEYS_PREVIOUS for install, mirroring cmdNKeyDecision of logic.js
+# over every binding of the chord (a more specific section's binding shadows the global one, so the
+# first line alone never tells the whole truth): "ours" (the chord's every binding already opens
+# this plugin's overlay: nothing to do), "override" (the chord is provably free — no binding at
+# all, or exactly one and it is the stock command: write the binding — KEYS_PREVIOUS says what
+# uninstall restores, absent or the stock action), "taken:<action>" (one binding, a person's:
+# left alone, with a warning), "taken-several:<actions>" (several bindings, whatever they are —
+# a hand arrangement: left alone, with a warning) or "missing" (no keys.json: skipped with a
+# message). Requires keys.json to exist for the first four.
 cmd_n_state() {
-  local count action
+  local actions count joined
   if [ ! -f "$KEYS_FILE" ]; then KEY_STATE=missing; return 0; fi
-  count=$(keys_cmd_n_count "$KEYS_FILE")
-  action=$(keys_cmd_n_action "$KEYS_FILE")
-  if [ -n "$action" ] && [ "$action" = "$KEYS_OVERLAY_ACTION" ]; then
-    KEY_STATE=ours
-  elif [ "$count" -eq 0 ]; then
+  actions=$(keys_cmd_n_actions "$KEYS_FILE")
+  count=$(printf '%s\n' "$actions" | grep -c .)
+  if [ "$count" -eq 0 ]; then
     KEY_STATE=override; KEYS_PREVIOUS=absent
-  elif [ "$count" -eq 1 ] && [ "$action" = "$KEYS_STOCK_ACTION" ]; then
-    KEY_STATE=override; KEYS_PREVIOUS="$KEYS_STOCK_ACTION"
+  elif [ "$count" -eq 1 ]; then
+    case "$actions" in
+      "$KEYS_STOCK_ACTION") KEY_STATE=override; KEYS_PREVIOUS="$KEYS_STOCK_ACTION" ;;
+      "$KEYS_OVERLAY_ACTION") KEY_STATE=ours ;;
+      *) KEY_STATE="taken:$actions" ;;
+    esac
+  elif ! printf '%s\n' "$actions" | grep -qvxF "$KEYS_OVERLAY_ACTION"; then
+    KEY_STATE=ours # every binding of the chord is this plugin's: nothing to do
   else
-    KEY_STATE="taken:$action"
+    joined=$(printf '%s\n' "$actions" | awk 'NR > 1 { printf ", " }; { printf "%s", $0 }')
+    KEY_STATE="taken-several:$joined"
   fi
 }
 
@@ -1483,6 +1501,8 @@ install_space_folder() {
   case "$KEY_STATE" in
     taken:*)
       echo "cmd-n is bound to ${KEY_STATE#taken:}, not to the stock $KEYS_STOCK_ACTION: left alone (a custom binding is never overridden)" ;;
+    taken-several:*)
+      echo "cmd-n is bound in more than one section of keys.json (${KEY_STATE#taken-several:}): left alone (a hand-bound chord is never overridden)" ;;
     missing)
       echo "$KEYS_FILE does not exist, cmd-n is skipped: add \"cmd-n\": \"$KEYS_OVERLAY_ACTION\" to the \"global\" section of a keys.json yourself" ;;
   esac

@@ -56,7 +56,9 @@ test_install_leaves_an_object_form_cmd_n_binding_alone() {
 
 test_install_leaves_a_terminal_section_cmd_n_binding_alone() {
   # A binding in the terminal section shadows the global one whenever a terminal has the keyboard:
-  # overriding the global cmd-n would not take effect there, so the chord is left alone.
+  # the decision reads every cmd-n line of every section, so the shadowing custom binding is seen
+  # even though the first (global) line is the stock command. The chord is left alone, and the
+  # warning says what is bound where instead of naming only the first line.
   new_home
   keys_cmd_n_in_terminal "terminal.copy"
   local before
@@ -65,6 +67,45 @@ test_install_leaves_a_terminal_section_cmd_n_binding_alone() {
   assert_status 0
   assert_keys_untouched "$before"
   assert_out "left alone"
+  assert_out "more than one section"
+  assert_out "terminal.copy"
+  assert_no_stdout "bound cmd-n"
+  assert_overlay_mod
+}
+
+test_install_leaves_a_shadowed_own_binding_alone_when_a_terminal_section_binds_cmd_n() {
+  # This plugin's global binding with a person's terminal-section one on top: the custom line
+  # shadows ours wherever a terminal has the keyboard, so a re-run must not report the chord as
+  # plain ours — the multi-binding is seen, keys.json is not touched, the warning says both lines.
+  new_home
+  run_install install
+  assert_status 0
+  keys_cmd_n_in_terminal "terminal.copy"
+  local before
+  before=$(keys_checksum)
+  run_install
+  assert_status 0
+  assert_keys_untouched "$before"
+  assert_stdout "already installed"
+  assert_out "more than one section"
+  assert_out "terminal.copy"
+  assert_no_stdout "bound cmd-n"
+}
+
+test_install_leaves_an_all_stock_multi_bound_chord_alone() {
+  # The app itself writes exactly one cmd-n line; two stock lines (global + terminal) are a hand
+  # arrangement. The rule proves the chord free only when it is absent or has exactly one binding,
+  # so this too is left alone, with a warning — never overridden.
+  new_home
+  keys_cmd_n_in_terminal "space.new"
+  local before
+  before=$(keys_checksum)
+  run_install install
+  assert_status 0
+  assert_keys_untouched "$before"
+  assert_out "more than one section"
+  assert_out "left alone"
+  assert_no_stdout "bound cmd-n"
   assert_overlay_mod
 }
 
