@@ -19,12 +19,25 @@ MOD_INSERT_IMPORT='import { newSpace } from "./space-folder.js";'
 MOD_EDIT_PLUS='          .on_click(() => newSpace()).child(svg("mods/workspace-chrome/plus.svg").size(14))))'
 LAYOUT_ANCHOR='"mod": "spaces"'
 LAYOUT_REPLACEMENT='"mod": "my-spaces"'
+# The whole-line anchors of the stock sheet-side mod (the sidebar of the 0.1.20 stock main layout)
+# and its layout block: the spaces-part block is the three-line sequence below — the other three
+# parts (top, agents, foot) share the "mod" and "props" lines, only "part" differs — so the sequence
+# as a whole is the anchor. The flow import and the decision module the clone imports are the same
+# two files as the spaces clone's (the machine guard and the picker flow are shared, not forked).
+SHEET_MOD_ANCHOR_IMPORT='import { agents, checking, keys, layout, openOverlay, props, run, spaces, theme, updates, window } from "herdr";'
+SHEET_MOD_ANCHOR_PLUS='        .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))))'
+SHEET_MOD_EDIT_PLUS='        .child(this.button(t, "sheet-new-space", "plus", "New space", () => newSpace())))'
+SHEET_LAYOUT_MOD='                "mod": "sheet-side",'
+SHEET_LAYOUT_PROPS='                "props": {'
+SHEET_LAYOUT_PART='                  "part": "spaces"'
+SHEET_LAYOUT_REPLACEMENT='                "mod": "my-sheet-side",'
 NOTE_START='<!-- space-folder start -->'
 NOTE_END='<!-- space-folder end -->'
 
 fail() { printf 'not ok: %s\n' "$*" >&2; exit 1; }
 
 clone_dir() { printf '%s\n' "$HERDR_APP_HOME/mods/my-spaces"; }
+sheet_clone_dir() { printf '%s\n' "$HERDR_APP_HOME/mods/my-sheet-side"; }
 layout_file() { printf '%s\n' "$HERDR_APP_HOME/layouts/my-layout.json"; }
 keys_file() { printf '%s\n' "$HERDR_APP_HOME/keys.json"; }
 notes_file() { printf '%s\n' "$HERDR_APP_HOME/AGENTS.local.md"; }
@@ -39,6 +52,17 @@ new_home() {
   cp "$FIXTURES/keys.json" "$HERDR_APP_HOME/keys.json"
   touch "$HERDR_APP_HOME/herdr-app.sock"
   stub_show main
+}
+
+# new_sheet_home: the same, in Herdr 0.1.20's world: the stock main layout's sidebar is the sheet-side
+# mod rendering four parts, and there is no standalone spaces mod in the home.
+new_sheet_home() {
+  new_home
+  rm -rf "$HERDR_APP_HOME/mods/spaces"
+  mkdir -p "$HERDR_APP_HOME/mods/sheet-side"
+  cp "$FIXTURES/sheet-side-main.js" "$HERDR_APP_HOME/mods/sheet-side/main.js"
+  cp "$FIXTURES/sheet-side-mod.json" "$HERDR_APP_HOME/mods/sheet-side/mod.json"
+  cp "$FIXTURES/layout-main-sheet.json" "$HERDR_APP_HOME/layouts/main.json"
 }
 
 # run_install [args...]: run the script under test; result in STATUS, OUT, ERR. The stub's call counters
@@ -115,13 +139,30 @@ assert_patched_clone() {
   assert_whole_line_count "$file" "$MOD_EDIT_PLUS" 1
 }
 
-# assert_clone_helpers: the flow and the decision module are in the clone, as the plugin ships them.
-assert_clone_helpers() {
+# assert_patched_sheet_clone: the same for the sheet-side clone. The reference is built from a real
+# clone's bytes: Herdr's mod.clone rewrites the self-opening overlay name, so the clone's main.js is
+# not the stock mod's before the edit.
+assert_patched_sheet_clone() {
+  local file
+  file="$(sheet_clone_dir)/main.js"
+  assert_exists "$file"
+  assert_same_file "$file" "$PLUGIN_DIR/reference/sheet-side.main.js"
+  assert_whole_line_count "$file" "$SHEET_MOD_ANCHOR_PLUS" 0
+  assert_whole_line_count "$file" "$SHEET_MOD_EDIT_PLUS" 1
+}
+
+# assert_clone_helpers_in DIR: the flow and the decision module are in the clone, exactly as the
+# plugin ships them — the same two files in both renderers' clones.
+assert_clone_helpers_in() {
   local d
-  d=$(clone_dir)
+  d="$1"
   assert_same_file "$d/space-folder.js" "$PLUGIN_DIR/mods/my-spaces/space-folder.js"
   assert_same_file "$d/logic.js" "$PLUGIN_DIR/mods/my-spaces/logic.js"
 }
+
+# assert_clone_helpers: the flow and the decision module are in the spaces clone, as the plugin
+# ships them.
+assert_clone_helpers() { assert_clone_helpers_in "$(clone_dir)"; }
 
 # assert_machine_flows_untouched: the per-machine entry points of the clone still run the stock
 # command with the machine argument, exactly as the stock mod has them.
@@ -141,11 +182,30 @@ assert_patched_layout() {
   assert_line_count "$file" '"id": "spaces"' 1
 }
 
+# assert_patched_sheet_layout: the layout clone points the spaces part of its sheet-side sidebar at
+# the clone; the other three sheet-side parts, the block's id and the props stay stock.
+assert_patched_sheet_layout() {
+  local file
+  file=$(layout_file)
+  assert_exists "$file"
+  assert_line_count "$file" "$SHEET_LAYOUT_REPLACEMENT" 1
+  assert_line_count "$file" '"mod": "sheet-side"' 3
+  assert_line_count "$file" "$SHEET_LAYOUT_PART" 1
+  assert_line_count "$file" '"id": "spaces"' 1
+}
+
 # assert_stock_untouched: the stock mod, layout and keys are as shipped.
 assert_stock_untouched() {
   assert_same_file "$FIXTURES/spaces-main.js" "$HERDR_APP_HOME/mods/spaces/main.js"
   assert_same_file "$FIXTURES/spaces-mod.json" "$HERDR_APP_HOME/mods/spaces/mod.json"
   assert_same_file "$FIXTURES/layout-main.json" "$HERDR_APP_HOME/layouts/main.json"
+}
+
+# assert_stock_untouched_sheet: the same for the sheet-side world's stock files.
+assert_stock_untouched_sheet() {
+  assert_same_file "$FIXTURES/sheet-side-main.js" "$HERDR_APP_HOME/mods/sheet-side/main.js"
+  assert_same_file "$FIXTURES/sheet-side-mod.json" "$HERDR_APP_HOME/mods/sheet-side/mod.json"
+  assert_same_file "$FIXTURES/layout-main-sheet.json" "$HERDR_APP_HOME/layouts/main.json"
 }
 
 assert_keys_unchanged() { assert_same_file "$FIXTURES/keys.json" "$(keys_file)"; }
@@ -191,6 +251,17 @@ hand_clone_layout() {
   assert_line_count "$(layout_file)" "$LAYOUT_ANCHOR" 1
 }
 
+# hand_clone_sheet_layout: the same in the sheet-side world — a my-layout cloned by Herdr from the
+# 0.1.20-style stock main (its sidebar is sheet-side's spaces part), unpatched and shown, the way
+# files-drag or the user's own clone would leave it. The stub's log is emptied, so a test counts only
+# its own run's calls.
+hand_clone_sheet_layout() {
+  herdr-app 'do' layout.clone '{"name":"main","as":"my-layout"}' > /dev/null
+  assert_line_count "$(layout_file)" '"mod": "sheet-side"' 4
+  assert_line_count "$(layout_file)" "$SHEET_LAYOUT_PART" 1
+  stub_log_clear
+}
+
 # with_files_drag_layout: a my-layout made by files-drag (cloned from main by Herdr, Files block pointed
 # at its clone my-files) with that mod clone present; layout main shown; the stub's log emptied.
 with_files_drag_layout() {
@@ -224,23 +295,45 @@ add_generated_files() {
 }
 
 # corrupt_stock WHICH HOW: remove the anchor line (HOW=remove) or duplicate it (HOW=twice) in a stock
-# file; WHICH is import or plus (lines of mods/spaces/main.js) or layout.
+# file; WHICH is import or plus (lines of mods/spaces/main.js), layout (the "mod": "spaces" line of
+# layouts/main.json), sheet-import or sheet-plus (lines of mods/sheet-side/main.js), sheet-part (the
+# "part": "spaces" line of the sheet-side block of layouts/main.json) or sheet-seq (that whole
+# three-line block — twice duplicates it, which is what makes the sequence anchor not unique).
 corrupt_stock() {
   local file line n copy
   case "$1" in
     import) file="$HERDR_APP_HOME/mods/spaces/main.js"; line="$MOD_ANCHOR_IMPORT" ;;
     plus) file="$HERDR_APP_HOME/mods/spaces/main.js"; line="$MOD_ANCHOR_PLUS" ;;
     layout) file="$HERDR_APP_HOME/layouts/main.json"; line="$LAYOUT_ANCHOR" ;;
+    sheet-import) file="$HERDR_APP_HOME/mods/sheet-side/main.js"; line="$SHEET_MOD_ANCHOR_IMPORT" ;;
+    sheet-plus) file="$HERDR_APP_HOME/mods/sheet-side/main.js"; line="$SHEET_MOD_ANCHOR_PLUS" ;;
+    sheet-part) file="$HERDR_APP_HOME/layouts/main.json"; line="$SHEET_LAYOUT_PART" ;;
+    sheet-seq) file="$HERDR_APP_HOME/layouts/main.json"; line="$SHEET_LAYOUT_PART" ;;
     *) fail "corrupt_stock: unknown anchor $1" ;;
   esac
   copy="$TEST_ROOT/corrupt.tmp"
   n=$(grep -nF -- "$line" "$file" | cut -d: -f1)
-  if [ "$2" = remove ]; then
+  if [ "$1" = sheet-seq ]; then
+    # The block is the "part" line and the two lines above it; twice means the whole block again.
+    if [ "$2" = remove ]; then
+      sed "$((n - 2)),$((n)) d" "$file" > "$copy" && mv "$copy" "$file"
+    else
+      { sed -n "1,$((n))p" "$file"; sed -n "$((n - 2)),$((n))p" "$file"; sed -n "$((n + 1)),\$p" "$file"; } > "$copy" && mv "$copy" "$file"
+    fi
+  elif [ "$2" = remove ]; then
     sed "$n d" "$file" > "$copy" && mv "$copy" "$file"
   else
     sed "$n p" "$file" > "$copy" && mv "$copy" "$file"
   fi
-  assert_line_count "$file" "$line" "$([ "$2" = remove ] && echo 0 || echo 2)"
+  if [ "$1" = sheet-part ] || [ "$1" = sheet-seq ]; then
+    if [ "$2" = remove ]; then
+      ! grep -qF -- "$line" "$file" || fail "expected the part line to be gone from $file"
+    else
+      assert_line_count "$file" "$line" 2
+    fi
+  else
+    assert_line_count "$file" "$line" "$([ "$2" = remove ] && echo 0 || echo 2)"
+  fi
 }
 
 # assert_nothing_stashed: no clone is left under mods-old/ (the folder may be missing or empty).
