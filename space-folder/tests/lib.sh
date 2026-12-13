@@ -472,6 +472,16 @@ assert_nothing_stashed() {
   [ -z "$found" ] || fail "expected nothing stashed under mods-old/, found: $found"
 }
 
+# stash_path NAME: prints the path of the single mods-old/<name>.old-<non-empty suffix> entry (the
+# previous clone a refresh set aside).
+stash_path() {
+  local found
+  found=$(ls -d "$HERDR_APP_HOME"/mods-old/"$1".old-* 2>/dev/null)
+  [ "$(printf '%s\n' "$found" | grep -c .)" -eq 1 ] || fail "expected exactly one stashed clone mods-old/$1.old-<time>, got: ${found:-none}"
+  [ "$(basename "$found")" != "$1.old-" ] || fail "expected a timestamp after $1.old-"
+  printf '%s\n' "$found"
+}
+
 # assert_no_leftover_temp_files: no temporary or set-aside file of the script is left in the Herdr home,
 # whether the run succeeded, failed and rolled back, or was interrupted (hidden names Herdr ignores).
 assert_no_leftover_temp_files() {

@@ -18,6 +18,12 @@ description = "Clone the sidebar renderer the layout references (the standalone 
 command = ["bash", "install.sh", "install"]
 
 [[actions]]
+id = "refresh"
+title = "Space folder: refresh"
+description = "After a Herdr or plugin update: re-create the renderer clones (whichever are installed) from the current stock mods and re-apply the patch (the previous clones are kept under mods-old/), replace the plugin's overlay mod with the plugin's copy. The layout clone (manual edits included) and keys.json are not touched."
+command = ["bash", "install.sh", "refresh"]
+
+[[actions]]
 id = "uninstall"
 title = "Space folder: uninstall"
 description = "Return the sidebar block of my-layout to the stock renderer, restore the cmd-n binding as it was, delete mods/my-spaces, mods/my-sheet-side, mods/space-folder and the agent note. my-layout and my-files (files-drag) stay; a my-layout this plugin created stops being shown."
