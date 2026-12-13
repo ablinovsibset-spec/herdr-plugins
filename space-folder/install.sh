@@ -5,13 +5,18 @@
 # mod (layouts in the 0.1.18 style) and the `sheet-side` mod (the sidebar of the stock main layout
 # since 0.1.20) — with the same flow and machine guard, differing only in the anchors.
 #
-# Usage: install.sh [install|uninstall]
+# Usage: install.sh [install|refresh|uninstall]
 #   install    (default) clone the sidebar renderer the layout to patch references and the layout
 #              itself through Herdr (the shown stock layout becomes my-layout), patch the renderer
 #              clone's new-space button to open the OS folder picker, place the plugin's overlay mod
 #              and bind cmd-n to it in keys.json (only while the chord is the stock space.new or
 #              absent), show the cloned layout (idempotent; a layout referencing neither renderer
 #              gets no sidebar patch and a clear report)
+#   refresh    after a Herdr or plugin update: re-create the renderer clones (whichever are
+#              installed) from the current stock mods and re-apply the patch — the previous clones
+#              are stashed under mods-old/ (outside mods/, which Herdr scans) — and replace the
+#              plugin's overlay mod with the plugin's copy. The layout clone (manual edits
+#              included) and keys.json are never touched
 #   uninstall  return the sidebar block of my-layout to the stock renderer, restore the cmd-n
 #              binding as it was, delete mods/my-spaces, mods/my-sheet-side, mods/space-folder and
 #              the agent note; a my-layout this plugin created also stops being shown (the layout it
@@ -26,6 +31,7 @@ set -u
 # the middle of a change still restores a sane state. Herdr keeps working on the last working version.
 CREATED_CLONE=0      # this run cloned the renderer mod (mods/my-spaces or mods/my-sheet-side)
 CREATED_LAYOUT=0     # this run cloned layouts/my-layout.json
+STASHED_CLONES=""    # refresh: the renderer clones moved to mods-old/<name>.old-<time> ("name=path" entries)
 PATCHED_CLONE=0      # this run replaced the clone's main.js (backup: $WORK_DIR/clone-main.js.bak)
 HELPERS_BEFORE=""    # this run wrote the clone's helper files: "name=present|absent ..." for each
 PATCHED_LAYOUT=0     # this run replaced layouts/my-layout.json (backup: $WORK_DIR/my-layout.json.bak)
@@ -79,8 +85,8 @@ any_change() {
 # rollback: best-effort restore of everything this run changed; never fails itself. The shown layout
 # goes back first, so nothing on screen refers to a mod that is about to disappear.
 rollback() {
-  local item name state
-  if ! any_change && [ -z "$TEMP_FILE$TEMP_DIR$HELPERS_BEFORE$CLONE_ASIDES$OVERLAY_ASIDE" ]; then
+  local item name state stash
+  if ! any_change && [ -z "$TEMP_FILE$TEMP_DIR$HELPERS_BEFORE$CLONE_ASIDES$OVERLAY_ASIDE$STASHED_CLONES" ]; then
     return 0
   fi
   echo "rolling back: restoring $HERDR_HOME to the state before this run" >&2
@@ -109,6 +115,14 @@ rollback() {
       rm -rf "$HERDR_HOME/mods/$name"
       mv "$HERDR_HOME/mods/.$name.$$.old" "$HERDR_HOME/mods/$name" \
         || echo "rollback: the $name clone is kept at $HERDR_HOME/mods/.$name.$$.old; move it back to $HERDR_HOME/mods/$name" >&2
+    done
+  elif [ -n "$STASHED_CLONES" ]; then
+    # refresh: every stashed renderer clone back, the clones this run re-created removed first.
+    for item in $STASHED_CLONES; do
+      name=${item%%=*}; stash=${item#*=}
+      rm -rf "$HERDR_HOME/mods/$name"
+      mv "$stash" "$HERDR_HOME/mods/$name" \
+        || echo "rollback: the $name clone is kept at $stash; move it back to $HERDR_HOME/mods/$name" >&2
     done
   elif [ "$CREATED_CLONE" = 1 ]; then
     rm -rf "$CLONE_DIR"
@@ -145,12 +159,14 @@ rollback() {
 
 # forget_changes: the mode worked and was verified by Herdr; from here on a failure must not undo it
 # (e.g. a note that cannot be written). What was set aside for a rollback is deleted for real now.
+# The refresh stashes under mods-old/ are NOT deleted: they are the user's fallback until the new
+# clones prove themselves.
 forget_changes() {
   for name in $CLONE_ASIDES; do
     rm -rf "$HERDR_HOME/mods/.$name.$$.old" 2>/dev/null
   done
   rm -rf "$OVERLAY_ASIDE" 2>/dev/null
-  CREATED_CLONE=0 CREATED_LAYOUT=0 PATCHED_CLONE=0 HELPERS_BEFORE="" PATCHED_LAYOUT=0
+  CREATED_CLONE=0 CREATED_LAYOUT=0 STASHED_CLONES="" PATCHED_CLONE=0 HELPERS_BEFORE="" PATCHED_LAYOUT=0
   CREATED_OVERLAY=0 OVERLAY_ASIDE=""
   PATCHED_KEYS=0 REMOVED_KEYS=0
   KEYS_NOTE_CHANGED=0 KEYS_NOTE_BACKUP=""
@@ -166,23 +182,29 @@ fail() {
 
 case "${1:-}" in
   install | "") MODE=install ;;
+  refresh) MODE=refresh ;;
   uninstall) MODE=uninstall ;;
   -h | --help | help)
     cat <<'EOF'
-Usage: install.sh [install|uninstall]
+Usage: install.sh [install|refresh|uninstall]
 
   install    (default) Clone the sidebar renderer the layout to patch references and the layout
              itself through Herdr, patch the renderer clone's new-space button to ask which folder
              the new space lives in (the OS folder picker; the chosen folder goes to the stock
-             space.new command with every other argument default, a cancelled picker creates nothing,
-             a remote focused space keeps the plain stock command), place the plugin's overlay mod,
-             bind cmd-n to it in keys.json — only while the chord is the stock space.new or absent;
-             a custom binding is never touched, with a warning — and show the layout clone. When
-             the app shows a stock layout (Herdr 0.1.20's main, whose sidebar is sheet-side), it is
-             cloned as my-layout first and the app ends on the clone; a layout already using the
-             renderer is edited in place. A layout referencing neither renderer (terminals, win98)
-             gets no sidebar patch and a clear report. Re-running it changes nothing when everything
-             is already in place.
+             space.new command with every other argument default, a cancelled picker creates
+             nothing, a remote focused space keeps the plain stock command), place the plugin's
+             overlay mod, bind cmd-n to it in keys.json — only while the chord is the stock
+             space.new or absent; a custom binding is never touched, with a warning — and show the
+             layout clone. When the app shows a stock layout (Herdr 0.1.20's main, whose sidebar is
+             sheet-side), it is cloned as my-layout first and the app ends on the clone; a layout
+             already using the renderer is edited in place. A layout referencing neither renderer
+             (terminals, win98) gets no sidebar patch and a clear report. Re-running it changes
+             nothing when everything is already in place.
+  refresh    After a Herdr or plugin update: re-create the renderer clones (whichever are
+             installed) from the current stock mods and re-apply the patch — the previous clones
+             are kept under mods-old/ (outside mods/, which Herdr scans) — and replace the
+             plugin's overlay mod with the plugin's copy. The layout clone (manual edits
+             included) and keys.json are never touched.
   uninstall  Return the sidebar block of my-layout to the stock renderer, restore the cmd-n
              binding as it was before the install (or its absence), delete mods/my-spaces,
              mods/my-sheet-side, mods/space-folder and the agent note. my-layout itself and
@@ -194,13 +216,13 @@ Full rollback without uninstall: herdr-app do layout.switch '{"name":"main"}' (o
 EOF
     exit 0 ;;
   *)
-    echo "install.sh: unexpected argument '$1' (expected install or uninstall)" >&2
-    echo "Usage: install.sh [install|uninstall]" >&2
+    echo "install.sh: unexpected argument '$1' (expected install, refresh or uninstall)" >&2
+    echo "Usage: install.sh [install|refresh|uninstall]" >&2
     exit 2 ;;
 esac
 if [ $# -gt 1 ]; then
-  echo "install.sh: unexpected argument '$2' (only one mode, install or uninstall, is accepted)" >&2
-  echo "Usage: install.sh [install|uninstall]" >&2
+  echo "install.sh: unexpected argument '$2' (only one mode, install, refresh or uninstall, is accepted)" >&2
+  echo "Usage: install.sh [install|refresh|uninstall]" >&2
   exit 2
 fi
 
@@ -229,6 +251,7 @@ CLONE_LAYOUT_NAME=my-layout
 CLONE_LAYOUT="$HERDR_HOME/layouts/$CLONE_LAYOUT_NAME.json"
 KEYS_FILE="$HERDR_HOME/keys.json"
 NOTES_FILE="$HERDR_HOME/AGENTS.local.md"
+OLD_MODS_DIR="$HERDR_HOME/mods-old" # outside mods/, which Herdr scans: where refresh stashes clones
 
 # The plugin's own files: the flow a patched renderer clone imports as ./space-folder.js (it sits in
 # the plugin's mods/my-spaces folder, the folder of the first slice), and the decision module both
@@ -420,7 +443,7 @@ herdr_clone() {
 check_mod() {
   run_herdr check "$1"
   cat "$WORK_DIR/out"
-  [ "$HERDR_RC" -eq 0 ] || fail "Herdr's check of $1 failed (herdr-app check exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err"). To rebuild the clone from the current stock mod, remove $1 and re-run this install"
+  [ "$HERDR_RC" -eq 0 ] || fail "Herdr's check of $1 failed (herdr-app check exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err"). To rebuild it from the current stock mod and this plugin: bash \"$SCRIPT_DIR/install.sh\" refresh"
 }
 
 # show_status: print Herdr's status; a failing status is a failing run.
@@ -485,11 +508,36 @@ recorded_version() {
     }' "$1" 2>/dev/null
 }
 
+# recorded_clone_name FILE: the layout a layout clone was made from (cloned_from.name), read the same
+# way (the first "name" after the first "cloned_from"). The re-clone hint uses it, so the instruction
+# names the layout Herdr itself recorded — not a hard-coded one (a clone may come from any stock
+# layout, either sidebar style).
+recorded_clone_name() {
+  awk '
+    {
+      if (!seen) {
+        i = index($0, "\"cloned_from\"")
+        if (!i) next
+        seen = 1
+        rest = substr($0, i)
+      } else rest = $0
+      j = index(rest, "\"name\"")
+      if (!j) next
+      rest = substr(rest, j + length("\"name\""))
+      sub(/^[^:]*:/, "", rest)
+      sub(/[ \t]*[},].*$/, "", rest)
+      gsub(/[ \t"]/, "", rest)
+      print rest
+      exit
+    }' "$1" 2>/dev/null
+}
+
 # version_check: the layout clone was made from the stock layout of some Herdr version. Herdr never
 # updates clones, so after an update the clone may lack what the stock layout gained: say how to
-# re-clone it. Nothing is re-cloned here (manual layout edits must survive).
+# re-clone it. Nothing is re-cloned here (manual layout edits must survive). The instruction names
+# the source layout Herdr itself recorded in the clone — any stock layout, either sidebar style.
 version_check() {
-  local recorded current
+  local recorded current source
   [ -f "$CLONE_LAYOUT" ] || return 0
   recorded=$(recorded_version "$CLONE_LAYOUT")
   if [ -z "$recorded" ]; then
@@ -504,18 +552,52 @@ version_check() {
   fi
   current=${current#herdr-app }
   [ "$current" = "$recorded" ] && return 0
+  source=$(recorded_clone_name "$CLONE_LAYOUT")
+  [ -n "$source" ] || source=main # the stock layout, either sidebar style, when the record does not say
   cat <<EOF
-note: Herdr $current is running, but $CLONE_LAYOUT was cloned from Herdr $recorded.
+note: Herdr $current is running, but $CLONE_LAYOUT was cloned from Herdr $recorded's $source.
       The stock layout may have changed since. To re-clone it (manual edits of my-layout are not
       kept; copy them over afterwards):
-        herdr-app do layout.switch '{"name":"main"}'
+        herdr-app do layout.switch '{"name":"$source"}'
         mv "$CLONE_LAYOUT" "$CLONE_LAYOUT.old-\$(date +%Y%m%d-%H%M%S)"
         bash "$SCRIPT_DIR/install.sh" install
-      (install clones main as my-layout again, re-applies the spaces-block edit and shows it; the
-        edits of files-drag and branch-switch, if they are installed, need their own install
-        afterwards. Or, by hand: herdr-app do layout.clone '{"name":"main","as":"my-layout"}' once
-        the old clone is gone, then re-run install.)
+      (install clones $source as my-layout again, re-applies this plugin's spaces-block edit —
+        whichever of the two sidebar renderers that layout references — and shows it; the edits of
+        files-drag and branch-switch, if they are installed, need their own install afterwards.
+        Or, by hand: herdr-app do layout.clone '{"name":"$source","as":"my-layout"}' once the old
+        clone is gone, then re-run install.)
 EOF
+}
+
+# clone_version_check: the renderer clones were made from the stock mod of some Herdr version —
+# refresh is what re-creates them, so their staleness says so. Advice only, like the layout check:
+# nothing is re-cloned behind the user's back. Refresh itself does not run this (it just re-created
+# the clones at the running version); install does, where a stale clone otherwise hides behind
+# "already installed". The clone folders are addressed by their my-<renderer> names directly, not
+# through set_renderer: that would re-point this run's rollback state at the last renderer checked.
+clone_version_check() {
+  local r recorded current mod_json
+  run_herdr --version
+  current=$(head -n 1 "$WORK_DIR/out")
+  if [ "$HERDR_RC" -ne 0 ] || [ -z "$current" ]; then
+    echo "note: Herdr's version is unavailable (herdr-app --version exited $HERDR_RC), the renderer clone version check is skipped"
+    return 0
+  fi
+  current=${current#herdr-app }
+  for r in spaces sheet-side; do
+    mod_json="$HERDR_HOME/mods/my-$r/mod.json"
+    [ -f "$mod_json" ] || continue
+    recorded=$(recorded_version "$mod_json")
+    [ -n "$recorded" ] || continue
+    if [ "$recorded" != "$current" ]; then
+      cat <<EOF
+note: Herdr $current is running, but mods/my-$r was cloned from Herdr $recorded's $r.
+      The stock mod may have changed since. To re-create the clone from the current stock mod (the
+      previous clone is kept under mods-old/):
+        bash "$SCRIPT_DIR/install.sh" refresh
+EOF
+    fi
+  done
 }
 
 # --- The edits ---------------------------------------------------------------------------------
@@ -629,7 +711,7 @@ compute_patched_clone() {
   [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the flow import is not unique in the patched clone, nothing was written"
   [ "$(count_whole_lines "$MOD_ANCHOR_IMPORT" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the stock herdr import is not unique in the patched clone, nothing was written"
   if ! cmp -s "$WORK_DIR/clone-main.js" "$REFERENCE_CLONE_JS"; then
-    echo "note: the stock spaces mod is not Herdr 0.1.20's; the edit was applied to the current one"
+    echo "note: the stock $STOCK_MOD_NAME mod is not Herdr 0.1.20's; the edit was applied to the current one"
   fi
 }
 
@@ -1161,6 +1243,12 @@ NOTE
   `herdr plugin action invoke space-folder.install`. The path is the script's own directory: the
   `space-folder` folder of a clone of `ablinovsibset-spec/herdr-plugins`, or the installed plugin
   directory; after a plugin update or reinstall it may change (`herdr plugin list`).
+- Refresh, after a Herdr or plugin update (re-creates the renderer clones from the current stock
+  mods and re-applies the patch, replaces `mods/space-folder` with the plugin's copy; the layout
+  clone and `keys.json` are not touched): `bash "@@SCRIPT_DIR@@/install.sh" refresh`, or
+  `herdr plugin action invoke space-folder.refresh`. The clones it replaces are kept under
+  `<home Herdr>/mods-old/my-spaces.old-<time>` and `my-sheet-side.old-<time>` (outside `mods/`):
+  delete them once the new ones work.
 - Uninstall (returns the spaces block to the stock renderer, restores the cmd-n binding, deletes
   `mods/my-spaces`, `mods/my-sheet-side`, `mods/space-folder` and this block; `my-layout` and the
   other plugins' blocks stay — and when this plugin's install created my-layout, the layout Herdr
@@ -1297,8 +1385,8 @@ install_space_folder() {
 
     # What is in place, by the files this plugin owns (never by a folder's listing: Herdr adds files).
     if [ -d "$CLONE_DIR" ]; then
-      [ -f "$CLONE_JS" ] || fail "$CLONE_JS is missing: mods/$CLONE_MOD_NAME is not a working clone. Remove the folder and re-run install"
-      [ "$(clone_js_state "$CLONE_JS")" != other ] || fail "$CLONE_JS is neither the stock mod nor this plugin's edit: remove the mods/$CLONE_MOD_NAME folder and re-run install (nothing was written)"
+      [ -f "$CLONE_JS" ] || fail "$CLONE_JS is missing: mods/$CLONE_MOD_NAME is not a working clone. Remove the folder and re-run install, or run 'install.sh refresh' to re-create it from the current stock mod"
+      [ "$(clone_js_state "$CLONE_JS")" != other ] || fail "$CLONE_JS is neither the stock mod nor this plugin's edit: run 'install.sh refresh' to re-create the clone from the current stock mod, or remove the mods/$CLONE_MOD_NAME folder and re-run install (nothing was written)"
     fi
     clone_js_needs_patch && need_js=1
     helpers_needed && need_helpers=1
@@ -1400,11 +1488,12 @@ install_space_folder() {
   esac
 
   # Herdr's own word on the result, in both paths: the mods checked (exit code only), then the
-  # status, then a note when the layout clone is older than the running Herdr.
+  # status, then a note when the layout clone or a renderer clone is older than the running Herdr.
   if [ "$renderer" != neither ]; then check_mod "$CLONE_DIR"; fi
   check_mod "$OVERLAY_DIR"
   show_status
   version_check
+  clone_version_check
   # Herdr reads keys.json live: by now it has refused the file if it does not accept the binding.
   if [ "$need_keys" = 1 ] && keys_rejected; then
     fail "Herdr rejected keys.json with the cmd-n binding (the reason is in the keys.error file next to it): keys.json is restored. Add \"cmd-n\": \"$KEYS_OVERLAY_ACTION\" to it yourself, then re-run install"
@@ -1414,6 +1503,88 @@ install_space_folder() {
   # one stays.)
   if [ "$did_work" = 1 ] && [ "$renderer" != neither ]; then ensure_layout_shown; fi
   finish_run
+}
+
+# --- refresh -----------------------------------------------------------------------------------
+# After a Herdr or plugin update: re-create the renderer clones (whichever are installed — a home
+# may hold one, or both after the layout changed between installs) from the current stock mods and
+# re-apply the patch; replace the plugin's overlay mod with the plugin's copy. The previous clones
+# are stashed under mods-old/, outside mods/ (which Herdr scans): the mods-old discipline of
+# branch-switch. The layout clone is never touched, so manual layout edits and the other plugins'
+# blocks survive refresh; neither is keys.json. Refresh never creates a renderer clone the layout
+# does not reference (that is install's decision, not refresh's), but a missing overlay mod is
+# installed: the cmd-n flow is the plugin's other half.
+
+refresh_space_folder() {
+  local r stash n did=""
+
+  # What is there to refresh: the renderer clones whose folder is installed, and the overlay mod.
+  local refresh_renderers=""
+  for r in spaces sheet-side; do
+    set_renderer "$r"
+    [ -d "$CLONE_DIR" ] && refresh_renderers="$refresh_renderers $r"
+  done
+  if [ -z "$refresh_renderers" ] && [ ! -e "$OVERLAY_DIR" ]; then
+    fail "nothing to refresh, run install first: neither mods/my-spaces, mods/my-sheet-side nor mods/$OVERLAY_MOD_NAME is in $HERDR_HOME"
+  fi
+
+  pre_flight
+  # Validate the anchors before moving anything: a stashed clone with a broken anchor would have to
+  # come back wholesale (rollback does restore it, but refusing here keeps the working clone running).
+  for r in $refresh_renderers; do
+    set_renderer "$r"
+    require_mod_anchors "$STOCK_MOD_JS"
+  done
+
+  if [ -n "$refresh_renderers" ]; then
+    mkdir -p "$OLD_MODS_DIR" || fail "cannot create $OLD_MODS_DIR"
+  fi
+  for r in $refresh_renderers; do
+    set_renderer "$r"
+    # The previous clone is stashed under mods-old/ (outside mods/, which Herdr scans); the stash
+    # survives the run — it is the user's fallback until the new clone proves itself.
+    stash="$OLD_MODS_DIR/$CLONE_MOD_NAME.old-$(date +%Y%m%d-%H%M%S)"
+    n=1
+    while [ -e "$stash" ]; do stash="$OLD_MODS_DIR/$CLONE_MOD_NAME.old-$(date +%Y%m%d-%H%M%S)-$n"; n=$((n + 1)); done
+    STASHED_CLONES="$STASHED_CLONES$CLONE_MOD_NAME=$stash "
+    mv "$CLONE_DIR" "$stash" \
+      || { STASHED_CLONES="${STASHED_CLONES%$CLONE_MOD_NAME=$stash }"; fail "could not move $CLONE_DIR aside to $stash"; }
+    echo "previous clone kept at $stash"
+
+    # Let Herdr create the new clone from the current stock mod, then patch it exactly as install
+    # does — the clone's own file is what gets patched, so the self-references Herdr's mod.clone
+    # rewrote (sheet-side opens itself as an overlay) keep their rewritten names.
+    CREATED_CLONE=1
+    herdr_clone mod "$STOCK_MOD_NAME" "$CLONE_MOD_NAME"
+    [ -f "$CLONE_JS" ] || fail "Herdr did not create $CLONE_JS"
+    compute_patched_clone "$CLONE_JS"
+    stage_helpers
+
+    write_helpers
+    replace_file "$WORK_DIR/clone-main.js" "$CLONE_JS" || fail "could not write $CLONE_JS"
+    did="$did mods/$CLONE_MOD_NAME"
+  done
+
+  # The wrapper mod: the plugin's copy again (the plugin may have been updated too). Herdr's
+  # generated files inside the folder survive the replace; a missing folder is installed.
+  if ! overlay_ok; then
+    stage_overlay
+    place_overlay
+  fi
+
+  for r in $refresh_renderers; do
+    set_renderer "$r"
+    check_mod "$CLONE_DIR"
+  done
+  check_mod "$OVERLAY_DIR"
+  show_status
+  version_check
+  finish_run
+  if [ -n "$did" ]; then
+    echo "refreshed:${did} re-created from the current stock mods and patched; mods/$OVERLAY_MOD_NAME is this plugin's copy"
+  else
+    echo "refreshed: mods/$OVERLAY_MOD_NAME is this plugin's copy"
+  fi
 }
 
 # --- uninstall ---------------------------------------------------------------------------------
@@ -1562,5 +1733,6 @@ uninstall_space_folder() {
 # --- main --------------------------------------------------------------------------------------
 case "$MODE" in
   install) install_space_folder ;;
+  refresh) refresh_space_folder ;;
   uninstall) uninstall_space_folder ;;
 esac

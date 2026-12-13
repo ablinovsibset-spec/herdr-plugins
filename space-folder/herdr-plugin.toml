@@ -7,7 +7,7 @@
 id = "space-folder"
 name = "space-folder"
 version = "0.1.0"
-description = "The plus in the Herdr desktop spaces sidebar and the cmd-n hotkey ask which folder the new space lives in, instead of the focused terminal's working directory: a clone of the sidebar renderer the layout references (spaces or sheet-side) and of the layout itself, the plugin's overlay mod bound to cmd-n, installed and uninstalled by install.sh."
+description = "The plus in the Herdr desktop spaces sidebar and the cmd-n hotkey ask which folder the new space lives in, instead of the focused terminal's working directory: a clone of the sidebar renderer the layout references (spaces or sheet-side) and of the layout itself, the plugin's overlay mod bound to cmd-n, installed, refreshed and uninstalled by install.sh."
 min_herdr_version = "0.9.0"
 platforms = ["macos", "linux"]
 
@@ -16,6 +16,12 @@ id = "install"
 title = "Space folder: install"
 description = "Clone the sidebar renderer the layout references (the standalone spaces mod, or sheet-side of the stock main layout) and the layout itself through Herdr, patch the sidebar's plus button to ask for the new space's folder (the OS picker; a cancelled picker creates nothing, a remote focused space keeps the stock command), place the overlay mod and bind cmd-n to it in keys.json (only while the chord is the stock command or absent), show the layout clone. A layout referencing neither renderer gets no sidebar patch and a clear report. Idempotent."
 command = ["bash", "install.sh", "install"]
+
+[[actions]]
+id = "refresh"
+title = "Space folder: refresh"
+description = "After a Herdr or plugin update: re-create the renderer clones (whichever are installed) from the current stock mods and re-apply the patch (the previous clones are kept under mods-old/), replace the plugin's overlay mod with the plugin's copy. The layout clone (manual edits included) and keys.json are not touched."
+command = ["bash", "install.sh", "refresh"]
 
 [[actions]]
 id = "uninstall"

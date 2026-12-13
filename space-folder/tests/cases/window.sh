@@ -29,6 +29,20 @@ test_uninstall_refuses_without_a_herdr_window_before_touching_anything() {
   [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
 }
 
+test_refresh_refuses_without_a_herdr_window_before_touching_anything() {
+  new_home
+  run_install install
+  assert_status 0
+  rm "$HERDR_APP_HOME/herdr-app.sock" # no window
+  local before
+  before=$(snapshot)
+  run_install refresh
+  assert_nonzero
+  assert_out "no Herdr window"
+  assert_out "open Herdr and re-run"
+  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
+}
+
 test_installed_rerun_still_needs_the_window_for_the_status() {
   new_home
   run_install install
