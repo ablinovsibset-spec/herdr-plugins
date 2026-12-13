@@ -12,6 +12,9 @@ test_install_from_scratch_clones_the_spaces_renderer_and_repoints_the_layout() {
   grep -qF '"name": "spaces"' "$(clone_dir)/mod.json" || fail "expected the clone to record what it was cloned from"
   # The flow helper and the decision module the clone imports as ./name.js, as the plugin ships them.
   assert_clone_helpers
+  # The plugin's own overlay mod (what cmd-n will open): the plugin's files, checked by Herdr itself.
+  assert_overlay_mod
+  assert_stdout "check passed: $(overlay_dir)"
   # The per-machine entry points of the same file keep the stock command, exactly as they were.
   assert_machine_flows_untouched
 
@@ -128,6 +131,40 @@ test_install_shows_the_layout_after_a_repair_even_when_the_user_went_back_to_mai
   assert_stdout "installed"
   assert_shown my-layout
   assert_note_once
+}
+
+test_install_restores_a_missing_overlay_mod() {
+  # The overlay mod is a plugin-owned artifact like the clone: losing it is repaired in place,
+  # without re-cloning anything or touching the layout.
+  new_home
+  run_install install
+  assert_status 0
+  rm -rf "$(overlay_dir)"
+  stub_show main
+  local layout_before
+  layout_before=$(cksum "$(layout_file)")
+  run_install install
+  assert_status 0
+  assert_overlay_mod
+  assert_stdout "check passed: $(overlay_dir)"
+  [ "$(cksum "$(layout_file)")" = "$layout_before" ] || fail "expected the layout clone to be left alone"
+  assert_shown my-layout # this run did some work: the clone is shown again
+}
+
+test_install_replaces_a_changed_overlay_mod_keeping_herdrs_generated_files() {
+  # A person (or an older plugin version) changed the overlay's main.js, and Herdr wrote its
+  # generated files into the folder: the repair replaces the plugin's own files byte for byte and
+  # keeps the generated ones.
+  new_home
+  run_install install
+  assert_status 0
+  printf '// a hand edit\n' > "$(overlay_dir)/main.js"
+  printf '{ "compilerOptions": { "checkJs": true } }\n' > "$(overlay_dir)/jsconfig.json"
+  run_install install
+  assert_status 0
+  assert_overlay_mod
+  assert_exists "$(overlay_dir)/jsconfig.json"
+  assert_stdout "check passed: $(overlay_dir)"
 }
 
 test_install_runs_from_any_directory_without_executable_bit() {

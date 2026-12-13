@@ -21,11 +21,14 @@ CREATED_LAYOUT=0     # this run cloned layouts/my-layout.json
 PATCHED_CLONE=0      # this run replaced the clone's main.js (backup: $WORK_DIR/clone-main.js.bak)
 HELPERS_BEFORE=""    # this run wrote the clone's helper files: "name=present|absent ..." for each
 PATCHED_LAYOUT=0     # this run replaced layouts/my-layout.json (backup: $WORK_DIR/my-layout.json.bak)
+CREATED_OVERLAY=0    # this run placed the plugin's own mod, mods/space-folder
+OVERLAY_ASIDE=""     # a mods/space-folder that existed before this run replaced it (uninstall/repair)
 NOTE_CHANGED=0       # this run appended the note to AGENTS.local.md, or uninstall removed the block
 NOTE_BACKUP=""       # the notes file as it was before that ("" while NOTE_CHANGED is 1: it did not exist)
 REMOVED_LAYOUT_REF=0 # uninstall: this run returned the spaces block to the stock mod (backup as above)
 CLONE_ASIDE=""       # uninstall: where mods/my-spaces was moved to
 TEMP_FILE=""         # a hidden temporary file in the Herdr home on its way onto a target (replace_file)
+TEMP_DIR=""          # a hidden temporary directory in the Herdr home on its way onto a target (place_overlay)
 KEEP_WORK_DIR=0      # a rollback could not restore a backup: keep $WORK_DIR (and the backup) for the person
 SHOWN_BEFORE=""      # the layout Herdr showed before this run
 SHOWN_CHANGED=0      # this run switched the shown layout (layout.clone switches too)
@@ -52,14 +55,14 @@ restore_file() {
 # any_change: true when any of the run's change flags above is set — the sum rollback's guard
 # needs. Each new flag joins it here, and nowhere else.
 any_change() {
-  [ "$((CREATED_CLONE + CREATED_LAYOUT + PATCHED_CLONE + PATCHED_LAYOUT + SHOWN_CHANGED + NOTE_CHANGED + REMOVED_LAYOUT_REF))" -ne 0 ]
+  [ "$((CREATED_CLONE + CREATED_LAYOUT + PATCHED_CLONE + PATCHED_LAYOUT + CREATED_OVERLAY + SHOWN_CHANGED + NOTE_CHANGED + REMOVED_LAYOUT_REF))" -ne 0 ]
 }
 
 # rollback: best-effort restore of everything this run changed; never fails itself. The shown layout
 # goes back first, so nothing on screen refers to a mod that is about to disappear.
 rollback() {
   local item name state
-  if ! any_change && [ -z "$TEMP_FILE$HELPERS_BEFORE" ]; then
+  if ! any_change && [ -z "$TEMP_FILE$TEMP_DIR$HELPERS_BEFORE" ]; then
     return 0
   fi
   echo "rolling back: restoring $HERDR_HOME to the state before this run" >&2
@@ -97,6 +100,13 @@ rollback() {
       restore_file "$WORK_DIR/clone-main.js.bak" "$CLONE_JS"
     fi
   fi
+  if [ -n "$OVERLAY_ASIDE" ]; then
+    rm -rf "$OVERLAY_DIR"
+    mv "$OVERLAY_ASIDE" "$OVERLAY_DIR" || echo "rollback: the space-folder mod is kept at $OVERLAY_ASIDE; move it back to $OVERLAY_DIR" >&2
+  elif [ "$CREATED_OVERLAY" = 1 ]; then
+    rm -rf "$OVERLAY_DIR"
+  fi
+  [ -z "$TEMP_DIR" ] || rm -rf "$TEMP_DIR"
   if [ "$CREATED_LAYOUT" = 1 ]; then
     rm -f "$CLONE_LAYOUT"
   elif [ "$PATCHED_LAYOUT$REMOVED_LAYOUT_REF" != "00" ]; then
@@ -109,9 +119,10 @@ rollback() {
 # forget_changes: the mode worked and was verified by Herdr; from here on a failure must not undo it
 # (e.g. a note that cannot be written). What was set aside for a rollback is deleted for real now.
 forget_changes() {
-  rm -rf "$CLONE_ASIDE" 2>/dev/null
+  rm -rf "$CLONE_ASIDE" "$OVERLAY_ASIDE" 2>/dev/null
   CREATED_CLONE=0 CREATED_LAYOUT=0 PATCHED_CLONE=0 HELPERS_BEFORE="" PATCHED_LAYOUT=0
-  NOTE_CHANGED=0 NOTE_BACKUP="" REMOVED_LAYOUT_REF=0 CLONE_ASIDE="" TEMP_FILE="" SHOWN_CHANGED=0
+  CREATED_OVERLAY=0 OVERLAY_ASIDE=""
+  NOTE_CHANGED=0 NOTE_BACKUP="" REMOVED_LAYOUT_REF=0 CLONE_ASIDE="" TEMP_FILE="" TEMP_DIR="" SHOWN_CHANGED=0
 }
 
 # fail MESSAGE...: report and exit 1, after restoring everything this run had changed.
@@ -190,13 +201,21 @@ PLUGIN_OVERLAY_DIR="$SCRIPT_DIR/mods/space-folder"
 PLUGIN_FLOW="$PLUGIN_HELPER_DIR/space-folder.js"
 PLUGIN_LOGIC="$PLUGIN_OVERLAY_DIR/logic.js"
 CLONE_HELPERS="space-folder.js logic.js"
+# The plugin's own mod (not a clone): what cmd-n opens. The four files land in mods/space-folder
+# together — the flow and the decision module are the very files the sidebar clone gets, so the two
+# entry points cannot drift apart.
+OVERLAY_MOD_NAME=space-folder
+OVERLAY_DIR="$HERDR_HOME/mods/$OVERLAY_MOD_NAME"
+OVERLAY_FILES="mod.json main.js logic.js space-folder.js"
 REFERENCE_CLONE_JS="$SCRIPT_DIR/reference/spaces.main.js"
 
-# plugin_helper NAME: the plugin's file the spaces clone (and the plugin's own mod) uses as NAME.
+# plugin_helper NAME: the plugin's file installed as NAME (in the spaces clone and/or the overlay
+# mod): the flow and the decision module both carry, the overlay's view and manifest.
 plugin_helper() {
   case "$1" in
     space-folder.js) echo "$PLUGIN_FLOW" ;;
     logic.js) echo "$PLUGIN_LOGIC" ;;
+    mod.json | main.js) echo "$PLUGIN_OVERLAY_DIR/$1" ;;
     *) fail "internal error: unknown helper $1" ;;
   esac
 }
@@ -232,7 +251,7 @@ trap '[ "$KEEP_WORK_DIR" = 1 ] || rm -rf "$WORK_DIR"' EXIT
 trap 'fail "interrupted, rolling back"' INT TERM HUP
 
 # The plugin folder must be whole: its files are what gets installed.
-for f in $CLONE_HELPERS; do
+for f in $CLONE_HELPERS $OVERLAY_FILES; do
   [ -f "$(plugin_helper "$f")" ] || fail "the plugin's file $(plugin_helper "$f") is missing: the plugin folder is incomplete, re-install it"
 done
 [ -f "$REFERENCE_CLONE_JS" ] || fail "the plugin's file reference/spaces.main.js is missing: the plugin folder is incomplete, re-install it"
@@ -516,6 +535,52 @@ write_helpers() {
   done
 }
 
+# overlay_ok: true when mods/space-folder holds the plugin's files, byte for byte (nothing else is
+# required: Herdr adds its generated files to any folder it loads).
+overlay_ok() {
+  local f
+  [ -d "$OVERLAY_DIR" ] || return 1
+  for f in $OVERLAY_FILES; do
+    cmp -s "$OVERLAY_DIR/$f" "$(plugin_helper "$f")" || return 1
+  done
+  return 0
+}
+
+# stage_overlay: assemble the plugin's own mod in $WORK_DIR/overlay from the plugin's files, plus
+# whatever Herdr generated inside an existing folder (those files survive a replace).
+stage_overlay() {
+  local f e
+  rm -rf "$WORK_DIR/overlay"
+  mkdir "$WORK_DIR/overlay" || fail "could not assemble the $OVERLAY_MOD_NAME mod"
+  for f in $OVERLAY_FILES; do
+    cp "$(plugin_helper "$f")" "$WORK_DIR/overlay/$f" || fail "could not copy the plugin's $f"
+    cmp -s "$WORK_DIR/overlay/$f" "$(plugin_helper "$f")" || fail "could not copy the plugin's $f"
+  done
+  if [ -d "$OVERLAY_DIR" ]; then
+    for e in "$OVERLAY_DIR"/* "$OVERLAY_DIR"/.[!.]* "$OVERLAY_DIR"/..?*; do
+      [ -e "$e" ] || continue
+      case "${e##*/}" in mod.json | main.js | logic.js | space-folder.js) continue ;; esac
+      cp -R "$e" "$WORK_DIR/overlay/" || fail "could not keep $e while replacing the $OVERLAY_MOD_NAME mod"
+    done
+  fi
+}
+
+# place_overlay: the assembled mod goes into mods/ in one go, through a hidden name Herdr ignores; a
+# previous folder is set aside until the run is over (rollback-able, like every change).
+place_overlay() {
+  TEMP_DIR="$HERDR_HOME/mods/.$OVERLAY_MOD_NAME.$$.tmp"
+  rm -rf "$TEMP_DIR"
+  mv "$WORK_DIR/overlay" "$TEMP_DIR" || fail "could not move the $OVERLAY_MOD_NAME mod into $HERDR_HOME/mods"
+  if [ -e "$OVERLAY_DIR" ]; then
+    OVERLAY_ASIDE="$HERDR_HOME/mods/.$OVERLAY_MOD_NAME.$$.old"
+    mv "$OVERLAY_DIR" "$OVERLAY_ASIDE" || fail "could not set the previous $OVERLAY_MOD_NAME mod aside"
+  else
+    CREATED_OVERLAY=1
+  fi
+  mv "$TEMP_DIR" "$OVERLAY_DIR" || fail "could not move the $OVERLAY_MOD_NAME mod into place"
+  TEMP_DIR=""
+}
+
 # --- The agent note ----------------------------------------------------------------------------
 
 # with_script_dir: copy stdin to stdout with every @@SCRIPT_DIR@@ replaced by the script's own directory.
@@ -619,7 +684,7 @@ finish_run() {
 # --- install -----------------------------------------------------------------------------------
 
 install_space_folder() {
-  local need_js=0 need_helpers=0 need_layout=0 did_work=0
+  local need_js=0 need_helpers=0 need_layout=0 need_overlay=0 did_work=0
 
   # What is in place, by the files this plugin owns (never by a folder's listing: Herdr adds files).
   if [ -d "$CLONE_DIR" ]; then
@@ -629,11 +694,12 @@ install_space_folder() {
   clone_js_needs_patch && need_js=1
   helpers_needed && need_helpers=1
   layout_patched || need_layout=1
-  [ "$need_js$need_helpers$need_layout" = "000" ] || did_work=1
+  overlay_ok || need_overlay=1
+  [ "$need_js$need_helpers$need_layout$need_overlay" = "0000" ] || did_work=1
 
   if [ "$did_work" = 0 ]; then
     # Everything is in place: change nothing, switch nothing.
-    echo "already installed: mods/$CLONE_MOD_NAME and layouts/$CLONE_LAYOUT_NAME.json are in place, nothing to do"
+    echo "already installed: mods/$CLONE_MOD_NAME, mods/$OVERLAY_MOD_NAME and layouts/$CLONE_LAYOUT_NAME.json are in place, nothing to do"
   else
     pre_flight
     # Validate the anchors on the stock sources before creating anything.
@@ -658,6 +724,7 @@ install_space_folder() {
       [ "$CREATED_CLONE" = 1 ] || cp "$CLONE_JS" "$WORK_DIR/clone-main.js.bak" || fail "could not back up $CLONE_JS"
     fi
     if [ "$need_helpers" = 1 ]; then stage_helpers; fi
+    if [ "$need_overlay" = 1 ]; then stage_overlay; fi
     if [ "$need_layout" = 1 ]; then
       compute_patched_layout "$CLONE_LAYOUT"
       [ "$CREATED_LAYOUT" = 1 ] || cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
@@ -670,6 +737,7 @@ install_space_folder() {
       PATCHED_CLONE=1
       replace_file "$WORK_DIR/clone-main.js" "$CLONE_JS" || fail "could not write $CLONE_JS"
     fi
+    if [ "$need_overlay" = 1 ]; then place_overlay; fi
     if [ "$need_layout" = 1 ]; then
       PATCHED_LAYOUT=1
       replace_file "$WORK_DIR/my-layout.json" "$CLONE_LAYOUT" || fail "could not write $CLONE_LAYOUT"
@@ -677,9 +745,10 @@ install_space_folder() {
     echo "installed: the sidebar \"+\" asks for a folder for the new space (layout $CLONE_LAYOUT_NAME)"
   fi
 
-  # Herdr's own word on the result, in both paths: the mod checked (exit code only), then the status,
-  # then a note when the layout clone is older than the running Herdr.
+  # Herdr's own word on the result, in both paths: both mods checked (exit code only), then the
+  # status, then a note when the layout clone is older than the running Herdr.
   check_mod "$CLONE_DIR"
+  check_mod "$OVERLAY_DIR"
   show_status
   version_check
   # This run did some work: the user must end on the clone, even when only the mod was repaired.
@@ -693,16 +762,17 @@ install_space_folder() {
 # my-files may belong to files-drag: never re-created, never switched away from.
 
 uninstall_space_folder() {
-  local need_layout=0 need_clone=0 need_note=0 did_work=0 done=""
+  local need_layout=0 need_clone=0 need_overlay=0 need_note=0 did_work=0 done=""
 
   if [ -f "$CLONE_LAYOUT" ] && [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$CLONE_LAYOUT")" -gt 0 ]; then need_layout=1; fi
   [ -e "$CLONE_DIR" ] && need_clone=1
+  [ -e "$OVERLAY_DIR" ] && need_overlay=1
   if [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; then need_note=1; fi
-  [ "$need_layout$need_clone$need_note" = "000" ] || did_work=1
+  [ "$need_layout$need_clone$need_overlay$need_note" = "0000" ] || did_work=1
 
   pre_flight
   if [ "$did_work" = 0 ]; then
-    echo "nothing to uninstall: neither mods/$CLONE_MOD_NAME, its spaces block nor the note is in $HERDR_HOME"
+    echo "nothing to uninstall: neither mods/$CLONE_MOD_NAME, mods/$OVERLAY_MOD_NAME, its spaces block nor the note is in $HERDR_HOME"
   else
     # Compute every edit outside the Herdr home and validate it before anything is replaced.
     if [ "$need_layout" = 1 ]; then
@@ -732,6 +802,11 @@ uninstall_space_folder() {
       CLONE_ASIDE="$HERDR_HOME/mods/.$CLONE_MOD_NAME.$$.old"
       mv "$CLONE_DIR" "$CLONE_ASIDE" || { CLONE_ASIDE=""; fail "could not remove $CLONE_DIR"; }
       done="$done mods/$CLONE_MOD_NAME is removed,"
+    fi
+    if [ "$need_overlay" = 1 ]; then
+      OVERLAY_ASIDE="$HERDR_HOME/mods/.$OVERLAY_MOD_NAME.$$.old"
+      mv "$OVERLAY_DIR" "$OVERLAY_ASIDE" || { OVERLAY_ASIDE=""; fail "could not remove $OVERLAY_DIR"; }
+      done="$done mods/$OVERLAY_MOD_NAME is removed,"
     fi
     if [ "$need_note" = 1 ]; then
       NOTE_CHANGED=1 NOTE_BACKUP="$WORK_DIR/AGENTS.local.md.bak"

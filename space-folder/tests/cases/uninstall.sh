@@ -25,8 +25,9 @@ test_uninstall_returns_the_spaces_block_the_clone_and_the_note() {
   assert_line_count "$(layout_file)" '"mod": "my-spaces"' 0
   assert_line_count "$(layout_file)" '"mod": "my-files"' 1
   assert_line_count "$(layout_file)" '"id": "spaces"' 1
-  # The mod clone is gone; the stock mod and the keys stay.
+  # The mod clone and the overlay mod are gone; the stock mod and the keys stay.
   assert_missing "$(clone_dir)"
+  assert_missing "$(overlay_dir)"
   assert_exists "$HERDR_APP_HOME/mods/spaces/main.js"
   assert_keys_unchanged
   # The plugin's block is gone from the notes; the files-drag block is as it was.

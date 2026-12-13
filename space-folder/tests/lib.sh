@@ -25,6 +25,7 @@ NOTE_END='<!-- space-folder end -->'
 fail() { printf 'not ok: %s\n' "$*" >&2; exit 1; }
 
 clone_dir() { printf '%s\n' "$HERDR_APP_HOME/mods/my-spaces"; }
+overlay_dir() { printf '%s\n' "$HERDR_APP_HOME/mods/space-folder"; }
 layout_file() { printf '%s\n' "$HERDR_APP_HOME/layouts/my-layout.json"; }
 keys_file() { printf '%s\n' "$HERDR_APP_HOME/keys.json"; }
 notes_file() { printf '%s\n' "$HERDR_APP_HOME/AGENTS.local.md"; }
@@ -123,6 +124,19 @@ assert_clone_helpers() {
   assert_same_file "$d/logic.js" "$PLUGIN_DIR/mods/space-folder/logic.js"
 }
 
+# assert_overlay_mod: the plugin's own overlay mod (what cmd-n opens) is in place, as the plugin
+# ships it: the overlay's view and manifest, the decision module and the flow it shares with the
+# sidebar clone.
+assert_overlay_mod() {
+  local d
+  d=$(overlay_dir)
+  assert_exists "$d/mod.json"
+  assert_same_file "$d/main.js" "$PLUGIN_DIR/mods/space-folder/main.js"
+  assert_same_file "$d/mod.json" "$PLUGIN_DIR/mods/space-folder/mod.json"
+  assert_same_file "$d/logic.js" "$PLUGIN_DIR/mods/space-folder/logic.js"
+  assert_same_file "$d/space-folder.js" "$PLUGIN_DIR/mods/my-spaces/space-folder.js"
+}
+
 # assert_machine_flows_untouched: the per-machine entry points of the clone still run the stock
 # command with the machine argument, exactly as the stock mod has them.
 assert_machine_flows_untouched() {
@@ -172,6 +186,7 @@ installed_home() {
 assert_installed() {
   assert_patched_clone
   assert_clone_helpers
+  assert_overlay_mod
   assert_patched_layout
   assert_keys_unchanged
   assert_note_once
