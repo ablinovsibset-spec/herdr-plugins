@@ -182,12 +182,24 @@ CLONE_LAYOUT_NAME=my-layout
 CLONE_LAYOUT="$HERDR_HOME/layouts/$CLONE_LAYOUT_NAME.json"
 NOTES_FILE="$HERDR_HOME/AGENTS.local.md"
 
-# The plugin's own files: the flow and the decision module the spaces clone imports as ./name.js.
+# The plugin's own files: the flow the spaces clone imports as ./space-folder.js, and the decision
+# module both that flow and the plugin's own overlay mod (mods/space-folder below) import as
+# ./logic.js.
 PLUGIN_HELPER_DIR="$SCRIPT_DIR/mods/my-spaces"
+PLUGIN_OVERLAY_DIR="$SCRIPT_DIR/mods/space-folder"
 PLUGIN_FLOW="$PLUGIN_HELPER_DIR/space-folder.js"
-PLUGIN_LOGIC="$PLUGIN_HELPER_DIR/logic.js"
+PLUGIN_LOGIC="$PLUGIN_OVERLAY_DIR/logic.js"
 CLONE_HELPERS="space-folder.js logic.js"
 REFERENCE_CLONE_JS="$SCRIPT_DIR/reference/spaces.main.js"
+
+# plugin_helper NAME: the plugin's file the spaces clone (and the plugin's own mod) uses as NAME.
+plugin_helper() {
+  case "$1" in
+    space-folder.js) echo "$PLUGIN_FLOW" ;;
+    logic.js) echo "$PLUGIN_LOGIC" ;;
+    *) fail "internal error: unknown helper $1" ;;
+  esac
+}
 
 # The sidebar edit: two whole-line anchors of the stock spaces/main.js (l.8 and l.566 on 0.1.20),
 # each occurring exactly once. The clone gains an import of the flow helper, and the header "+"
@@ -221,7 +233,7 @@ trap 'fail "interrupted, rolling back"' INT TERM HUP
 
 # The plugin folder must be whole: its files are what gets installed.
 for f in $CLONE_HELPERS; do
-  [ -f "$PLUGIN_HELPER_DIR/$f" ] || fail "the plugin's file mods/$CLONE_MOD_NAME/$f is missing: the plugin folder is incomplete, re-install it"
+  [ -f "$(plugin_helper "$f")" ] || fail "the plugin's file $(plugin_helper "$f") is missing: the plugin folder is incomplete, re-install it"
 done
 [ -f "$REFERENCE_CLONE_JS" ] || fail "the plugin's file reference/spaces.main.js is missing: the plugin folder is incomplete, re-install it"
 
@@ -459,16 +471,6 @@ compute_patched_layout() {
 }
 
 # --- The pieces of an install ------------------------------------------------------------------
-
-# plugin_helper NAME: the plugin's file the clone uses as NAME (the flow and the decision module it
-# imports as ./name.js).
-plugin_helper() {
-  case "$1" in
-    space-folder.js) echo "$PLUGIN_FLOW" ;;
-    logic.js) echo "$PLUGIN_LOGIC" ;;
-    *) fail "internal error: unknown helper $1" ;;
-  esac
-}
 
 # clone_js_needs_patch: true when the spaces clone's main.js is missing or still the stock mod.
 clone_js_needs_patch() { [ ! -f "$CLONE_JS" ] || [ "$(clone_js_state "$CLONE_JS")" = stock ]; }

@@ -26,14 +26,14 @@ test_install_fails_when_home_does_not_exist() {
 test_install_fails_when_the_plugin_folder_is_incomplete() {
   new_home
   local copy="$TEST_ROOT/plugin"
-  cp -R "$PLUGIN_DIR" "$copy" && rm "$copy/mods/my-spaces/logic.js"
+  cp -R "$PLUGIN_DIR" "$copy" && rm "$copy/mods/space-folder/logic.js"
   local before
   before=$(snapshot)
   OUT="$TEST_ROOT/stdout"; ERR="$TEST_ROOT/stderr"
   bash "$copy/install.sh" install >"$OUT" 2>"$ERR"
   STATUS=$?
   assert_nonzero
-  assert_out "mods/my-spaces/logic.js"
+  assert_out "mods/space-folder/logic.js"
   assert_out "incomplete"
   [ "$(snapshot)" = "$before" ] || fail "expected the Herdr home to be untouched"
 }

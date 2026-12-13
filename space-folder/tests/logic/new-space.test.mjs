@@ -6,7 +6,7 @@
 // picker runs nothing.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { PICKER_PROMPT, newSpaceFlow, newSpaceArgs } from "../../mods/my-spaces/logic.js";
+import { PICKER_PROMPT, newSpaceFlow, newSpaceArgs } from "../../mods/space-folder/logic.js";
 import { local, remote } from "./fixtures.mjs";
 
 describe("newSpaceFlow", () => {

@@ -120,7 +120,7 @@ assert_clone_helpers() {
   local d
   d=$(clone_dir)
   assert_same_file "$d/space-folder.js" "$PLUGIN_DIR/mods/my-spaces/space-folder.js"
-  assert_same_file "$d/logic.js" "$PLUGIN_DIR/mods/my-spaces/logic.js"
+  assert_same_file "$d/logic.js" "$PLUGIN_DIR/mods/space-folder/logic.js"
 }
 
 # assert_machine_flows_untouched: the per-machine entry points of the clone still run the stock
