@@ -3,10 +3,12 @@
 # sidebar asks which folder the new space lives in, instead of always taking the focused terminal's
 # working directory.
 #
-# Usage: install.sh [install]
-#   install  (default) clone the stock spaces mod and main layout through Herdr, patch the sidebar
-#            clone's header "+" to open the OS folder picker, show the cloned layout (idempotent)
-#   --help   show this help
+# Usage: install.sh [install|uninstall]
+#   install    (default) clone the stock spaces mod and main layout through Herdr, patch the sidebar
+#              clone's header "+" to open the OS folder picker, show the cloned layout (idempotent)
+#   uninstall  return the spaces block of my-layout to the stock spaces mod, delete mods/my-spaces
+#              and the agent note
+#   --help     show this help
 # Works with HERDR_APP_HOME when set, otherwise ~/.config/herdr-app. Bash 3.2 + BSD awk/grep/sed only.
 
 set -u
@@ -19,8 +21,10 @@ CREATED_LAYOUT=0     # this run cloned layouts/my-layout.json
 PATCHED_CLONE=0      # this run replaced the clone's main.js (backup: $WORK_DIR/clone-main.js.bak)
 HELPERS_BEFORE=""    # this run wrote the clone's helper files: "name=present|absent ..." for each
 PATCHED_LAYOUT=0     # this run replaced layouts/my-layout.json (backup: $WORK_DIR/my-layout.json.bak)
-NOTE_CHANGED=0       # this run appended the note to AGENTS.local.md
+NOTE_CHANGED=0       # this run appended the note to AGENTS.local.md, or uninstall removed the block
 NOTE_BACKUP=""       # the notes file as it was before that ("" while NOTE_CHANGED is 1: it did not exist)
+REMOVED_LAYOUT_REF=0 # uninstall: this run returned the spaces block to the stock mod (backup as above)
+CLONE_ASIDE=""       # uninstall: where mods/my-spaces was moved to
 TEMP_FILE=""         # a hidden temporary file in the Herdr home on its way onto a target (replace_file)
 KEEP_WORK_DIR=0      # a rollback could not restore a backup: keep $WORK_DIR (and the backup) for the person
 SHOWN_BEFORE=""      # the layout Herdr showed before this run
@@ -48,7 +52,7 @@ restore_file() {
 # any_change: true when any of the run's change flags above is set — the sum rollback's guard
 # needs. Each new flag joins it here, and nowhere else.
 any_change() {
-  [ "$((CREATED_CLONE + CREATED_LAYOUT + PATCHED_CLONE + PATCHED_LAYOUT + SHOWN_CHANGED + NOTE_CHANGED))" -ne 0 ]
+  [ "$((CREATED_CLONE + CREATED_LAYOUT + PATCHED_CLONE + PATCHED_LAYOUT + SHOWN_CHANGED + NOTE_CHANGED + REMOVED_LAYOUT_REF))" -ne 0 ]
 }
 
 # rollback: best-effort restore of everything this run changed; never fails itself. The shown layout
@@ -73,7 +77,10 @@ rollback() {
       restore_file "$NOTE_BACKUP" "$NOTES_FILE"
     fi
   fi
-  if [ "$CREATED_CLONE" = 1 ]; then
+  if [ -n "$CLONE_ASIDE" ]; then
+    rm -rf "$CLONE_DIR"
+    mv "$CLONE_ASIDE" "$CLONE_DIR" || echo "rollback: the spaces clone is kept at $CLONE_ASIDE; move it back to $CLONE_DIR" >&2
+  elif [ "$CREATED_CLONE" = 1 ]; then
     rm -rf "$CLONE_DIR"
   else
     if [ -n "$HELPERS_BEFORE" ]; then
@@ -92,7 +99,7 @@ rollback() {
   fi
   if [ "$CREATED_LAYOUT" = 1 ]; then
     rm -f "$CLONE_LAYOUT"
-  elif [ "$PATCHED_LAYOUT" = 1 ]; then
+  elif [ "$PATCHED_LAYOUT$REMOVED_LAYOUT_REF" != "00" ]; then
     restore_file "$WORK_DIR/my-layout.json.bak" "$CLONE_LAYOUT"
   fi
   [ -z "$TEMP_FILE" ] || rm -f "$TEMP_FILE"
@@ -100,10 +107,11 @@ rollback() {
 }
 
 # forget_changes: the mode worked and was verified by Herdr; from here on a failure must not undo it
-# (e.g. a note that cannot be written).
+# (e.g. a note that cannot be written). What was set aside for a rollback is deleted for real now.
 forget_changes() {
+  rm -rf "$CLONE_ASIDE" 2>/dev/null
   CREATED_CLONE=0 CREATED_LAYOUT=0 PATCHED_CLONE=0 HELPERS_BEFORE="" PATCHED_LAYOUT=0
-  NOTE_CHANGED=0 NOTE_BACKUP="" TEMP_FILE="" SHOWN_CHANGED=0
+  NOTE_CHANGED=0 NOTE_BACKUP="" REMOVED_LAYOUT_REF=0 CLONE_ASIDE="" TEMP_FILE="" SHOWN_CHANGED=0
 }
 
 # fail MESSAGE...: report and exit 1, after restoring everything this run had changed.
@@ -115,29 +123,32 @@ fail() {
 
 case "${1:-}" in
   install | "") MODE=install ;;
+  uninstall) MODE=uninstall ;;
   -h | --help | help)
     cat <<'EOF'
-Usage: install.sh [install]
+Usage: install.sh [install|uninstall]
 
-  install  (default) Clone the stock Herdr spaces mod and main layout through Herdr, patch the
-            sidebar clone's header "+" to ask which folder the new space lives in (the OS folder
-            picker; the chosen folder goes to the stock space.new command with every other argument
-            default, a cancelled picker creates nothing, a remote focused space keeps the plain
-            stock command), and show the cloned layout. Re-running it changes nothing when
-            everything is already in place.
+  install    (default) Clone the stock Herdr spaces mod and main layout through Herdr, patch the
+             sidebar clone's header "+" to ask which folder the new space lives in (the OS folder
+             picker; the chosen folder goes to the stock space.new command with every other argument
+             default, a cancelled picker creates nothing, a remote focused space keeps the plain
+             stock command), and show the cloned layout. Re-running it changes nothing when
+             everything is already in place.
+  uninstall  Return the spaces block of my-layout to the stock spaces mod, delete mods/my-spaces
+             and the agent note. my-layout itself and my-files (files-drag) are left alone.
 
 Home: $HERDR_APP_HOME or ~/.config/herdr-app
 Full rollback without uninstall: herdr-app do layout.switch '{"name":"main"}' (or ctrl-alt-shift-escape)
 EOF
     exit 0 ;;
   *)
-    echo "install.sh: unexpected argument '$1' (expected install)" >&2
-    echo "Usage: install.sh [install]" >&2
+    echo "install.sh: unexpected argument '$1' (expected install or uninstall)" >&2
+    echo "Usage: install.sh [install|uninstall]" >&2
     exit 2 ;;
 esac
 if [ $# -gt 1 ]; then
-  echo "install.sh: unexpected argument '$2' (only one mode, install, is accepted)" >&2
-  echo "Usage: install.sh [install]" >&2
+  echo "install.sh: unexpected argument '$2' (only one mode, install or uninstall, is accepted)" >&2
+  echo "Usage: install.sh [install|uninstall]" >&2
   exit 2
 fi
 
@@ -194,7 +205,8 @@ export MOD_REPLACEMENT_PLUS='          .on_click(() => newSpace()).child(svg("mo
 export LAYOUT_ANCHOR='"mod": "spaces"'
 # shellcheck disable=SC2089  # the quotes are data for awk's ENVIRON, never re-parsed by the shell
 export LAYOUT_REPLACEMENT='"mod": "my-spaces"'
-# The direction of the layout edit: install points the block at the clone.
+# The direction of the layout edit: install points the block at the clone, uninstall back at the
+# stock mod.
 LAYOUT_FROM="$LAYOUT_ANCHOR" LAYOUT_TO="$LAYOUT_REPLACEMENT"
 # shellcheck disable=SC2090  # consumed through awk's ENVIRON, so the quotes survive as data
 export LAYOUT_FROM LAYOUT_TO
@@ -510,6 +522,9 @@ with_script_dir() {
   awk -v p='@@SCRIPT_DIR@@' '{ while ((i = index($0, p)) > 0) $0 = substr($0, 1, i - 1) ENVIRON["SCRIPT_DIR"] substr($0, i + length(p)); print }'
 }
 
+# same_ending SRC DST: DST was written line by line without a final newline; give it one when SRC has one.
+same_ending() { [ -n "$(tail -c 1 "$1")" ] || printf '\n' >> "$2"; }
+
 # note_failed: the note could not be appended. The install is done and verified by Herdr, so this does
 # not undo it; the notes file is put back as it was, and the run fails.
 note_failed() {
@@ -570,6 +585,24 @@ NOTE
   } >> "$NOTES_FILE" || note_failed
   NOTE_CHANGED=0 NOTE_BACKUP=""
   echo "appended the note to $NOTES_FILE"
+}
+
+# remove_note SRC DST: DST is SRC without the block from NOTE_START to NOTE_END (both inclusive) and
+# the empty line install put before it. Returns 1 when the end marker is missing after the start
+# marker: such a block is left for a person to remove.
+remove_note() {
+  awk '
+    function out(s) { if (n++) printf "\n"; printf "%s", s }
+    $0 == ENVIRON["NOTE_START"] { skipping = 1; held_valid = 0; next }
+    skipping && $0 == ENVIRON["NOTE_END"] { skipping = 0; next }
+    skipping { next }
+    # Every other line is held back one step, so the empty line before the block can be dropped with it.
+    {
+      if (held_valid) { out(held); held_valid = 0 }
+      if ($0 == "") { held = $0; held_valid = 1; next }
+      out($0); next
+    }
+    END { if (skipping) exit 1; if (held_valid) out(held) }' "$1" > "$2"
 }
 
 # --- How the modes end -------------------------------------------------------------------------
@@ -652,7 +685,65 @@ install_space_folder() {
   finish_run
 }
 
+# --- uninstall ---------------------------------------------------------------------------------
+# Return what install changed, nothing else: the spaces block of my-layout goes back to the stock
+# mod (only while it points at the clone), the mod folder and the agent note go. my-layout and
+# my-files may belong to files-drag: never re-created, never switched away from.
+
+uninstall_space_folder() {
+  local need_layout=0 need_clone=0 need_note=0 did_work=0 done=""
+
+  if [ -f "$CLONE_LAYOUT" ] && [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$CLONE_LAYOUT")" -gt 0 ]; then need_layout=1; fi
+  [ -e "$CLONE_DIR" ] && need_clone=1
+  if [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; then need_note=1; fi
+  [ "$need_layout$need_clone$need_note" = "000" ] || did_work=1
+
+  pre_flight
+  if [ "$did_work" = 0 ]; then
+    echo "nothing to uninstall: neither mods/$CLONE_MOD_NAME, its spaces block nor the note is in $HERDR_HOME"
+  else
+    # Compute every edit outside the Herdr home and validate it before anything is replaced.
+    if [ "$need_layout" = 1 ]; then
+      LAYOUT_FROM="$LAYOUT_REPLACEMENT" LAYOUT_TO="$LAYOUT_ANCHOR"
+      compute_patched_layout "$CLONE_LAYOUT"
+      cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
+    fi
+    if [ "$need_note" = 1 ]; then
+      if [ "$(count_lines_with "$NOTE_START" "$NOTES_FILE")" -eq 1 ] && [ "$(count_lines_with "$NOTE_END" "$NOTES_FILE")" -eq 1 ] \
+         && remove_note "$NOTES_FILE" "$WORK_DIR/AGENTS.local.md"; then
+        same_ending "$NOTES_FILE" "$WORK_DIR/AGENTS.local.md"
+        cp "$NOTES_FILE" "$WORK_DIR/AGENTS.local.md.bak" || fail "could not back up $NOTES_FILE"
+      else
+        echo "cannot find this plugin's block in $NOTES_FILE (from $NOTE_START to $NOTE_END): remove it by hand"
+        need_note=0
+      fi
+    fi
+
+    # Write. The layout first (it points at the folder), then the folder, set aside until the run is
+    # over, then the note.
+    if [ "$need_layout" = 1 ]; then
+      REMOVED_LAYOUT_REF=1
+      replace_file "$WORK_DIR/my-layout.json" "$CLONE_LAYOUT" || fail "could not write $CLONE_LAYOUT"
+      done="$done the spaces block of layouts/$CLONE_LAYOUT_NAME.json points at spaces again,"
+    fi
+    if [ "$need_clone" = 1 ]; then
+      CLONE_ASIDE="$HERDR_HOME/mods/.$CLONE_MOD_NAME.$$.old"
+      mv "$CLONE_DIR" "$CLONE_ASIDE" || { CLONE_ASIDE=""; fail "could not remove $CLONE_DIR"; }
+      done="$done mods/$CLONE_MOD_NAME is removed,"
+    fi
+    if [ "$need_note" = 1 ]; then
+      NOTE_CHANGED=1 NOTE_BACKUP="$WORK_DIR/AGENTS.local.md.bak"
+      replace_file "$WORK_DIR/AGENTS.local.md" "$NOTES_FILE" || fail "could not write $NOTES_FILE"
+      done="$done the agent note is removed,"
+    fi
+    echo "uninstalled:${done%,}"
+  fi
+  show_status
+  forget_changes
+}
+
 # --- main --------------------------------------------------------------------------------------
 case "$MODE" in
   install) install_space_folder ;;
+  uninstall) uninstall_space_folder ;;
 esac

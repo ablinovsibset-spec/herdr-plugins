@@ -8,6 +8,9 @@ test_install_leaves_no_temporary_file_behind() {
   run_install install # clones created, then everything written
   assert_status 0
   assert_no_leftover_temp_files
+  run_install uninstall # the clone set aside, then deleted for real
+  assert_status 0
+  assert_no_leftover_temp_files
   # Nothing hidden stays in mods/ either (Herdr scans it).
   local hidden
   hidden=$(find "$HERDR_APP_HOME/mods" "$HERDR_APP_HOME/layouts" -name '.*' -not -name '.' -not -name '..' 2>/dev/null)
