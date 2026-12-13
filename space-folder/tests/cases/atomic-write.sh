@@ -17,6 +17,25 @@ test_install_leaves_no_temporary_file_behind() {
   [ -z "$hidden" ] || fail "expected no hidden file in mods/ or layouts/, found: $hidden"
 }
 
+test_install_sheet_side_and_refresh_leave_no_temporary_file_behind() {
+  # The sheet-side world walks the same writes (the sequence edit of the layout, the clone's
+  # main.js, the overlay, the binding), and refresh moves clones through mods-old/ — none of it
+  # may leave a hidden name anywhere Herdr looks.
+  new_sheet_home
+  run_install install
+  assert_status 0
+  run_install refresh
+  assert_status 0
+  run_install uninstall
+  assert_status 0
+  assert_no_leftover_temp_files
+  local hidden
+  hidden=$(find "$HERDR_APP_HOME/mods" "$HERDR_APP_HOME/layouts" -name '.*' -not -name '.' -not -name '..' 2>/dev/null)
+  [ -z "$hidden" ] || fail "expected no hidden file in mods/ or layouts/, found: $hidden"
+  # The refresh stash is not a leftover: it lives under mods-old/, outside mods/ and layouts/.
+  stash_path my-sheet-side > /dev/null
+}
+
 test_a_failing_write_leaves_no_partial_file_and_no_temporary_file() {
   # The clone's folder takes no new file: the first helper cannot be written at all.
   new_home

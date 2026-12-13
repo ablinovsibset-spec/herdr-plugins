@@ -74,6 +74,79 @@ test_install_rolls_back_when_interrupted_while_showing_the_layout_after_a_repair
   assert_shown main
 }
 
+# --- sheet-side install ------------------------------------------------------------------------
+
+test_install_sheet_side_rolls_back_when_interrupted_right_after_the_mod_clone() {
+  new_sheet_home
+  local before
+  before=$(snapshot)
+  STUB_SIGNAL_ON=mod.clone run_install install
+  assert_interrupted "$before"
+  assert_missing "$(sheet_clone_dir)"
+  assert_missing "$(layout_file)"
+  assert_keys_unchanged
+  assert_shown main
+}
+
+test_install_sheet_side_rolls_back_when_interrupted_right_after_the_layout_clone() {
+  new_sheet_home
+  local before
+  before=$(snapshot)
+  STUB_SIGNAL_ON=layout.clone run_install install # the sheet-side clone was created earlier this run
+  assert_interrupted "$before"
+  assert_missing "$(sheet_clone_dir)"
+  assert_missing "$(layout_file)"
+  assert_keys_unchanged
+  assert_shown main # layout.clone had shown the clone: the rollback shows main again
+}
+
+# --- refresh -----------------------------------------------------------------------------------
+
+test_refresh_rolls_back_when_interrupted_while_recloning() {
+  installed_home
+  local before
+  before=$(snapshot)
+  STUB_SIGNAL_ON=mod.clone run_install refresh
+  assert_interrupted "$before"
+  assert_patched_clone # the previous clone, restored from its mods-old stash
+  assert_nothing_stashed
+  assert_shown my-layout
+}
+
+test_refresh_rolls_back_when_interrupted_at_check() {
+  installed_home
+  printf '\n// added by a Herdr update\n' >> "$HERDR_APP_HOME/mods/spaces/main.js"
+  local before
+  before=$(snapshot)
+  STUB_SIGNAL_ON=check run_install refresh
+  assert_interrupted "$before"
+  assert_patched_clone
+  assert_nothing_stashed
+}
+
+test_refresh_rolls_back_when_interrupted_at_the_final_status() {
+  installed_home
+  local before
+  before=$(snapshot)
+  STUB_SIGNAL_ON=status STUB_SIGNAL_AT=2 run_install refresh
+  assert_interrupted "$before"
+  assert_patched_clone
+  assert_nothing_stashed
+}
+
+test_refresh_sheet_side_rolls_back_when_interrupted_while_recloning() {
+  new_sheet_home
+  run_install install
+  assert_status 0
+  local before
+  before=$(snapshot)
+  STUB_SIGNAL_ON=mod.clone run_install refresh
+  assert_interrupted "$before"
+  assert_patched_sheet_clone
+  assert_nothing_stashed
+  assert_shown my-layout
+}
+
 # --- uninstall ---------------------------------------------------------------------------------
 
 test_uninstall_rolls_back_when_interrupted_at_the_final_status() {
