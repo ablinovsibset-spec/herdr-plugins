@@ -38,6 +38,10 @@ Create a GitHub issue.
 
 Read it as in **Read an issue** above.
 
+## Research notes
+
+Facts found for a spec outlive the session that found them. Publish them as a comment on the spec issue (`gh issue comment <spec> --body-file notes.md`) and name the comment in the spec's **Further Notes**, with the instruction not to explore again: a later session reads the spec together with its comments. Keep the notes under 40 KB — every implementer reads them in full, and GitHub caps a comment at 65,536 characters. The repository is public: nothing published here carries an absolute local path (write `~` for the home directory) or anything private. Notes kept on disk are only a cache; temporary directories get cleaned.
+
 ## Wayfinding operations
 
 Used by `/wayfinder`. The **map** is a single issue with **child** issues as tickets.
