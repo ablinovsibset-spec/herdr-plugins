@@ -15,12 +15,12 @@ test_refresh_with_nothing_installed_fails() {
 
 test_refresh_refuses_when_a_stock_anchor_is_missing_before_moving_anything() {
   installed_home
-  corrupt_stock label remove # a Herdr update moved the anchor
+  corrupt_stock where remove # a Herdr update moved the anchor
   local before
   before=$(snapshot)
   run_install refresh
   assert_nonzero
-  assert_out "$HERDR_APP_HOME/mods/workspace-status/main.js"
+  assert_out "$HERDR_APP_HOME/mods/sheet-pane/main.js"
   assert_out "anchor not found"
   [ "$(snapshot)" = "$before" ] || fail "expected the working clone to be left in place"
   assert_nothing_stashed
@@ -44,7 +44,7 @@ test_refresh_restores_the_old_clone_when_the_reclone_fails() {
 
 test_refresh_restores_the_old_clone_when_the_check_fails() {
   installed_home
-  printf '\n// added by a Herdr update\n' >> "$HERDR_APP_HOME/mods/workspace-status/main.js"
+  printf '\n// added by a Herdr update\n' >> "$HERDR_APP_HOME/mods/sheet-pane/main.js"
   local before
   before=$(snapshot)
   STUB_FAIL_CHECK=1 run_install refresh

@@ -7,24 +7,24 @@
 id = "branch-switch"
 name = "branch-switch"
 version = "0.1.0"
-description = "Click the branch name in the Herdr desktop status bar to switch branches from a popup list: a clone of the stock workspace-status mod, the branches mod and a cmd-shift-g binding, installed, refreshed and uninstalled by install.sh."
+description = "Click the branch name in a Herdr desktop pane header to switch branches from a popup list: a clone of the stock sheet-pane mod, the branches mod and a cmd-shift-g binding, installed, refreshed and uninstalled by install.sh. Needs Herdr desktop 0.1.20 or newer."
 min_herdr_version = "0.9.0"
 platforms = ["macos", "linux"]
 
 [[actions]]
 id = "install"
 title = "Branch switch: install"
-description = "Clone the stock workspace-status mod and main layout through Herdr, make the status bar's branch label open the branches popup, put the branches mod next to it, bind cmd-shift-g when it is free, show the cloned layout. Idempotent."
+description = "Clone the stock sheet-pane mod and main layout through Herdr, make the pane header's branch name open the branches popup, put the branches mod next to it, bind cmd-shift-g when it is free, show the cloned layout. Idempotent; retires the status-bar clone of earlier versions."
 command = ["bash", "install.sh", "install"]
 
 [[actions]]
 id = "refresh"
 title = "Branch switch: refresh"
-description = "After a Herdr or plugin update: re-create the status-bar clone from the current stock mod and re-apply the patch, replace the branches mod with the plugin's copy; tells when the layout clone is stale."
+description = "After a Herdr or plugin update: re-create the pane-header clone from the current stock mod and re-apply the patch, replace the branches mod with the plugin's copy; tells when the layout clone is stale."
 command = ["bash", "install.sh", "refresh"]
 
 [[actions]]
 id = "uninstall"
 title = "Branch switch: uninstall"
-description = "Return the status bar of my-layout to the stock mod, remove cmd-shift-g when it opens branches, delete both mod folders and the agent note. my-layout and my-files (files-drag) stay."
+description = "Return the pane headers of my-layout to the stock mod, remove cmd-shift-g when it opens branches, delete both mod folders and the agent note. my-layout and the blocks of files-drag and space-folder stay."
 command = ["bash", "install.sh", "uninstall"]

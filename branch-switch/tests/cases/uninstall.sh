@@ -11,7 +11,7 @@ uninstall_home() {
   stub_log_clear
 }
 
-test_uninstall_returns_the_status_bar_the_hotkey_the_folders_and_the_note() {
+test_uninstall_returns_the_pane_header_the_hotkey_the_folders_and_the_note() {
   uninstall_home
   local files_drag_block files_drag_mod
   files_drag_block=$(files_drag_note_text)
@@ -20,18 +20,18 @@ test_uninstall_returns_the_status_bar_the_hotkey_the_folders_and_the_note() {
   assert_status 0
   assert_stdout "uninstalled"
 
-  # The status block of my-layout points at the stock mod again; the Files block still at my-files.
-  assert_line_count "$(layout_file)" '"mod": "workspace-status"' 1
-  assert_line_count "$(layout_file)" '"mod": "my-workspace-status"' 0
+  # The pane-header block of my-layout points at the stock mod again; the Files block still at my-files.
+  assert_line_count "$(layout_file)" '"mod": "sheet-pane"' 1
+  assert_line_count "$(layout_file)" '"mod": "my-sheet-pane"' 0
   assert_line_count "$(layout_file)" '"mod": "my-files"' 1
-  assert_line_count "$(layout_file)" '"id": "status"' 1
+  assert_line_count "$(layout_file)" '"header": {' 1
   # The hotkey is gone and the file is as it was before the install, comma included.
   assert_keys_unchanged
   assert_missing "$HERDR_APP_HOME/keys.json.error"
   # Both mod folders are gone; the stock mod stays.
   assert_missing "$(clone_dir)"
   assert_missing "$(branches_dir)"
-  assert_exists "$HERDR_APP_HOME/mods/workspace-status/main.js"
+  assert_exists "$HERDR_APP_HOME/mods/sheet-pane/main.js"
   # The plugin's block is gone from the notes; the files-drag block is as it was.
   assert_no_note
   [ "$(cat "$(notes_file)")" = "$files_drag_block" ] || fail "expected the files-drag note to be kept as it was"
@@ -94,9 +94,9 @@ test_uninstall_keeps_a_hotkey_rewritten_by_hand_to_another_action() {
   assert_out "cmd-shift-g is bound to app.settings, not to branches: left alone"
 }
 
-test_uninstall_leaves_a_layout_whose_status_block_was_changed_by_hand() {
+test_uninstall_leaves_a_layout_whose_pane_header_block_was_changed_by_hand() {
   installed_home
-  sed 's/"mod": "my-workspace-status"/"mod": "my-status-tweak"/' "$(layout_file)" > "$TEST_ROOT/layout.json" && mv "$TEST_ROOT/layout.json" "$(layout_file)"
+  sed 's/"mod": "my-sheet-pane"/"mod": "my-header-tweak"/' "$(layout_file)" > "$TEST_ROOT/layout.json" && mv "$TEST_ROOT/layout.json" "$(layout_file)"
   local before
   before=$(cksum "$(layout_file)")
   run_install uninstall

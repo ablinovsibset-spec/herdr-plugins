@@ -1,9 +1,8 @@
-// The git reads the status-bar branch label and the branches popup make, in one place: both
-// views resolve the repository and read HEAD through this module, so the label and the list can
-// never show two different repositories. It lives once next to logic.js; the installer copies it
-// into both mod folders, so each view imports it as "./repo.js". What is pure (the argument
-// lists, the parsers) is logic.js's; this file only runs the commands and hands git's output to
-// them.
+// The git reads the pane header and the branches popup make, in one place: both views resolve the
+// repository and read HEAD through this module, so a header and the list opened from it can never
+// show two different repositories. It lives once next to logic.js; the installer copies it into
+// both mod folders, so each view imports it as "./repo.js". What is pure (the argument lists,
+// the parsers) is logic.js's; this file only runs the commands and hands git's output to them.
 
 import { exec } from "herdr";
 import {
@@ -43,7 +42,7 @@ async function both(a, b) {
  * Rejects when git could not run at all (not installed, no such folder, a timeout) or refused for
  * another reason (a repository it will not read); the message is git's stderr.
  *
- * @param {string} cwd   a folder: place(space, panes())
+ * @param {string} cwd   a folder: a pane's cwd, or place(space, panes())
  * @returns {Promise<{ top: string, common: string }|null>}
  * @example
  * const repo = await resolveRepo(cwd);
@@ -109,9 +108,9 @@ export async function readBranches(top) {
  * tags, credential prompts refused instead of waited for). The refusal comes back as the result,
  * not as a rejection — git's own stderr is what the fetch button's toast says — and only a fetch
  * that could not run at all (git missing, the folder gone, a timeout) rejects. A repository
- * without remotes fetches nothing and succeeds. Nothing here touches the worktree; new refs wake
- * the label's watch on the git folder, so the label re-reads on its own when a fetch brought
- * something.
+ * without remotes fetches nothing and succeeds. Nothing here touches the worktree; the popup
+ * re-reads its list after a fetch, and new refs wake the pane headers' watches on the git folder,
+ * so their markers follow on their own.
  *
  * @param {string} top   the repository's worktree root (resolveRepo)
  * @returns {Promise<{ code: number, stdout: string, stderr: string }>}  an ExecResult

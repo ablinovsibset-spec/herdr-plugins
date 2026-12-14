@@ -1,4 +1,4 @@
-// parseHead, parseAheadBehind, parseChangedCount: the status-bar branch label's git output.
+// parseHead, parseAheadBehind, parseChangedCount: the pane header's git output.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { parseHead, parseAheadBehind, parseChangedCount } from "../../mods/branches/logic.js";
@@ -16,7 +16,7 @@ describe("parseHead", () => {
     assert.deepEqual(parseHead({ symbolicRef: "", revParse: "e147257\n" }), { detached: true, short: "e147257" });
   });
 
-  test("not a git repository (both print nothing): null, the label hides", () => {
+  test("not a git repository (both print nothing): null, the header stays stock", () => {
     assert.equal(parseHead({ symbolicRef: "", revParse: "" }), null);
     assert.equal(parseHead({}), null);
     assert.equal(parseHead({ symbolicRef: null, revParse: undefined }), null);

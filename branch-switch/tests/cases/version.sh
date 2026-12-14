@@ -1,21 +1,21 @@
 # Tests of the layout clone version check: Herdr records the version a clone was made from; when Herdr
 # has been updated since, the script points the user at re-cloning the layout (in install and refresh).
 
-# versioned_home: a fresh install records the stub's default version 0.1.18 in the layout clone.
+# versioned_home: a fresh install records the stub's default version 0.1.21 in the layout clone.
 versioned_home() {
   new_home
   run_install install
   assert_status 0
-  grep -qF '"version": "0.1.18"' "$(layout_file)" || fail "expected the layout clone to record version 0.1.18"
+  grep -qF '"version": "0.1.21"' "$(layout_file)" || fail "expected the layout clone to record version 0.1.21"
 }
 
 assert_stale_clone_reported() {
   local mode="$1" layout_before
   layout_before=$(cksum "$(layout_file)")
-  STUB_HERDR_VERSION=0.1.19 run_install "$mode"
+  STUB_HERDR_VERSION=0.1.22 run_install "$mode"
   assert_status 0
-  assert_out "0.1.19"
-  assert_out "0.1.18"
+  assert_out "0.1.22"
+  assert_out "0.1.21"
   assert_out "my-layout.json"
   assert_out "layout.clone"
   assert_out "bash \"$PLUGIN_DIR/install.sh\" install" # the re-clone instruction names the script by its own location
@@ -25,7 +25,7 @@ assert_stale_clone_reported() {
 }
 
 assert_current_clone_silent() {
-  STUB_HERDR_VERSION=0.1.18 run_install "$1"
+  STUB_HERDR_VERSION=0.1.21 run_install "$1"
   assert_status 0
   assert_no_out "cloned from"
   assert_no_out "skipped"
@@ -50,10 +50,10 @@ test_version_check_reads_a_single_line_layout_clone() {
   versioned_home
   # Herdr may write the clone as one line of JSON.
   tr -d '\n' < "$(layout_file)" > "$TEST_ROOT/flat.json" && mv "$TEST_ROOT/flat.json" "$(layout_file)"
-  STUB_HERDR_VERSION=0.1.19 run_install install
+  STUB_HERDR_VERSION=0.1.22 run_install install
   assert_status 0
-  assert_out "cloned from Herdr 0.1.18"
-  assert_out "Herdr 0.1.19 is running"
+  assert_out "cloned from Herdr 0.1.21"
+  assert_out "Herdr 0.1.22 is running"
 }
 
 test_version_check_ignores_another_version_key_before_cloned_from_on_one_line() {
@@ -63,17 +63,17 @@ test_version_check_ignores_another_version_key_before_cloned_from_on_one_line() 
     | sed 's/"cloned_from"/"schema": {"version": "2"}, "cloned_from"/' > "$TEST_ROOT/flat.json" \
     && mv "$TEST_ROOT/flat.json" "$(layout_file)"
   assert_line_count "$(layout_file)" '"version": "2"' 1
-  assert_line_count "$(layout_file)" '"version": "0.1.18"' 1
-  STUB_HERDR_VERSION=0.1.19 run_install install
+  assert_line_count "$(layout_file)" '"version": "0.1.21"' 1
+  STUB_HERDR_VERSION=0.1.22 run_install install
   assert_status 0
-  assert_out "cloned from Herdr 0.1.18"
+  assert_out "cloned from Herdr 0.1.21"
   assert_no_out "Herdr 2"
 }
 
 test_version_check_skips_when_the_recorded_version_is_unreadable() {
   versioned_home
   grep -vF 'cloned_from' "$(layout_file)" > "$TEST_ROOT/noversion.json" && mv "$TEST_ROOT/noversion.json" "$(layout_file)"
-  STUB_HERDR_VERSION=0.1.19 run_install install
+  STUB_HERDR_VERSION=0.1.22 run_install install
   assert_status 0
   assert_out "skipped"
   assert_no_out "cloned from"

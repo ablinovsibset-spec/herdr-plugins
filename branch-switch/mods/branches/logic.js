@@ -1,9 +1,9 @@
-// Pure branch logic for the `branches` mod and the status-bar branch label: git argument
+// Pure branch logic for the `branches` popup and the pane header's branch name: git argument
 // lists, parsers for git output, the order, filter and height of the branch list, the arguments
-// of a `git switch`, the status-bar markers, where a space is (the repository both views show)
-// and where the label opens the popup. No imports, no I/O, no DOM: everything
-// here is a function of its input, so it runs unchanged in Herdr's QuickJS mod runtime and under
-// `node --test` (tests/logic/*.test.mjs).
+// of a `git switch`, the header's markers, which repository the popup lists (the pane it was
+// opened for, the focused pane, the active space) and where the header opens the popup. No
+// imports, no I/O, no DOM: everything here is a function of its input, so it runs unchanged in
+// Herdr's QuickJS mod runtime and under `node --test` (tests/logic/*.test.mjs).
 
 // Git argument lists. The caller runs them (`exec("git", ARGS, { cwd })`) and hands the stdout
 // to the parsers below, so a command and its parser cannot drift apart.
@@ -39,14 +39,14 @@ export const REV_LIST_COUNT_ARGS = Object.freeze(["rev-list", "--left-right", "-
 
 /**
  * `git status --porcelain`: one line per uncommitted change (staged, unstaged, untracked).
- * For a label that cannot read the shared repository scan of the Files/Changes panels.
+ * For the pane header, which cannot read the shared repository scan of the Files/Changes panels.
  * The flags before the subcommand matter: a plain `git status` rewrites `.git/index`, which
  * would re-trigger the folder watch on `.git` and loop; this leaves `.git` untouched.
  */
 export const STATUS_PORCELAIN_ARGS = Object.freeze(["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"]);
 
 /**
- * `git -c credential.interactive=false fetch --all --prune --no-tags`, for the label's fetch
+ * `git -c credential.interactive=false fetch --all --prune --no-tags`, for the popup's fetch
  * button. Every remote at once — the list shows more than origin; `--prune` drops branches
  * deleted on the remote, so the list says what exists; `--no-tags` spares the download of tags
  * the list never reads. `credential.interactive=false` turns a credential prompt (a private
@@ -58,14 +58,14 @@ export const FETCH_ARGS = Object.freeze(["-c", "credential.interactive=false", "
 
 /**
  * How long a fetch may take: a first fetch of a large remote outruns exec's 30 s default.
- * Explicit on every fetch, within the 10 min cap; the label's spinner runs meanwhile.
+ * Explicit on every fetch, within the 10 min cap; the button's spinner runs meanwhile.
  */
 export const FETCH_TIMEOUT_MS = 60000;
 
-// What the status-bar label and the branches popup must agree on. The popup's view and the label
-// both import these, so they cannot drift; mod.json declares the same size for `mod.open`.
+// What the pane header and the branches popup must agree on. The popup's view and the header's
+// helper both import these, so they cannot drift; mod.json declares the same size for `mod.open`.
 
-/** The branches popup's size in px, as the label's `openOverlay` and mod.json's `overlay` give it. */
+/** The branches popup's size in px, as the header's `openOverlay` and mod.json's `overlay` give it. */
 export const POPUP = Object.freeze({ width: 360, height: 320 });
 
 /**
@@ -75,21 +75,19 @@ export const POPUP = Object.freeze({ width: 360, height: 320 });
 export const SWITCH_TIMEOUT_MS = 120000;
 
 /**
- * The shared-state key the popup writes after its own switch (a timestamp), so the label re-reads
- * at once instead of waiting for the `.git` watch or the fallback poll. Shared state is persisted,
- * so it holds a number, never data.
+ * The shared-state key the popup writes after its own switch (a timestamp), so every pane header
+ * re-reads at once instead of waiting for the `.git` watch or the fallback poll. Shared state is
+ * persisted, so it holds a number, never data.
  */
 export const CHANGED_KEY = "branch-switch.changed";
 
-// Where a space is
+// Which repository the popup lists
 
 /**
  * Where a space is now: the live folder of its first terminal that has one; undefined when no
- * terminal of the space has one. This is the repository both views show, so the branch label and
- * the branches popup can never show two different repositories. Not `space.folder`: the folder
- * the space was made in is not where a terminal is now, and until a terminal with a folder
- * exists there is nothing to ask git about — the label hides and the popup reports no
- * repository, as the stock label shows nothing when there is no branch.
+ * terminal of the space has one. The popup's last resort when nobody named a pane and no pane has
+ * the keyboard (popupTarget). Not `space.folder`: the folder the space was made in is not where a
+ * terminal is now, and until a terminal with a folder exists there is nothing to ask git about.
  *
  * `ps` is `panes()`, read once by the caller (each read copies every pane). A pane without a
  * folder (a mod pane) is skipped; only panes in the space's own tabs count.
@@ -104,6 +102,35 @@ export function place(space, ps) {
   if (!space) return undefined;
   const tabs = new Set((space.tabs ?? []).map((c) => c.id));
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd;
+}
+
+/**
+ * Which repository the popup lists, as `{ cwd, how, machine }`: the pane it was opened for (the
+ * header passes its pane), else the pane that has the keyboard, else the active space's first
+ * terminal (place). `how` says which: "pane", "focused" or "space". `machine` is the machine of
+ * the space the chosen pane or the space itself lives on (null: this computer), for the popup to
+ * say it does not switch there. null when there is nothing to ask git about.
+ *
+ * A named pane that is gone or has no folder (a mod pane) is skipped like any other pane without
+ * one, and the next rule applies.
+ *
+ * @param {{ pane?: string|null, ps?: object[], ss?: object[] }} [options]   pane: props().pane;
+ *   ps: panes(); ss: spaces()
+ * @returns {{ cwd: string, how: "pane"|"focused"|"space", machine: string|null }|null}
+ * @example
+ * const target = popupTarget({ pane: props().pane, ps: panes(), ss: spaces() });
+ * if (target?.machine) unsupported();
+ */
+export function popupTarget({ pane, ps = [], ss = [] } = {}) {
+  const named = pane ? ps.find((p) => p.pane === pane) : undefined;
+  const chosen = (named?.cwd && named) || ps.find((p) => p.focused && p.cwd);
+  if (chosen) {
+    const owner = ss.find((s) => (s.tabs ?? []).some((tab) => tab.id === chosen.tab));
+    return { cwd: chosen.cwd, how: chosen === named ? "pane" : "focused", machine: owner?.machine ?? null };
+  }
+  const active = ss.find((s) => s.active);
+  const cwd = place(active, ps);
+  return cwd ? { cwd, how: "space", machine: active?.machine ?? null } : null;
 }
 
 // Parsing git output
@@ -205,7 +232,7 @@ export function parseBranches(output) {
 /**
  * Where HEAD is, from the stdout of `git SYMBOLIC_REF_ARGS` and `git REV_PARSE_SHORT_ARGS`:
  * `{ name }` on a branch, `{ detached: true, short }` on a detached HEAD (the abbreviated SHA),
- * or null when neither said anything (not a git repository: the label hides). The exit codes
+ * or null when neither said anything (not a git repository: the header stays stock). The exit codes
  * need not be looked at.
  *
  * @param {{ symbolicRef: string, revParse: string }} output  the two stdouts
@@ -469,48 +496,60 @@ export function rowMarker(row) {
   return row.kind === "local" ? syncMarker(row) : "";
 }
 
-// Where the label opens the popup
+// Where the pane header opens the popup
 
-/** Between the popup's bottom edge and the bar under it, so the label stays visible. */
-const POPUP_GAP = 6;
+/** Between the popup and the header it hangs from, so the header stays readable. */
+export const POPUP_GAP = 6;
 
 /**
- * The top-left corner for `openOverlay({ at })` of a popup `height` px tall whose bottom edge
- * sits `gap` px above `point` (the label's top edge, in window pixels): `{ x: point.x, y }`, never
- * above the window's top nor left of its edge. The status bar is at the window's bottom and
- * whether Herdr clamps overlays is undocumented, so the popup is placed above the bar instead of
- * at the pointer, where a 320 px popup would hang off the window.
+ * The top-left corner for `openOverlay({ at })` of the popup (`width` × `height` px) hanging from
+ * the box of the branch name in a pane header, in window pixels. A header at the top of its pane
+ * opens the popup below itself, over the terminal, where the room is (above it is only the tab
+ * row); one at the bottom opens it above itself. When the popup would not fit on that side of
+ * the window it opens on the other; when it fits nowhere it is clamped to the window's top. The
+ * left edge is the box's, kept far enough from the window's right edge for the whole popup;
+ * never left of the window. Without a `viewport` (its size unknown) nothing is clamped but the
+ * top and left edges, and whether Herdr clamps overlays itself is left to it.
  *
- * @param {{ x: number, y: number }} point   labelAnchor(e), window pixels
- * @param {number} height                    the popup's height (POPUP.height)
- * @param {number} [gap=6]
+ * @param {{ x: number, y: number, width?: number, height?: number }} box   eventBox(e): the
+ *   branch name's own box in the window
+ * @param {{ width?: number, height?: number, gap?: number, viewport?: { width: number, height: number }|null, headerAt?: "top"|"bottom" }} [options]
+ *   viewport: the drawable area (globalThis.window.viewport_size()); headerAt: the pane frame's
+ *   `header.position`, "top" by default
  * @returns {{ x: number, y: number }}
  * @example
- * openOverlay({ mod: "branches", kind: "popup", at: abovePoint(labelAnchor(e), POPUP.height), width: POPUP.width, height: POPUP.height });
+ * openOverlay({ mod: "branches", kind: "popup", at: popupAnchor(eventBox(e), { viewport, headerAt }), width: POPUP.width, height: POPUP.height });
  */
-export function abovePoint(point, height, gap = POPUP_GAP) {
-  return {
-    x: Math.max(0, Math.round(point.x)),
-    y: Math.max(0, Math.round(point.y - height - gap)),
-  };
+export function popupAnchor(box, { width = POPUP.width, height = POPUP.height, gap = POPUP_GAP, viewport = null, headerAt = "top" } = {}) {
+  const room = viewport?.width;
+  const x = room ? Math.min(Math.max(0, Math.round(box.x)), Math.max(0, Math.round(room - width))) : Math.max(0, Math.round(box.x));
+  const below = box.y + (box.height ?? 0) + gap;
+  const above = box.y - height - gap;
+  const fitsBelow = !viewport || below + height <= viewport.height;
+  const fitsAbove = !viewport || above >= 0;
+  let y;
+  if (headerAt === "bottom") y = fitsAbove ? Math.max(0, above) : below;
+  else y = fitsBelow ? below : Math.max(0, above);
+  return { x, y: Math.round(y) };
 }
 
 /**
- * Where in the window the branch label is, from the mouse event that pressed it: the label's own
- * box (`e.bounds`, its top-left corner) when it has been painted, else the pointer's window
- * position (`e.position`); null when the event tells neither, and the view falls back to
- * `at: "pointer"`. Event positions and `at` are the same window pixels (the win98 menu passes
- * `e.bounds` straight into `at`).
+ * Where in the window the clicked element is, from the mouse event that pressed it: its own box
+ * (`e.bounds`: top-left corner, width and height) when it has been painted; a zero-size box at
+ * the pointer's window position (`e.position`) otherwise; null when the event tells neither, and
+ * the view opens the popup at the pointer instead. Event positions and `at` are the same window
+ * pixels (the win98 menu passes `e.bounds` straight into `at`).
  *
- * @param {{ position?: { x: number, y: number }, bounds?: { x: number, y: number } }|null|undefined} e   a MouseButtonEvent
- * @returns {{ x: number, y: number }|null}
+ * @param {{ position?: { x: number, y: number }, bounds?: { x: number, y: number, width?: number, height?: number } }|null|undefined} e   a MouseButtonEvent
+ * @returns {{ x: number, y: number, width: number, height: number }|null}
  * @example
- * const at = labelAnchor(e);
- * openOverlay({ mod: "branches", kind: "popup", at: at ? abovePoint(at, POPUP.height) : "pointer", width: POPUP.width, height: POPUP.height });
+ * const box = eventBox(e);
+ * openOverlay({ mod: "branches", kind: "popup", at: box ? popupAnchor(box, { viewport }) : "pointer", width: POPUP.width, height: POPUP.height });
  */
-export function labelAnchor(e) {
-  const box = e?.bounds ?? e?.position;
-  return box ? { x: box.x, y: box.y } : null;
+export function eventBox(e) {
+  const b = e?.bounds ?? e?.position ?? null;
+  if (!b) return null;
+  return { x: b.x, y: b.y, width: b.width ?? 0, height: b.height ?? 0 };
 }
 
 // Failures
