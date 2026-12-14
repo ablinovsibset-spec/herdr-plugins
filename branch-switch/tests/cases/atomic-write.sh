@@ -29,9 +29,9 @@ test_a_failing_write_leaves_no_partial_file_and_no_temporary_file() {
   before=$(snapshot)
   run_install install
   assert_nonzero
-  assert_out "could not write $(clone_dir)/branch-label.js"
+  assert_out "could not write $(clone_dir)/pane-branch.js"
   [ "$(snapshot)" = "$before" ] || fail "expected the home to be exactly as before the run"
-  assert_same_file "$(clone_dir)/main.js" "$FIXTURES/workspace-status-main.js"
+  assert_same_file "$(clone_dir)/main.js" "$FIXTURES/sheet-pane-main.js"
   chmod 755 "$(clone_dir)"
   assert_no_leftover_temp_files
   assert_missing "$(layout_file)"
@@ -45,7 +45,7 @@ test_rollback_leaves_no_temporary_file_behind() {
   STUB_FAIL_CHECK=1 run_install install # everything patched in place, then undone from the backups
   assert_nonzero
   assert_no_leftover_temp_files
-  assert_same_file "$(clone_dir)/main.js" "$FIXTURES/workspace-status-main.js"
+  assert_same_file "$(clone_dir)/main.js" "$FIXTURES/sheet-pane-main.js"
   assert_keys_unchanged
 }
 

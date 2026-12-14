@@ -32,7 +32,7 @@ describe("git argument lists", () => {
     ]);
   });
 
-  test("the status-bar label's commands", () => {
+  test("the pane header's commands", () => {
     assert.deepEqual(SYMBOLIC_REF_ARGS, ["symbolic-ref", "-q", "HEAD"]);
     assert.deepEqual(REV_PARSE_SHORT_ARGS, ["rev-parse", "--short", "HEAD"]);
     assert.deepEqual(REV_LIST_COUNT_ARGS, ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]);
@@ -45,7 +45,7 @@ describe("git argument lists", () => {
   test("FETCH_ARGS: every remote, pruned, without tags, credential prompts refused instead of waited for", () => {
     // The config flag before the subcommand, as STATUS_PORCELAIN_ARGS puts it; exec has no
     // environment for GIT_TERMINAL_PROMPT, so -c carries the refusal. A repository without
-    // remotes exits 0: the quiet no-op the label's button relies on.
+    // remotes exits 0: the quiet no-op the popup's fetch button relies on.
     assert.deepEqual(FETCH_ARGS, ["-c", "credential.interactive=false", "fetch", "--all", "--prune", "--no-tags"]);
   });
 

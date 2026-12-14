@@ -1,7 +1,7 @@
 # Tests of homes that are only half installed: a clone exists but is not patched, a helper or a mod
 # folder is missing, the layout still points at the stock mod. Only what is missing is done.
 
-test_install_patches_an_existing_unpatched_status_bar_clone_in_place() {
+test_install_patches_an_existing_unpatched_pane_header_clone_in_place() {
   new_home
   hand_clone_mod
   cp "$(clone_dir)/mod.json" "$TEST_ROOT/mod.json.before"
@@ -35,7 +35,7 @@ test_install_restores_a_missing_helper_of_the_clone() {
   new_home
   run_install install
   assert_status 0
-  rm "$(clone_dir)/branch-label.js"
+  rm "$(clone_dir)/pane-branch.js"
   local layout_before
   layout_before=$(cksum "$(layout_file)")
   run_install install
@@ -65,7 +65,7 @@ test_install_restores_a_missing_branches_mod() {
   run_install install
   assert_status 0
   assert_branches_mod
-  [ "$(cksum "$(clone_dir)/main.js")" = "$clone_before" ] || fail "expected the finished status-bar clone to be left alone"
+  [ "$(cksum "$(clone_dir)/main.js")" = "$clone_before" ] || fail "expected the finished pane-header clone to be left alone"
 }
 
 test_install_replaces_a_changed_branches_mod_and_keeps_what_herdr_wrote_in_it() {
@@ -82,12 +82,12 @@ test_install_replaces_a_changed_branches_mod_and_keeps_what_herdr_wrote_in_it() 
   assert_no_leftover_temp_files
 }
 
-test_install_repairs_a_status_block_pointing_at_the_stock_mod() {
+test_install_repairs_a_pane_header_pointing_at_the_stock_mod() {
   new_home
   with_files_drag_layout
   run_install install
   assert_status 0
-  sed 's/"mod": "my-workspace-status"/"mod": "workspace-status"/' "$(layout_file)" > "$TEST_ROOT/layout.json" && mv "$TEST_ROOT/layout.json" "$(layout_file)"
+  sed 's/"mod": "my-sheet-pane"/"mod": "sheet-pane"/' "$(layout_file)" > "$TEST_ROOT/layout.json" && mv "$TEST_ROOT/layout.json" "$(layout_file)"
   stub_show main
   run_install install
   assert_status 0
@@ -111,13 +111,13 @@ test_install_creates_a_missing_layout_clone() {
   assert_stub_calls 'do layout.clone {"name":"main","as":"my-layout"}' 1
 }
 
-test_install_refuses_a_status_bar_clone_that_is_neither_stock_nor_patched() {
-  # Somebody edited the clone's branch-label line: the script cannot tell what it is any more.
+test_install_refuses_a_pane_header_clone_that_is_neither_stock_nor_patched() {
+  # Somebody edited the clone's folder-and-branch line: the script cannot tell what it is any more.
   new_home
   hand_clone_mod
-  sed "s|^      .when(Boolean(space?.branch),.*|      .child(label(\"branch\", space.branch ?? \"?\"))|" "$(clone_dir)/main.js" > "$TEST_ROOT/clone.js" \
+  sed "s|^      .child(div().flex_1().truncate().text_color(t.dim).child(p.branch .*)|      .child(div().flex_1().child(p.branch ?? \"\"))|" "$(clone_dir)/main.js" > "$TEST_ROOT/clone.js" \
     && mv "$TEST_ROOT/clone.js" "$(clone_dir)/main.js"
-  assert_whole_line_count "$(clone_dir)/main.js" "$MOD_ANCHOR_LABEL" 0
+  assert_whole_line_count "$(clone_dir)/main.js" "$MOD_ANCHOR_WHERE" 0
   local before
   before=$(snapshot)
   run_install install
@@ -131,7 +131,7 @@ test_install_refuses_a_status_bar_clone_that_is_neither_stock_nor_patched() {
   assert_missing "$(layout_file)"
 }
 
-test_install_refuses_a_broken_status_bar_clone() {
+test_install_refuses_a_broken_pane_header_clone() {
   new_home
   mkdir -p "$(clone_dir)" # no main.js inside
   local before
@@ -156,7 +156,7 @@ test_install_restores_a_missing_hotkey_on_a_rerun() {
   run_install install
   assert_status 0
   assert_keys_binding
-  [ "$(cksum "$(clone_dir)/main.js")" = "$clone_before" ] || fail "expected the status-bar clone to be left alone"
+  [ "$(cksum "$(clone_dir)/main.js")" = "$clone_before" ] || fail "expected the pane-header clone to be left alone"
   [ "$(cksum "$(layout_file)")" = "$layout_before" ] || fail "expected the layout clone to be left alone"
   assert_no_out "already installed"
 }

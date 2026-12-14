@@ -17,7 +17,7 @@
 # Failure injection: STUB_NO_WINDOW=1, STUB_FAIL_CLONE=1|mod|layout, STUB_FAIL_CHECK=<exit> (every check)
 # or STUB_FAIL_CHECK_MOD=<name> (exit 1, only the check of mods/<name>), STUB_FAIL_SWITCH=1,
 # STUB_FAIL_STATUS=<exit> (every status) or STUB_FAIL_STATUS_AT=<n> (exit 1 at the nth status only),
-# STUB_FAIL_VERSION=1; version via STUB_HERDR_VERSION (default 0.1.18).
+# STUB_FAIL_VERSION=1; version via STUB_HERDR_VERSION (default 0.1.21).
 # STUB_KEYS_ERROR=1 → every `status` after keys.json carries the plugin's binding leaves a keys.json.error
 # next to it, as Herdr does when it rejects the file (it keeps the last good version and writes why).
 # Interrupt injection: STUB_SIGNAL_ON=<subcommand> (--version, status, check, mod.clone, layout.clone,
@@ -30,7 +30,7 @@ home="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 sock="$home/herdr-app.sock"
 state="$home/.stub-state"
 log="$home/.stub-log"
-version="${STUB_HERDR_VERSION:-0.1.18}"
+version="${STUB_HERDR_VERSION:-0.1.21}"
 
 printf '%s\n' "$*" >> "$log" 2>/dev/null
 
@@ -137,8 +137,8 @@ case "${1:-}" in
         [ -e "$home/mods/$to" ] && refuse "cannot clone mod: $to already exists"
         case "${STUB_FAIL_CLONE:-0}" in 1 | mod) refuse "cannot clone mod: $to (stub failure)" ;; esac
         cp -R "$home/mods/$from" "$home/mods/$to" || refuse "cannot clone mod: copy failed"
-        # Herdr rewrites the clone's own mods/<name>/ asset paths to the new name (workspace-status has
-        # none of its own: its clone's main.js stays byte-identical to the stock one).
+        # Herdr rewrites the clone's own mods/<name>/ asset paths to the new name (sheet-pane has none of
+        # its own: its clone's main.js stays byte-identical to the stock one).
         for f in "$home/mods/$to"/*.js; do
           [ -e "$f" ] || continue
           sed "s|mods/$from/|mods/$to/|g" "$f" > "$f.stub-tmp" && mv "$f.stub-tmp" "$f"

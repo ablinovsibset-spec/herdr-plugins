@@ -34,14 +34,14 @@ test_install_rolls_back_when_the_layout_clone_fails_after_the_mod_clone() {
   assert_shown main
 }
 
-test_install_rolls_back_when_the_check_of_the_status_bar_clone_fails() {
+test_install_rolls_back_when_the_check_of_the_pane_header_clone_fails() {
   new_home
   local before
   before=$(snapshot)
-  STUB_FAIL_CHECK_MOD=my-workspace-status run_install install
+  STUB_FAIL_CHECK_MOD=my-sheet-pane run_install install
   assert_nonzero
   assert_out "check"
-  assert_out "mods/my-workspace-status"
+  assert_out "mods/my-sheet-pane"
   assert_rolled_back "$before"
   assert_missing "$(clone_dir)"
   assert_missing "$(branches_dir)"
@@ -111,7 +111,7 @@ test_install_rolls_back_a_repair_from_a_read_only_clone_folder() {
   assert_nonzero
   assert_out "could not write"
   assert_rolled_back "$before"
-  assert_missing "$(clone_dir)/branch-label.js"
+  assert_missing "$(clone_dir)/pane-branch.js"
   chmod 755 "$(clone_dir)"
   assert_shown main
 }

@@ -1,22 +1,22 @@
-# Tests of `install.sh install` on a stock home, and on one that files-drag already shares with it.
+# Tests of `install.sh install` on a stock home, and on one that files-drag or space-folder already share with it.
 
-test_install_from_scratch_creates_the_patched_status_bar_clone_and_the_branches_mod() {
+test_install_from_scratch_creates_the_patched_pane_header_clone_and_the_branches_mod() {
   new_home
   run_install install
   assert_status 0
 
-  # The status-bar clone: Herdr's own clone (provenance recorded, main.js byte-identical to the stock
+  # The pane-header clone: Herdr's own clone (provenance recorded, main.js byte-identical to the stock
   # one before the edit) with the plugin's edit applied, byte for byte.
   assert_patched_clone
   assert_line_count "$(clone_dir)/mod.json" '"cloned_from"' 1
-  grep -qF '"name": "workspace-status"' "$(clone_dir)/mod.json" || fail "expected the clone to record what it was cloned from"
+  grep -qF '"name": "sheet-pane"' "$(clone_dir)/mod.json" || fail "expected the clone to record what it was cloned from"
   # The helper and the shared modules the clone imports as ./name.js, as the plugin ships them.
   assert_clone_helpers
-  # The branches mod: the plugin's own four files.
+  # The branches mod: the plugin's own five files, the fetch button's icon with them.
   assert_branches_mod
 
-  # The layout clone: the status block points at the clone and keeps its id; provenance recorded; the
-  # Files block (files-drag's) is untouched.
+  # The layout clone: the pane header points at the clone; provenance recorded; the Files block
+  # (files-drag's) and the rest of the layout are untouched.
   assert_patched_layout
   assert_line_count "$(layout_file)" '"cloned_from"' 1
   assert_line_count "$(layout_file)" '"mod": "files"' 1
@@ -24,9 +24,9 @@ test_install_from_scratch_creates_the_patched_status_bar_clone_and_the_branches_
   # The stock files are byte-identical.
   assert_stock_untouched
 
-  # Herdr did the cloning: the status-bar mod first, then the layout (the clone's main.js is what gets
+  # Herdr did the cloning: the pane-header mod first, then the layout (the clone's main.js is what gets
   # patched, so it must exist before anything else).
-  assert_stub_calls 'do mod.clone {"name":"workspace-status","as":"my-workspace-status"}' 1
+  assert_stub_calls 'do mod.clone {"name":"sheet-pane","as":"my-sheet-pane"}' 1
   assert_stub_calls 'do layout.clone {"name":"main","as":"my-layout"}' 1
   local mod_line layout_line
   mod_line=$(stub_log | grep -nF 'do mod.clone' | cut -d: -f1)
@@ -50,7 +50,7 @@ test_install_checks_both_mods_shows_the_status_and_ends_on_the_cloned_layout() {
   assert_nothing_stashed
 }
 
-test_install_onto_a_files_drag_layout_edits_only_the_status_block() {
+test_install_onto_a_files_drag_layout_edits_only_the_pane_header() {
   new_home
   with_files_drag_layout
   cp "$(layout_file)" "$TEST_ROOT/layout-before.json"
@@ -61,7 +61,7 @@ test_install_onto_a_files_drag_layout_edits_only_the_status_block() {
   assert_patched_layout
   assert_line_count "$(layout_file)" '"mod": "my-files"' 1
   assert_line_count "$(layout_file)" '"mod": "files"' 0
-  # Exactly one line of the layout changed: the status block's mod.
+  # Exactly one line of the layout changed: the pane header's mod.
   local changed
   changed=$(diff "$TEST_ROOT/layout-before.json" "$(layout_file)" | grep -c '^[<>]') || true
   [ "$changed" -eq 2 ] || fail "expected exactly one changed line in the layout (one < and one >), got $changed"
@@ -112,8 +112,8 @@ test_install_ignores_what_herdr_writes_into_the_mod_folders() {
 }
 
 test_install_shows_the_layout_after_a_repair_even_when_the_user_went_back_to_main() {
-  # The user is on main, then the status-bar clone is lost. Repairing only the clone must still end
-  # with my-layout shown, otherwise the repaired label is not what Herdr displays.
+  # The user is on main, then the pane-header clone is lost. Repairing only the clone must still end
+  # with my-layout shown, otherwise the repaired branch name is not what Herdr displays.
   new_home
   run_install install
   assert_status 0
@@ -172,8 +172,8 @@ test_files_drag_installs_after_branch_switch_into_the_same_layout() {
   rc=$?
   [ "$rc" -eq 0 ] || fail "expected files-drag's install to succeed, got exit $rc: $(cat "$err")"
   assert_line_count "$(layout_file)" '"mod": "my-files"' 1
-  assert_line_count "$(layout_file)" '"mod": "my-workspace-status"' 1
-  assert_line_count "$(layout_file)" '"mod": "workspace-status"' 0
+  assert_line_count "$(layout_file)" '"mod": "my-sheet-pane"' 1
+  assert_line_count "$(layout_file)" '"mod": "sheet-pane"' 0
   assert_line_count "$(layout_file)" '"mod": "files"' 0
   assert_note_once
   assert_line_count "$(notes_file)" '<!-- files-drag start -->' 1
@@ -193,7 +193,7 @@ test_files_drag_installs_after_branch_switch_into_the_same_layout() {
   # Uninstalling this plugin leaves files-drag's edit in the shared layout.
   run_install uninstall
   assert_status 0
-  assert_line_count "$(layout_file)" '"mod": "workspace-status"' 1
+  assert_line_count "$(layout_file)" '"mod": "sheet-pane"' 1
   assert_line_count "$(layout_file)" '"mod": "my-files"' 1
   assert_exists "$HERDR_APP_HOME/mods/my-files/main.js"
 }

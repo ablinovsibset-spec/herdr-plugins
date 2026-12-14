@@ -1,7 +1,7 @@
-// place: where a space is now, the folder the branch label and the branches popup both take the
-// repository from: the cwd of the space's first shown terminal that has one — never space.folder
-// and never the focused pane's cwd — so until a terminal with a folder exists there is nothing to
-// ask git about (the label hides; the popup reports no repository), and label and list agree.
+// place: where a space is now — the cwd of the space's first shown terminal that has one, never
+// space.folder — the popup's last resort (popupTarget) when nobody named a pane and no pane has
+// the keyboard, so until a terminal with a folder exists there is nothing to ask git about (the
+// popup reports no repository).
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { place } from "../../mods/branches/logic.js";

@@ -54,14 +54,19 @@ test_note_tells_an_agent_how_to_maintain_the_setup() {
   assert_status 0
   local notes
   notes=$(notes_file)
-  grep -qF 'mods/my-workspace-status' "$notes" || fail "expected the note to name the status-bar clone"
-  grep -qF 'workspace-status' "$notes" || fail "expected the note to say what the clone was cloned from"
-  grep -qF 'branch-label.js' "$notes" || fail "expected the note to say where the edit lives"
+  grep -qF 'mods/my-sheet-pane' "$notes" || fail "expected the note to name the pane-header clone"
+  grep -qF 'stock `sheet-pane` mod' "$notes" || fail "expected the note to say what the clone was cloned from"
+  grep -qF 'pane-branch.js' "$notes" || fail "expected the note to say where the edit lives"
+  grep -qF 'readers.js' "$notes" || fail "expected the note to name the shared git reader"
+  grep -qF 'branch-sync.svg' "$notes" || fail "expected the note to name the fetch button's icon"
+  grep -qF 'focused pane' "$notes" || fail "expected the note to say whose repository the hotkey lists"
+  grep -qF 'my-workspace-status' "$notes" || fail "expected the note to tell about the retired status-bar clone"
   grep -qF 'mods/branches' "$notes" || fail "expected the note to name the branches mod"
   grep -qF 'cmd-shift-g' "$notes" || fail "expected the note to name the hotkey"
   grep -qF 'Switch branch' "$notes" || fail "expected the note to name the palette entry"
   grep -qF 'layouts/my-layout.json' "$notes" || fail "expected the note to name the layout clone"
   grep -qF 'files-drag' "$notes" || fail "expected the note to mention the shared layout"
+  grep -qF 'space-folder' "$notes" || fail "expected the note to mention space-folder in the shared layout"
   grep -qF 'keys.json' "$notes" || fail "expected the note to name keys.json"
   grep -qF 'install.sh" refresh' "$notes" || fail "expected the note to name the refresh command"
   grep -qF 'install.sh" uninstall' "$notes" || fail "expected the note to name the uninstall command"

@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# branch-switch (a plugin of ablinovsibset-spec/herdr-plugins): click the branch name in the Herdr desktop
-# status bar to switch branches from a popup list; also by the hotkey cmd-shift-g and the palette.
+# branch-switch (a plugin of ablinovsibset-spec/herdr-plugins): click the branch name in a pane
+# header of Herdr desktop to switch branches from a popup list; also by the hotkey cmd-shift-g and
+# the palette.
 #
 # Usage: install.sh [install|refresh|uninstall]
-#   install    (default) clone the stock workspace-status mod and main layout through Herdr, patch the
-#              status-bar clone, put the plugin's branches mod next to it, bind the hotkey when it is
-#              free, show the cloned layout (idempotent)
-#   refresh    re-create the status-bar clone from the current stock mod and re-apply the patch; replace
-#              the branches mod with this plugin's copy
-#   uninstall  return the status bar to the stock mod, remove the hotkey and both mod folders
+#   install    (default) clone the stock sheet-pane mod and main layout through Herdr, patch the
+#              pane-header clone, put the plugin's branches mod next to it, bind the hotkey when it
+#              is free, show the cloned layout (idempotent); retire the status-bar clone of the
+#              plugin's earlier versions, if one is left
+#   refresh    re-create the pane-header clone from the current stock mod and re-apply the patch;
+#              replace the branches mod with this plugin's copy
+#   uninstall  return the pane headers of my-layout to the stock mod, remove the hotkey and both mod
+#              folders
 #   --help     show this help
 # Works with HERDR_APP_HOME when set, otherwise ~/.config/herdr-app. Bash 3.2 + BSD awk/grep/sed only.
 
@@ -17,9 +20,9 @@ set -u
 # --- Rollback state ----------------------------------------------------------------------------
 # What this run has changed in the Herdr home so far. Set right BEFORE each change, so a failure in
 # the middle of a change still restores a sane state. Herdr keeps working on the last working version.
-CREATED_CLONE=0      # this run cloned mods/my-workspace-status
+CREATED_CLONE=0      # this run cloned mods/my-sheet-pane
 CREATED_LAYOUT=0     # this run cloned layouts/my-layout.json
-STASHED_CLONE=""     # refresh: where the previous status-bar clone was moved to
+STASHED_CLONE=""     # refresh: where the previous pane-header clone was moved to
 PATCHED_CLONE=0      # this run replaced the clone's main.js (backup: $WORK_DIR/clone-main.js.bak)
 HELPERS_BEFORE=""    # this run wrote the clone's helper files: "name=present|absent ..." for each
 PATCHED_LAYOUT=0     # this run replaced layouts/my-layout.json (backup: $WORK_DIR/my-layout.json.bak)
@@ -28,9 +31,14 @@ CREATED_BRANCHES=0   # this run put mods/branches where there was none
 PATCHED_KEYS=0       # this run replaced keys.json (backup: $WORK_DIR/keys.json.bak)
 NOTE_CHANGED=0       # this run appended the note to AGENTS.local.md, or uninstall removed the block
 NOTE_BACKUP=""       # the notes file as it was before that ("" while NOTE_CHANGED is 1: it did not exist)
-REMOVED_LAYOUT_REF=0 # uninstall: this run returned the status block to workspace-status (backup as above)
+REMOVED_LAYOUT_REF=0 # uninstall: this run returned the header block to sheet-pane (backup as above)
 REMOVED_KEYS=0       # uninstall: this run removed the binding from keys.json (backup as above)
-CLONE_ASIDE=""       # uninstall: where mods/my-workspace-status was moved to
+CLONE_ASIDE=""       # uninstall: where mods/my-sheet-pane was moved to
+LEGACY_ASIDE=""      # where mods/my-workspace-status (the status-bar clone of versions before the
+                     # pane header) was moved to: under mods-old/ to keep (install, refresh), or a
+                     # hidden name in mods/ to delete (uninstall)
+LEGACY_LAYOUTS=""    # the layouts this run returned from my-workspace-status to workspace-status:
+                     # "name ..." (each backup: $WORK_DIR/legacy-<name>.json.bak)
 TEMP_FILE=""         # a hidden temporary file in the Herdr home on its way onto a target (replace_file)
 TEMP_DIR=""          # a hidden temporary folder in mods/ on its way onto mods/branches
 KEEP_WORK_DIR=0      # a rollback could not restore a backup: keep $WORK_DIR (and the backup) for the person
@@ -69,7 +77,7 @@ any_change() {
 rollback() {
   local item name state
   if ! any_change \
-     && [ -z "$STASHED_CLONE$BRANCHES_ASIDE$CLONE_ASIDE$TEMP_FILE$TEMP_DIR$HELPERS_BEFORE" ]; then
+     && [ -z "$STASHED_CLONE$BRANCHES_ASIDE$CLONE_ASIDE$LEGACY_ASIDE$LEGACY_LAYOUTS$TEMP_FILE$TEMP_DIR$HELPERS_BEFORE" ]; then
     return 0
   fi
   echo "rolling back: restoring $HERDR_HOME to the state before this run" >&2
@@ -90,12 +98,16 @@ rollback() {
   if [ "$REMOVED_KEYS$PATCHED_KEYS" != "00" ]; then
     restore_file "$WORK_DIR/keys.json.bak" "$KEYS_FILE"
   fi
+  if [ -n "$LEGACY_ASIDE" ]; then
+    rm -rf "$LEGACY_DIR"
+    mv "$LEGACY_ASIDE" "$LEGACY_DIR" || echo "rollback: the status-bar clone is kept at $LEGACY_ASIDE; move it back to $LEGACY_DIR" >&2
+  fi
   if [ -n "$CLONE_ASIDE" ]; then
     rm -rf "$CLONE_DIR"
-    mv "$CLONE_ASIDE" "$CLONE_DIR" || echo "rollback: the status-bar clone is kept at $CLONE_ASIDE; move it back to $CLONE_DIR" >&2
+    mv "$CLONE_ASIDE" "$CLONE_DIR" || echo "rollback: the pane-header clone is kept at $CLONE_ASIDE; move it back to $CLONE_DIR" >&2
   elif [ -n "$STASHED_CLONE" ]; then
     rm -rf "$CLONE_DIR"
-    mv "$STASHED_CLONE" "$CLONE_DIR" || echo "rollback: the previous status-bar clone is kept at $STASHED_CLONE; move it back to $CLONE_DIR" >&2
+    mv "$STASHED_CLONE" "$CLONE_DIR" || echo "rollback: the previous pane-header clone is kept at $STASHED_CLONE; move it back to $CLONE_DIR" >&2
   elif [ "$CREATED_CLONE" = 1 ]; then
     rm -rf "$CLONE_DIR"
   else
@@ -125,16 +137,25 @@ rollback() {
   elif [ "$PATCHED_LAYOUT$REMOVED_LAYOUT_REF" != "00" ]; then
     restore_file "$WORK_DIR/my-layout.json.bak" "$CLONE_LAYOUT"
   fi
+  # Last, as they went first: a layout this run edited afterwards was backed up without its
+  # status-bar block, so that backup must not be the last word on the file.
+  for name in $LEGACY_LAYOUTS; do
+    restore_file "$WORK_DIR/legacy-$name.json.bak" "$HERDR_HOME/layouts/$name.json"
+  done
   [ -z "$TEMP_FILE" ] || rm -f "$TEMP_FILE"
   return 0
 }
 
 # forget_changes: the mode worked and was verified by Herdr; from here on a failure must not undo it
-# (e.g. a note that cannot be written). What was set aside for a rollback is deleted for real now.
+# (e.g. a note that cannot be written). What was set aside for a rollback is deleted for real now,
+# except the status-bar clone that install and refresh retire: it is kept under mods-old/.
 forget_changes() {
   rm -rf "$BRANCHES_ASIDE" "$CLONE_ASIDE" 2>/dev/null
   CREATED_CLONE=0 CREATED_LAYOUT=0 STASHED_CLONE="" PATCHED_CLONE=0 HELPERS_BEFORE="" PATCHED_LAYOUT=0
   BRANCHES_ASIDE="" CREATED_BRANCHES=0 PATCHED_KEYS=0 REMOVED_LAYOUT_REF=0 REMOVED_KEYS=0 CLONE_ASIDE=""
+  # The retired status-bar clone stays under mods-old/ (install, refresh); elsewhere it is deleted.
+  case "$LEGACY_ASIDE" in "$OLD_MODS_DIR"/*) ;; *) rm -rf "$LEGACY_ASIDE" 2>/dev/null ;; esac
+  LEGACY_ASIDE="" LEGACY_LAYOUTS=""
   TEMP_FILE="" TEMP_DIR="" SHOWN_CHANGED=0
 }
 
@@ -153,18 +174,20 @@ case "${1:-}" in
     cat <<'EOF'
 Usage: install.sh [install|refresh|uninstall]
 
-  install    (default) Clone the stock Herdr workspace-status mod and main layout through Herdr and
-             patch the status-bar clone so the branch name opens the branches popup; put the plugin's
+  install    (default) Clone the stock Herdr sheet-pane mod and main layout through Herdr and patch
+             the pane-header clone so the branch name opens the branches popup; put the plugin's
              branches mod next to it; bind cmd-shift-g when the chord is free; show the cloned layout.
-             Re-running it changes nothing when everything is already in place.
-  refresh    After a Herdr or plugin update: re-create the status-bar clone from the current stock mod
+             The status-bar clone of the plugin's earlier versions, if left, is retired. Re-running
+             it changes nothing when everything is already in place.
+  refresh    After a Herdr or plugin update: re-create the pane-header clone from the current stock mod
              and re-apply the patch (the previous clone is kept under mods-old/); replace the branches
              mod with this plugin's copy. The layout clone is left alone.
-  uninstall  Return the status block of my-layout to the stock workspace-status mod, remove cmd-shift-g
-             when it opens branches, delete mods/my-workspace-status and mods/branches and the agent
+  uninstall  Return the pane-header block of my-layout to the stock sheet-pane mod, remove cmd-shift-g
+             when it opens branches, delete mods/my-sheet-pane and mods/branches and the agent
              note. my-layout itself and my-files (files-drag) are left alone.
 
 Home: $HERDR_APP_HOME or ~/.config/herdr-app
+Needs Herdr desktop 0.1.20 or newer (the pane header mod sheet-pane).
 Full rollback without uninstall: herdr-app do layout.switch '{"name":"main"}' (or ctrl-alt-shift-escape)
 EOF
     exit 0 ;;
@@ -195,14 +218,17 @@ case "$HERDR_HOME" in
   *) HERDR_HOME=$(cd "$HERDR_HOME" 2>/dev/null && pwd) || HERDR_HOME="$PWD/$HERDR_HOME" ;;
 esac
 
-command -v herdr-app > /dev/null 2>&1 || fail "herdr-app is not on PATH: install Herdr desktop (0.1.18 or newer) or add it to PATH"
+command -v herdr-app > /dev/null 2>&1 || fail "herdr-app is not on PATH: install Herdr desktop (0.1.20 or newer) or add it to PATH"
 [ -d "$HERDR_HOME" ] || fail "Herdr home $HERDR_HOME does not exist (HERDR_APP_HOME): start Herdr desktop once, or point HERDR_APP_HOME at its home"
 
 # --- What gets patched -------------------------------------------------------------------------
 
-STOCK_MOD_JS="$HERDR_HOME/mods/workspace-status/main.js"
+STOCK_MOD_NAME=sheet-pane
+MIN_HERDR=0.1.20 # the first Herdr desktop whose stock main layout has the pane header mod sheet-pane
+REFERENCE_HERDR=0.1.21 # the Herdr whose stock sheet-pane main.js the reference clone was made from
+STOCK_MOD_JS="$HERDR_HOME/mods/$STOCK_MOD_NAME/main.js"
 STOCK_LAYOUT="$HERDR_HOME/layouts/main.json"
-CLONE_MOD_NAME=my-workspace-status
+CLONE_MOD_NAME=my-sheet-pane
 CLONE_DIR="$HERDR_HOME/mods/$CLONE_MOD_NAME"
 CLONE_JS="$CLONE_DIR/main.js"
 BRANCHES_NAME=branches
@@ -214,43 +240,67 @@ KEYS_ERROR_FILE="$HERDR_HOME/keys.json.error"
 NOTES_FILE="$HERDR_HOME/AGENTS.local.md"
 OLD_MODS_DIR="$HERDR_HOME/mods-old"
 
-# The plugin's own files: the branches mod (copied whole), the files the status-bar clone uses
-# (the helpers it imports as ./name.js and the fetch button's icon at the clone's asset prefix).
+# What the plugin installed before the pane header (Herdr desktop < 0.1.19 had a status row): a clone
+# of the stock workspace-status mod and a layout block pointing at it. Every mode retires what is left
+# of it, so Herdr stops loading a dead mod with its timer.
+LEGACY_MOD_NAME=my-workspace-status
+LEGACY_DIR="$HERDR_HOME/mods/$LEGACY_MOD_NAME"
+# shellcheck disable=SC2089  # the quotes are data for awk's ENVIRON, never re-parsed by the shell
+export LEGACY_LAYOUT_FROM='"mod": "my-workspace-status"'
+# shellcheck disable=SC2089  # the quotes are data for awk's ENVIRON, never re-parsed by the shell
+export LEGACY_LAYOUT_TO='"mod": "workspace-status"'
+
+# The plugin's own files: the branches mod (copied whole, the fetch button's icon with it) and the
+# files the pane-header clone uses (the helpers it imports as ./name.js).
 PLUGIN_BRANCHES_DIR="$SCRIPT_DIR/mods/branches"
-PLUGIN_LABEL="$SCRIPT_DIR/mods/my-workspace-status/branch-label.js"
-PLUGIN_ICON="$SCRIPT_DIR/mods/my-workspace-status/branch-sync.svg"
+PLUGIN_HEADER="$SCRIPT_DIR/mods/my-sheet-pane"
 PLUGIN_LOGIC="$PLUGIN_BRANCHES_DIR/logic.js"
 PLUGIN_REPO="$PLUGIN_BRANCHES_DIR/repo.js"
-BRANCHES_FILES="mod.json main.js logic.js repo.js"
-CLONE_HELPERS="branch-label.js logic.js repo.js branch-sync.svg"
-REFERENCE_CLONE_JS="$SCRIPT_DIR/reference/my-workspace-status.main.js"
+BRANCHES_FILES="mod.json main.js logic.js repo.js branch-sync.svg"
+CLONE_HELPERS="pane-branch.js readers.js logic.js repo.js"
+REFERENCE_CLONE_JS="$SCRIPT_DIR/reference/my-sheet-pane.main.js"
 
-# The status-bar edit: three whole-line anchors of the stock workspace-status/main.js (l.3, l.17, l.25 on
-# 0.1.18), each occurring exactly once. The clone gains an import, an init/close pair that creates the
-# clickable label once, and the stock branch-label line swapped for the label's own elements. Everything
-# new lives in branch-label.js; matched with grep -xFc and applied with $0 == in awk, so no escaping.
-export MOD_ANCHOR_IMPORT='import { spaces, agents, theme, run, window, keys } from "herdr";'
+# plugin_helper NAME: the plugin's file the clone uses as NAME (the .js helpers it imports as ./name.js).
+plugin_helper() {
+  case "$1" in
+    logic.js) echo "$PLUGIN_LOGIC" ;;
+    repo.js) echo "$PLUGIN_REPO" ;;
+    pane-branch.js | readers.js) echo "$PLUGIN_HEADER/$1" ;;
+    *) fail "internal error: unknown helper $1" ;;
+  esac
+}
+
+# The pane-header edit: four whole-line anchors of the stock sheet-pane/main.js (l.3, l.38, l.53, l.84
+# on 0.1.21), each occurring exactly once. The clone gains an import, an init/close pair that creates
+# the helper once, a context for render (the stock header never needed one), and the stock
+# `folder · branch` line swapped for the helper's element. Everything new lives in pane-branch.js;
+# matched with grep -xFc and applied with $0 == in awk, so no escaping.
+export MOD_ANCHOR_IMPORT='import { panes, props, run, theme, home } from "herdr";'
+export MOD_ANCHOR_INIT='  init() { this.hovered = false; }'
 export MOD_ANCHOR_RENDER='  render() {'
-export MOD_ANCHOR_LABEL='      .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))'
-export MOD_INSERT_IMPORT='import { BranchLabel } from "./branch-label.js";'
+export MOD_ANCHOR_WHERE='      .child(div().flex_1().truncate().text_color(t.dim).child(p.branch ? `${folder(p.cwd)} · ${p.branch}` : folder(p.cwd)))'
+export MOD_INSERT_IMPORT='import { PaneBranch } from "./pane-branch.js";'
 export MOD_INSERT_INIT='  init(_props, cx) {
-    this.branchLabel = new BranchLabel(cx);
+    this.hovered = false;
+    this.branch = new PaneBranch(cx);
   }
 
   close(cx) {
-    this.branchLabel?.stop();
+    this.branch?.stop();
   }
 
 '
-export MOD_CREATE_LINE='    this.branchLabel = new BranchLabel(cx);'
-export MOD_STOP_LINE='    this.branchLabel?.stop();'
-export MOD_REPLACEMENT_LABEL='      .children(this.branchLabel.render(space, label, t))'
-# The status block of the stock main layout (and of a clone of it) keeps its id ("status") and only
-# points at the mod clone. Herdr re-serialises cloned layouts, so never anchor on more than this line.
+export MOD_CREATE_LINE='    this.branch = new PaneBranch(cx);'
+export MOD_STOP_LINE='    this.branch?.stop();'
+export MOD_REPLACEMENT_RENDER='  render(cx) {'
+export MOD_REPLACEMENT_WHERE='      .child(this.branch.where(p, t, cx))'
+# The pane header of the stock main layout (and of a clone of it) is the one "mod" line of
+# content.pane.header; it only points at the mod clone. Herdr re-serialises cloned layouts, so never
+# anchor on more than this line.
 # shellcheck disable=SC2089  # the quotes are data for awk's ENVIRON, never re-parsed by the shell
-export LAYOUT_ANCHOR='"mod": "workspace-status"'
+export LAYOUT_ANCHOR='"mod": "sheet-pane"'
 # shellcheck disable=SC2089  # the quotes are data for awk's ENVIRON, never re-parsed by the shell
-export LAYOUT_REPLACEMENT='"mod": "my-workspace-status"'
+export LAYOUT_REPLACEMENT='"mod": "my-sheet-pane"'
 # The direction of the layout edit: install points the block at the clone, uninstall back at the stock mod.
 LAYOUT_FROM="$LAYOUT_ANCHOR" LAYOUT_TO="$LAYOUT_REPLACEMENT"
 # shellcheck disable=SC2090  # consumed through awk's ENVIRON, so the quotes survive as data
@@ -272,9 +322,10 @@ trap 'fail "interrupted, rolling back"' INT TERM HUP
 for f in $BRANCHES_FILES; do
   [ -f "$PLUGIN_BRANCHES_DIR/$f" ] || fail "the plugin's file mods/$BRANCHES_NAME/$f is missing: the plugin folder is incomplete, re-install it"
 done
-[ -f "$PLUGIN_LABEL" ] || fail "the plugin's file mods/$CLONE_MOD_NAME/branch-label.js is missing: the plugin folder is incomplete, re-install it"
-[ -f "$PLUGIN_ICON" ] || fail "the plugin's file mods/$CLONE_MOD_NAME/branch-sync.svg is missing: the plugin folder is incomplete, re-install it"
-[ -f "$REFERENCE_CLONE_JS" ] || fail "the plugin's file reference/my-workspace-status.main.js is missing: the plugin folder is incomplete, re-install it"
+for f in $CLONE_HELPERS; do
+  [ -f "$(plugin_helper "$f")" ] || fail "the plugin's file $(plugin_helper "$f" | sed "s|^$SCRIPT_DIR/||") is missing: the plugin folder is incomplete, re-install it"
+done
+[ -f "$REFERENCE_CLONE_JS" ] || fail "the plugin's file reference/$CLONE_MOD_NAME.main.js is missing: the plugin folder is incomplete, re-install it"
 
 # --- Herdr's CLI -------------------------------------------------------------------------------
 
@@ -403,8 +454,9 @@ note: Herdr $current is running, but $CLONE_LAYOUT was cloned from Herdr $record
         herdr-app do layout.switch '{"name":"main"}'
         mv "$CLONE_LAYOUT" "$CLONE_LAYOUT.old-\$(date +%Y%m%d-%H%M%S)"
         bash "$SCRIPT_DIR/install.sh" install
-      (install clones main as my-layout again, re-applies the status-bar edit and shows it; the
-        edit of files-drag, if it is installed, needs its own install afterwards. Or, by hand:
+      (install clones main as my-layout again, re-applies the pane-header edit and shows it;
+        the edits of files-drag and space-folder, if they are installed, need their own install
+        afterwards. Or, by hand:
         herdr-app do layout.clone '{"name":"main","as":"my-layout"}' once the old clone is gone, then re-run install.)
 EOF
 }
@@ -427,79 +479,86 @@ count_whole_lines() {
   printf '%s\n' "${n:-0}"
 }
 
-# require_anchor COUNT TEXT FILE: COUNT (count_lines_with or count_whole_lines) must find TEXT on
-# exactly one line of FILE, or the script refuses.
+# require_anchor COUNT TEXT FILE [REASON]: COUNT (count_lines_with or count_whole_lines) must find
+# TEXT on exactly one line of FILE, or the script refuses. REASON (a sentence or more) replaces the
+# default one for a file that is not the stock's: a layout clone's.
 require_anchor() {
   local n
-  [ -f "$3" ] || fail "$3 not found: it is the stock file this script patches a clone of"
+  [ -f "$3" ] || fail "$3 not found: it is the stock file this script patches a clone of. Herdr desktop $MIN_HERDR or newer is needed. Nothing was patched"
   n=$("$1" "$2" "$3")
   if [ "$n" -eq 0 ]; then
-    fail "anchor not found in $3 ($2): Herdr's stock file changed, this script needs a new anchor. Nothing was patched"
+    fail "anchor not found in $3 ($2): ${4:-Herdr changed its stock file: this script needs a new anchor. Nothing was patched}"
   elif [ "$n" -ne 1 ]; then
     fail "anchor found $n times in $3 ($2): refusing to patch, the edit would not be unique. Nothing was patched"
   fi
 }
 
-# require_line LINE FILE / require_text TEXT FILE: the same for a whole line (the status-bar edit's
+# require_line LINE FILE / require_text TEXT FILE: the same for a whole line (the pane-header edit's
 # anchors) or for a string anywhere on a line (the layout edit's).
 require_line() { require_anchor count_whole_lines "$1" "$2"; }
 require_text() { require_anchor count_lines_with "$1" "$2"; }
 
-# require_mod_anchors FILE: the stock status-bar mod (or a clone of it) has all three anchors, once each.
+# require_mod_anchors FILE: the stock pane-header mod (or a clone of it) has all four anchors, once each.
 require_mod_anchors() {
   require_line "$MOD_ANCHOR_IMPORT" "$1"
+  require_line "$MOD_ANCHOR_INIT" "$1"
   require_line "$MOD_ANCHOR_RENDER" "$1"
-  require_line "$MOD_ANCHOR_LABEL" "$1"
+  require_line "$MOD_ANCHOR_WHERE" "$1"
 }
 
-# clone_js_state FILE: stock, patched or other, by whole lines of a status-bar clone's main.js.
+# clone_js_state FILE: stock, patched or other, by whole lines of a pane-header clone's main.js.
 clone_js_state() {
   local f="$1"
   if [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$f")" -eq 1 ] && [ "$(count_whole_lines "$MOD_CREATE_LINE" "$f")" -eq 1 ] \
-     && [ "$(count_whole_lines "$MOD_STOP_LINE" "$f")" -eq 1 ] && [ "$(count_whole_lines "$MOD_REPLACEMENT_LABEL" "$f")" -eq 1 ] \
-     && [ "$(count_whole_lines "$MOD_ANCHOR_LABEL" "$f")" -eq 0 ]; then
+     && [ "$(count_whole_lines "$MOD_STOP_LINE" "$f")" -eq 1 ] && [ "$(count_whole_lines "$MOD_REPLACEMENT_WHERE" "$f")" -eq 1 ] \
+     && [ "$(count_whole_lines "$MOD_REPLACEMENT_RENDER" "$f")" -eq 1 ] && [ "$(count_whole_lines "$MOD_ANCHOR_INIT" "$f")" -eq 0 ]; then
     echo patched
-  elif [ "$(count_whole_lines "$MOD_ANCHOR_IMPORT" "$f")" -eq 1 ] && [ "$(count_whole_lines "$MOD_ANCHOR_RENDER" "$f")" -eq 1 ] \
-       && [ "$(count_whole_lines "$MOD_ANCHOR_LABEL" "$f")" -eq 1 ] && [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$f")" -eq 0 ] \
-       && [ "$(count_whole_lines "$MOD_CREATE_LINE" "$f")" -eq 0 ] && [ "$(count_whole_lines "$MOD_STOP_LINE" "$f")" -eq 0 ] \
-       && [ "$(count_whole_lines "$MOD_REPLACEMENT_LABEL" "$f")" -eq 0 ]; then
+  elif [ "$(count_whole_lines "$MOD_ANCHOR_IMPORT" "$f")" -eq 1 ] && [ "$(count_whole_lines "$MOD_ANCHOR_INIT" "$f")" -eq 1 ] \
+       && [ "$(count_whole_lines "$MOD_ANCHOR_RENDER" "$f")" -eq 1 ] && [ "$(count_whole_lines "$MOD_ANCHOR_WHERE" "$f")" -eq 1 ] \
+       && [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$f")" -eq 0 ] && [ "$(count_whole_lines "$MOD_CREATE_LINE" "$f")" -eq 0 ] \
+       && [ "$(count_whole_lines "$MOD_STOP_LINE" "$f")" -eq 0 ] && [ "$(count_whole_lines "$MOD_REPLACEMENT_WHERE" "$f")" -eq 0 ]; then
     echo stock
   else
     echo other
   fi
 }
 
-# patch_mod SRC DST: DST is the stock status-bar mod with the three edits: the import after the stock
-# herdr import, init/close before render, and the branch-label line swapped for the label's elements.
+# patch_mod SRC DST: DST is the stock pane-header mod with the four edits: the import after the stock
+# herdr import, init/close for the helper instead of the stock one-line init, a context for render,
+# and the `folder · branch` line swapped for the helper's element.
 # The strings go in through ENVIRON (not -v), so they are taken literally.
 patch_mod() {
   awk '
-    $0 == ENVIRON["MOD_ANCHOR_LABEL"]  { print ENVIRON["MOD_REPLACEMENT_LABEL"]; next }
-    $0 == ENVIRON["MOD_ANCHOR_RENDER"] { printf "%s", ENVIRON["MOD_INSERT_INIT"]; print; next }
+    $0 == ENVIRON["MOD_ANCHOR_INIT"]   { printf "%s", ENVIRON["MOD_INSERT_INIT"]; next }
+    $0 == ENVIRON["MOD_ANCHOR_WHERE"]  { print ENVIRON["MOD_REPLACEMENT_WHERE"]; next }
+    $0 == ENVIRON["MOD_ANCHOR_RENDER"] { print ENVIRON["MOD_REPLACEMENT_RENDER"]; next }
     { print }
     $0 == ENVIRON["MOD_ANCHOR_IMPORT"] { print ENVIRON["MOD_INSERT_IMPORT"] }
   ' "$1" > "$2"
 }
 
-# compute_patched_clone SRC: the edit of SRC (a stock status-bar main.js) in $WORK_DIR/clone-main.js,
-# verified. On Herdr 0.1.18 the result is known byte for byte; a later stock mod gets the same edits.
+# compute_patched_clone SRC: the edit of SRC (a stock pane-header main.js) in $WORK_DIR/clone-main.js,
+# verified. On Herdr 0.1.21 the result is known byte for byte; a later stock mod gets the same edits.
 compute_patched_clone() {
   require_mod_anchors "$1"
-  patch_mod "$1" "$WORK_DIR/clone-main.js" || fail "could not compute the patched status-bar clone"
-  [ "$(count_whole_lines "$MOD_ANCHOR_LABEL" "$WORK_DIR/clone-main.js")" -eq 0 ] || fail "internal error: the stock branch label is still in the patched clone, nothing was written"
-  [ "$(count_whole_lines "$MOD_REPLACEMENT_LABEL" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the branch label's elements are not unique in the patched clone, nothing was written"
+  patch_mod "$1" "$WORK_DIR/clone-main.js" || fail "could not compute the patched pane-header clone"
+  [ "$(count_whole_lines "$MOD_ANCHOR_INIT" "$WORK_DIR/clone-main.js")" -eq 0 ] || fail "internal error: the stock init is still in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_ANCHOR_WHERE" "$WORK_DIR/clone-main.js")" -eq 0 ] || fail "internal error: the stock folder-and-branch line is still in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_ANCHOR_RENDER" "$WORK_DIR/clone-main.js")" -eq 0 ] || fail "internal error: the stock render line is still in the patched clone, nothing was written"
   [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the helper import is not unique in the patched clone, nothing was written"
-  [ "$(count_whole_lines "$MOD_CREATE_LINE" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the label's init line is not unique in the patched clone, nothing was written"
-  [ "$(count_whole_lines "$MOD_STOP_LINE" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the label's close line is not unique in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_CREATE_LINE" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the helper's init line is not unique in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_STOP_LINE" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the helper's close line is not unique in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_REPLACEMENT_RENDER" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: render's context is not unique in the patched clone, nothing was written"
+  [ "$(count_whole_lines "$MOD_REPLACEMENT_WHERE" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the helper's element is not unique in the patched clone, nothing was written"
   [ "$(count_whole_lines "$MOD_ANCHOR_IMPORT" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: the stock herdr import is not unique in the patched clone, nothing was written"
-  [ "$(count_whole_lines "$MOD_ANCHOR_RENDER" "$WORK_DIR/clone-main.js")" -eq 1 ] || fail "internal error: render() is not unique in the patched clone, nothing was written"
   if ! cmp -s "$WORK_DIR/clone-main.js" "$REFERENCE_CLONE_JS"; then
-    echo "note: the stock $CLONE_MOD_NAME mod is not Herdr 0.1.18's; the edit was applied to the current one"
+    echo "note: the stock $STOCK_MOD_NAME mod is not Herdr $REFERENCE_HERDR's; the edit was applied to the current one"
   fi
 }
 
-# patch_layout SRC DST: DST is SRC with the status block's "mod" pointed at the clone (install), or
-# back at the stock mod (uninstall): every line containing LAYOUT_FROM gets it replaced by LAYOUT_TO.
+# patch_layout SRC DST: DST is SRC with every line's LAYOUT_FROM replaced by LAYOUT_TO: the pane
+# header's "mod" pointed at the clone (install), back at the stock mod (uninstall), or a layout's
+# status block back at workspace-status (what an earlier version of this plugin left).
 patch_layout() {
   awk '{
     i = index($0, ENVIRON["LAYOUT_FROM"])
@@ -510,10 +569,24 @@ patch_layout() {
 
 # compute_patched_layout SRC: the layout edit of SRC in $WORK_DIR/my-layout.json, verified.
 compute_patched_layout() {
-  require_text "$LAYOUT_FROM" "$1"
+  require_text "$LAYOUT_FROM" "$1" "$(layout_clone_reason "$1")"
   patch_layout "$1" "$WORK_DIR/my-layout.json" || fail "could not compute the patched layout"
   [ "$(count_lines_with "$LAYOUT_FROM" "$WORK_DIR/my-layout.json")" -eq 0 ] || fail "internal error: $LAYOUT_FROM is still in the patched layout, nothing was written"
   [ "$(count_lines_with "$LAYOUT_TO" "$WORK_DIR/my-layout.json")" -eq 1 ] || fail "internal error: $LAYOUT_TO is not unique in the patched layout, nothing was written"
+}
+
+# layout_clone_reason FILE: why a layout clone cannot be patched (it was cloned from an older
+# Herdr's layout, which has no pane header mod to point at the clone) and how to re-clone it. Manual
+# edits of my-layout are not kept; copy them over afterwards.
+layout_clone_reason() {
+  cat <<EOF
+it was cloned from an older Herdr's layout, which has no pane header mod ($STOCK_MOD_NAME) to point at the clone. To re-clone it:
+  herdr-app do layout.switch '{"name":"main"}'
+  mv "$1" "$1.old-\$(date +%Y%m%d-%H%M%S)"
+  bash "$SCRIPT_DIR/install.sh" install
+(an install clones main as my-layout again, re-applies the pane-header edit and shows it; the edits of files-drag and space-folder, if they are installed, need their own install afterwards. Or, by hand:
+  herdr-app do layout.clone '{"name":"main","as":"my-layout"}' once the old clone is gone, then re-run install). Nothing was written
+EOF
 }
 
 # --- keys.json ---------------------------------------------------------------------------------
@@ -677,19 +750,7 @@ keys_taken_message() {
 
 # --- The pieces of an install ------------------------------------------------------------------
 
-# plugin_helper NAME: the plugin's file the clone uses as NAME (the .js helpers it imports, the
-# icon it references at its asset path).
-plugin_helper() {
-  case "$1" in
-    logic.js) echo "$PLUGIN_LOGIC" ;;
-    repo.js) echo "$PLUGIN_REPO" ;;
-    branch-label.js) echo "$PLUGIN_LABEL" ;;
-    branch-sync.svg) echo "$PLUGIN_ICON" ;;
-    *) fail "internal error: unknown helper $1" ;;
-  esac
-}
-
-# clone_js_needs_patch: true when the status-bar clone's main.js is missing or still the stock mod.
+# clone_js_needs_patch: true when the pane-header clone's main.js is missing or still the stock mod.
 clone_js_needs_patch() { [ ! -f "$CLONE_JS" ] || [ "$(clone_js_state "$CLONE_JS")" = stock ]; }
 
 # helpers_needed: true when the clone is missing or one of its helper files is missing or differs.
@@ -702,8 +763,8 @@ helpers_needed() {
   return 1
 }
 
-# branches_ok: true when mods/branches holds the plugin's four files, byte for byte (nothing else in
-# the folder counts: Herdr writes jsconfig.json and gpui-kit.d.ts there on the first load).
+# branches_ok: true when mods/branches holds the plugin's files, byte for byte (nothing else in the
+# folder counts: Herdr writes jsconfig.json and gpui-kit.d.ts there on the first load).
 branches_ok() {
   local f
   [ -d "$BRANCHES_DIR" ] || return 1
@@ -713,7 +774,7 @@ branches_ok() {
   return 0
 }
 
-# layout_patched: true when the status block of my-layout points at the clone.
+# layout_patched: true when the pane header of my-layout points at the clone.
 layout_patched() { [ -f "$CLONE_LAYOUT" ] && [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$CLONE_LAYOUT")" -eq 1 ]; }
 
 # stage_helpers: for every helper file of the clone that differs from the plugin's, keep a copy of what
@@ -757,7 +818,7 @@ stage_branches() {
   if [ -d "$BRANCHES_DIR" ]; then
     for e in "$BRANCHES_DIR"/* "$BRANCHES_DIR"/.[!.]* "$BRANCHES_DIR"/..?*; do
       [ -e "$e" ] || continue
-      case "${e##*/}" in mod.json | main.js | logic.js | repo.js) continue ;; esac
+      case "${e##*/}" in mod.json | main.js | logic.js | repo.js | branch-sync.svg) continue ;; esac
       cp -R "$e" "$WORK_DIR/branches/" || fail "could not keep $e while replacing the branches mod"
     done
   fi
@@ -779,6 +840,66 @@ place_branches() {
   TEMP_DIR=""
 }
 
+# --- What earlier versions left: the status bar -----------------------------------------------
+
+# legacy_layouts: the names of the layouts that still point a block at the status-bar clone.
+legacy_layouts() {
+  local f
+  for f in "$HERDR_HOME"/layouts/*.json; do
+    [ -f "$f" ] || continue
+    [ "$(count_lines_with "$LEGACY_LAYOUT_FROM" "$f")" -gt 0 ] && printf '%s\n' "${f##*/}" | sed 's/\.json$//'
+  done
+  return 0
+}
+
+# legacy_present: true when something of the status-bar install is left: the clone, or a layout
+# block pointing at it.
+legacy_present() { [ -e "$LEGACY_DIR" ] || [ -n "$(legacy_layouts)" ]; }
+
+# stash_path NAME: a free mods-old/<name>.old-<time> path (the folder is made when missing).
+stash_path() {
+  local stash n=1
+  mkdir -p "$OLD_MODS_DIR" || fail "cannot create $OLD_MODS_DIR"
+  stash="$OLD_MODS_DIR/$1.old-$(date +%Y%m%d-%H%M%S)"
+  while [ -e "$stash" ]; do stash="$OLD_MODS_DIR/$1.old-$(date +%Y%m%d-%H%M%S)-$n"; n=$((n + 1)); done
+  printf '%s\n' "$stash"
+}
+
+# retire_legacy keep|delete: what this plugin left before the pane header goes. Every layout block
+# that still points at the status-bar clone returns to the stock workspace-status mod; the clone
+# itself leaves mods/ — kept under mods-old/ (keep), or deleted once the run is verified (delete).
+# Each step is tracked, so a rollback puts it all back. Says what it did.
+retire_legacy() {
+  local name f done=""
+  [ -e "$LEGACY_DIR" ] || [ -n "$(legacy_layouts)" ] || return 0
+  for name in $(legacy_layouts); do
+    f="$HERDR_HOME/layouts/$name.json"
+    # Computed and verified outside the Herdr home first, like every edit.
+    LAYOUT_FROM="$LEGACY_LAYOUT_FROM" LAYOUT_TO="$LEGACY_LAYOUT_TO" patch_layout "$f" "$WORK_DIR/legacy-$name.json" \
+      || fail "could not compute $f without its status-bar block"
+    [ "$(count_lines_with "$LEGACY_LAYOUT_FROM" "$WORK_DIR/legacy-$name.json")" -eq 0 ] || fail "internal error: $LEGACY_LAYOUT_FROM is still in the computed $f, nothing was written"
+    cp "$f" "$WORK_DIR/legacy-$name.json.bak" || fail "could not back up $f"
+    LEGACY_LAYOUTS="$LEGACY_LAYOUTS$name "
+    replace_file "$WORK_DIR/legacy-$name.json" "$f" || fail "could not write $f"
+    done="$done layouts/$name.json points at workspace-status again,"
+  done
+  if [ -e "$LEGACY_DIR" ]; then
+    if [ "$1" = keep ]; then
+      LEGACY_ASIDE=$(stash_path "$LEGACY_MOD_NAME")
+      [ -n "$LEGACY_ASIDE" ] || fail "cannot make a place under $OLD_MODS_DIR for $LEGACY_DIR"
+    else
+      LEGACY_ASIDE="$HERDR_HOME/mods/.$LEGACY_MOD_NAME.$$.old"
+    fi
+    mv "$LEGACY_DIR" "$LEGACY_ASIDE" || { LEGACY_ASIDE=""; fail "could not move $LEGACY_DIR out of mods/"; }
+    if [ "$1" = keep ]; then
+      echo "retired the status-bar clone of an earlier version of this plugin: kept at $LEGACY_ASIDE (safe to delete)"
+    else
+      done="$done the status-bar clone of an earlier version is removed,"
+    fi
+  fi
+  [ -z "$done" ] || echo "retired the status-bar install of an earlier version of this plugin:${done%,}"
+}
+
 # --- The agent note ----------------------------------------------------------------------------
 
 # with_script_dir: copy stdin to stdout with every @@SCRIPT_DIR@@ replaced by the script's own directory.
@@ -787,60 +908,45 @@ with_script_dir() {
   awk -v p='@@SCRIPT_DIR@@' '{ while ((i = index($0, p)) > 0) $0 = substr($0, 1, i - 1) ENVIRON["SCRIPT_DIR"] substr($0, i + length(p)); print }'
 }
 
-# note_failed: the note could not be appended. The install is done and verified by Herdr, so this does
-# not undo it; the notes file is put back as it was, and the run fails.
-note_failed() {
-  if [ -z "$NOTE_BACKUP" ]; then
-    rm -f "$NOTES_FILE"
-  else
-    restore_file "$NOTE_BACKUP" "$NOTES_FILE"
-  fi
-  NOTE_CHANGED=0 NOTE_BACKUP=""
-  printf 'install.sh: error: could not append the note to %s\n' "$NOTES_FILE" >&2
-  exit 1
-}
-
-# write_note: append the marked block to the agent's notes once; never rewrite the file.
-write_note() {
-  if [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; then
-    return 0
-  fi
-  if [ -f "$NOTES_FILE" ]; then
-    cp "$NOTES_FILE" "$WORK_DIR/AGENTS.local.md.bak" || note_failed
-    NOTE_BACKUP="$WORK_DIR/AGENTS.local.md.bak"
-  else
-    NOTE_BACKUP=""
-  fi
-  NOTE_CHANGED=1
-  {
-    [ -f "$NOTES_FILE" ] && [ -s "$NOTES_FILE" ] && printf '\n'
-    cat <<'NOTE' | with_script_dir
+# note_text: the plugin's block for the agent notes, the script's own directory in place of its placeholder.
+note_text() {
+  cat <<'NOTE' | with_script_dir
 <!-- branch-switch start -->
-## Status bar: click the branch name to switch branches (branch-switch)
+## Pane headers: click the branch name to switch branches (branch-switch)
 
-- `mods/my-workspace-status` is a clone of the stock `workspace-status` mod with three small edits in
-  `main.js` (an import, an `init`/`close` pair, the branch-label line); everything else lives in
-  `branch-label.js` next to it, with the shared `logic.js` and `repo.js` and the fetch button's icon
-  (`branch-sync.svg`). The label reads the branch from git, shows `*` (uncommitted changes) and
-  `↑N ↓M` (ahead/behind), a click opens `branches`, and the button beside the name fetches every
-  remote of the repository.
-- `mods/branches` is the plugin's own mod (not a clone): the popup list of branches, with the palette
-  entry "Switch branch…". The hotkey is the `cmd-shift-g` binding in `keys.json` (`mod.open:branches`),
+- Herdr desktop 0.1.20 or newer: its stock `main` layout has no status row, and every pane has a
+  header mod (`sheet-pane`). This plugin makes the branch name in that header clickable.
+- `mods/my-sheet-pane` is a clone of the stock `sheet-pane` mod with four small edits in `main.js`
+  (an import, an `init`/`close` pair, a context for `render`, the `folder · branch` line);
+  everything else lives in `pane-branch.js` next to it, with `readers.js` (one git reader per
+  worktree, shared by every pane that shows it) and the shared `logic.js` and `repo.js`. The name is
+  read from git, shows `*` (uncommitted changes) and `↑N ↓M` (ahead/behind), a short SHA on a
+  detached HEAD; a click focuses the pane and opens `branches` for that pane's repository, hanging
+  below the header (above it when the window is too short, or the header sits at the pane's bottom).
+- `mods/branches` is the plugin's own mod (not a clone): the popup list of branches with a filter
+  and a fetch button (`branch-sync.svg` beside it), and the palette entry "Switch branch…". Opened
+  by the hotkey or the palette it lists the focused pane's repository, else the active space's
+  first terminal. The hotkey is the `cmd-shift-g` binding in `keys.json` (`mod.open:branches`),
   which the installer wrote only when the chord was free.
-- `layouts/my-layout.json` has its status block pointed at the clone (`"mod": "my-workspace-status"`).
-  The layout is shared with files-drag, whose Files block (`my-files`) this plugin leaves alone.
+- `layouts/my-layout.json` has its pane header pointed at the clone (`"mod": "my-sheet-pane"`, the
+  `mod` of `content.pane.header`). The layout is shared with files-drag and space-folder, whose
+  blocks (`my-files`, the Spaces part) this plugin leaves alone.
 - Both mods belong to the user: Herdr never updates them. The clone was made by Herdr's own
   `mod.clone`, which the script re-runs after checking it is missing.
+- Earlier versions of this plugin patched the status bar (`mods/my-workspace-status`, a layout
+  block pointing at it): the installer retires what is left of that, keeping the old clone under
+  `mods-old/my-workspace-status.old-<time>`.
 - Install (idempotent): `bash "@@SCRIPT_DIR@@/install.sh"`, or with the TUI plugin installed
   `herdr plugin action invoke branch-switch.install`. The path is the script's own directory: the
   `branch-switch` folder of a clone of `ablinovsibset-spec/herdr-plugins`, or the installed plugin
   directory; after a plugin update or reinstall it may change (`herdr plugin list`).
-- Refresh after a Herdr or plugin update (re-creates `mods/my-workspace-status` from the current stock
-  mod and re-applies the edits, the previous clone kept as `mods-old/my-workspace-status.old-<time>`;
+- Refresh after a Herdr or plugin update (re-creates `mods/my-sheet-pane` from the current stock
+  mod and re-applies the edits, the previous clone kept as `mods-old/my-sheet-pane.old-<time>`;
   replaces `mods/branches` with the plugin's copy; the layout is not touched):
   `bash "@@SCRIPT_DIR@@/install.sh" refresh`, or `herdr plugin action invoke branch-switch.refresh`.
-- Uninstall (returns the status block to `workspace-status`, removes the `cmd-shift-g` binding when it
-  opens `branches`, deletes both mod folders and this block; `my-layout` and `my-files` stay):
+- Uninstall (returns the pane header to `sheet-pane`, removes the `cmd-shift-g` binding when it
+  opens `branches`, deletes both mod folders and this block; `my-layout` and the other plugins'
+  blocks stay):
   `bash "@@SCRIPT_DIR@@/install.sh" uninstall`, or `herdr plugin action invoke branch-switch.uninstall`.
 - If the script says the anchor was not found, Herdr's stock mod or layout changed: the script needs
   a new anchor. Do not patch stock files (Herdr rewrites them on every start).
@@ -849,9 +955,65 @@ write_note() {
   open the list.
 <!-- branch-switch end -->
 NOTE
-  } >> "$NOTES_FILE" || note_failed
+}
+
+# note_failed: the note could not be written. The install is done and verified by Herdr, so this does
+# not undo it; the notes file is put back as it was, and the run fails.
+note_failed() {
+  if [ -z "$NOTE_BACKUP" ]; then
+    rm -f "$NOTES_FILE"
+  else
+    restore_file "$NOTE_BACKUP" "$NOTES_FILE"
+  fi
   NOTE_CHANGED=0 NOTE_BACKUP=""
-  echo "appended the note to $NOTES_FILE"
+  printf 'install.sh: error: could not write the note to %s\n' "$NOTES_FILE" >&2
+  exit 1
+}
+
+# extract_note SRC DST: the block from NOTE_START to NOTE_END (both inclusive). Returns 1 when the
+# end marker is missing after the start marker.
+extract_note() {
+  awk '
+    $0 == ENVIRON["NOTE_START"] { inside = 1 }
+    inside { print }
+    inside && $0 == ENVIRON["NOTE_END"] { found = 1; exit }
+    END { if (!found) exit 1 }' "$1" > "$2"
+}
+
+# write_note: the marked block in the agent's notes, once. Appended when absent; a block of ours that
+# is already there with this text is left alone (a re-run never touches the file); one with another
+# text (an earlier version's) is replaced by this one, at the end of the file. Never a duplicate,
+# never another line of the file.
+write_note() {
+  local base="$NOTES_FILE" replace=0
+  if [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; then
+    if ! extract_note "$NOTES_FILE" "$WORK_DIR/note-current"; then
+      echo "cannot find the end of this plugin's block in $NOTES_FILE (at $NOTE_END): the note is left as it is"
+      return 0
+    fi
+    if [ "$(cat "$WORK_DIR/note-current")" = "$(note_text)" ]; then return 0; fi
+    if ! remove_note "$NOTES_FILE" "$WORK_DIR/AGENTS.without"; then
+      echo "cannot find this plugin's block in $NOTES_FILE (from $NOTE_START to $NOTE_END): the note is left as it is"
+      return 0
+    fi
+    same_ending "$NOTES_FILE" "$WORK_DIR/AGENTS.without"
+    base="$WORK_DIR/AGENTS.without"
+    replace=1
+  fi
+  if [ -f "$base" ]; then
+    cp "$base" "$WORK_DIR/AGENTS.local.md.bak" || note_failed
+    NOTE_BACKUP="$WORK_DIR/AGENTS.local.md.bak"
+  else
+    NOTE_BACKUP=""
+  fi
+  NOTE_CHANGED=1
+  {
+    [ -f "$base" ] && [ -s "$base" ] && printf '\n'
+    note_text
+  } >> "$base" || note_failed
+  if [ "$replace" = 1 ]; then replace_file "$base" "$NOTES_FILE" || note_failed; fi
+  NOTE_CHANGED=0 NOTE_BACKUP=""
+  if [ "$replace" = 1 ]; then echo "replaced this plugin's note in $NOTES_FILE"; else echo "appended the note to $NOTES_FILE"; fi
 }
 
 # remove_note SRC DST: DST is SRC without the block from NOTE_START to NOTE_END (both inclusive) and
@@ -884,7 +1046,7 @@ finish_run() {
 # --- install -----------------------------------------------------------------------------------
 
 install_branch_switch() {
-  local need_js=0 need_helpers=0 need_branches=0 need_layout=0 need_keys=0 did_work=0 action keys_state
+  local need_js=0 need_helpers=0 need_branches=0 need_layout=0 need_keys=0 need_legacy=0 did_work=0 switch_layout=0 action keys_state
 
   # What is in place, by the files this plugin owns (never by a folder's listing: Herdr adds files).
   if [ -d "$CLONE_DIR" ]; then
@@ -909,20 +1071,34 @@ install_branch_switch() {
     keys_state=missing
   fi
   [ "$keys_state" = free ] && need_keys=1
-  [ "$need_js$need_helpers$need_branches$need_layout$need_keys" = "00000" ] || did_work=1
+  # What an earlier version left behind is work too, even when everything of this version is in place.
+  legacy_present && need_legacy=1
+  did_work="$need_js$need_helpers$need_branches$need_layout$need_keys$need_legacy"
 
-  if [ "$did_work" = 0 ]; then
+  if [ "$did_work" = "000000" ]; then
     # Everything is in place: change nothing, switch nothing.
     echo "already installed: mods/$CLONE_MOD_NAME, mods/$BRANCHES_NAME and layouts/$CLONE_LAYOUT_NAME.json are in place, nothing to do"
   else
     pre_flight
     # Validate the anchors on the stock sources before creating anything.
     if [ "$need_js" = 1 ]; then require_mod_anchors "$STOCK_MOD_JS"; fi
-    if [ "$need_layout" = 1 ]; then require_text "$LAYOUT_ANCHOR" "$STOCK_LAYOUT"; fi
+    if [ "$need_layout" = 1 ]; then
+      require_text "$LAYOUT_ANCHOR" "$STOCK_LAYOUT"
+      # A layout clone made from an older Herdr has no pane header mod to point at the clone: said
+      # here, before anything is created.
+      if [ -f "$CLONE_LAYOUT" ] && [ "$(count_lines_with "$LAYOUT_ANCHOR" "$CLONE_LAYOUT")" -eq 0 ]; then
+        fail "anchor not found in $CLONE_LAYOUT ($LAYOUT_ANCHOR): $(layout_clone_reason "$CLONE_LAYOUT")"
+      fi
+    fi
+
+    # What an earlier version left goes first, so Herdr never loads two branch names at once and the
+    # layout edit below is computed from the layout as it is after that (tracked: a rollback brings
+    # it all back).
+    if [ "$need_legacy" = 1 ]; then retire_legacy keep; fi
 
     if [ ! -d "$CLONE_DIR" ]; then
       CREATED_CLONE=1
-      herdr_clone mod workspace-status "$CLONE_MOD_NAME"
+      herdr_clone mod "$STOCK_MOD_NAME" "$CLONE_MOD_NAME"
     fi
     if [ ! -f "$CLONE_LAYOUT" ]; then
       CREATED_LAYOUT=1
@@ -950,6 +1126,9 @@ install_branch_switch() {
         need_keys=0 # keys.json is not in the shape this script edits: skipped, said above
       fi
     fi
+    # A run that installed or repaired a piece of this version ends on the layout clone (below); one
+    # that only retired an earlier version's leftovers switches nothing.
+    [ "$need_js$need_helpers$need_branches$need_layout$need_keys" = "00000" ] || switch_layout=1
 
     # Write atomically. The clone's helpers go in before its main.js, which imports them: a load whose
     # relative import is missing fails (Herdr keeps the previous version and lists the error).
@@ -970,7 +1149,9 @@ install_branch_switch() {
       replace_file "$WORK_DIR/keys.json" "$KEYS_FILE" || fail "could not write $KEYS_FILE"
       echo "bound cmd-shift-g to $KEYS_ACTION_NAME in keys.json"
     fi
-    echo "installed: click the branch name in the status bar to switch branches (layout $CLONE_LAYOUT_NAME)"
+    if [ "$switch_layout" = 1 ]; then
+      echo "installed: click the branch name in a pane's header to switch branches (layout $CLONE_LAYOUT_NAME)"
+    fi
   fi
   case "$keys_state" in
     taken:*) echo "cmd-shift-g is taken (bound to ${keys_state#taken:}); add $KEYS_ENTRY to keys.json yourself" ;;
@@ -987,32 +1168,31 @@ install_branch_switch() {
   if [ "$need_keys" = 1 ] && keys_rejected; then
     fail "Herdr rejected keys.json with the hotkey ($(oneline "$KEYS_ERROR_FILE")): keys.json is restored. Add $KEYS_ENTRY to it yourself, then re-run install"
   fi
-  # This run did some work: the user must end on the clone, even when only one piece was repaired.
-  if [ "$did_work" = 1 ]; then ensure_layout_shown; fi
+  # This run repaired or installed a piece: the user must end on the clone, whichever piece it was.
+  if [ "$switch_layout" = 1 ]; then ensure_layout_shown; fi
   finish_run
 }
 
 # --- refresh -----------------------------------------------------------------------------------
-# Re-create only the status-bar clone, from the current stock workspace-status mod (it changed with a
+# Re-create only the pane-header clone, from the current stock sheet-pane mod (it changed with a
 # Herdr update). The previous clone is set aside under mods-old/ (outside mods/, which Herdr scans); the
 # layout clone is not touched, so manual layout edits survive. The branches mod gets this plugin's copy
-# (the plugin may have been updated too).
+# (the plugin may have been updated too). What an earlier version left is retired on the way.
 refresh_clone() {
-  local stash n
+  local stash
   [ -d "$CLONE_DIR" ] || fail "nothing to refresh, run install first: $CLONE_DIR does not exist"
   pre_flight
   require_mod_anchors "$STOCK_MOD_JS"
 
-  mkdir -p "$OLD_MODS_DIR" || fail "cannot create $OLD_MODS_DIR"
-  stash="$OLD_MODS_DIR/$CLONE_MOD_NAME.old-$(date +%Y%m%d-%H%M%S)"
-  n=1
-  while [ -e "$stash" ]; do stash="$OLD_MODS_DIR/$CLONE_MOD_NAME.old-$(date +%Y%m%d-%H%M%S)-$n"; n=$((n + 1)); done
+  retire_legacy keep
+  stash=$(stash_path "$CLONE_MOD_NAME")
+  [ -n "$stash" ] || fail "cannot make a place under $OLD_MODS_DIR for the previous clone"
   STASHED_CLONE="$stash"
   mv "$CLONE_DIR" "$stash" || { STASHED_CLONE=""; fail "could not move $CLONE_DIR aside to $stash"; }
   echo "previous clone kept at $stash"
 
   CREATED_CLONE=1
-  herdr_clone mod workspace-status "$CLONE_MOD_NAME"
+  herdr_clone mod "$STOCK_MOD_NAME" "$CLONE_MOD_NAME"
   [ -f "$CLONE_JS" ] || fail "Herdr did not create $CLONE_JS"
   compute_patched_clone "$CLONE_JS"
   if ! branches_ok; then stage_branches; fi
@@ -1027,27 +1207,35 @@ refresh_clone() {
   show_status
   version_check
   finish_run
-  echo "refreshed: mods/$CLONE_MOD_NAME was re-created from the current stock workspace-status mod and patched; mods/$BRANCHES_NAME is this plugin's copy"
+  echo "refreshed: mods/$CLONE_MOD_NAME was re-created from the current stock $STOCK_MOD_NAME mod and patched; mods/$BRANCHES_NAME is this plugin's copy"
 }
 
 # --- uninstall ---------------------------------------------------------------------------------
-# Return what install changed, nothing else: the status block of my-layout goes back to the stock mod
+# Return what install changed, nothing else: the pane header of my-layout goes back to the stock mod
 # (only while it points at the clone), the hotkey goes when it opens branches, both mod folders and the
-# agent note go. my-layout and my-files may belong to files-drag: never re-created, never switched away.
+# agent note go, and so does whatever an earlier version left. my-layout and my-files may belong to
+# files-drag: never re-created, never switched away from.
 uninstall_branch_switch() {
-  local need_layout=0 need_keys=0 need_clone=0 need_branches=0 need_note=0 did_work=0 done=""
+  local need_layout=0 need_keys=0 need_clone=0 need_branches=0 need_note=0 need_legacy=0 did_work=0 done=""
 
   if [ -f "$CLONE_LAYOUT" ] && [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$CLONE_LAYOUT")" -gt 0 ]; then need_layout=1; fi
   if [ -f "$KEYS_FILE" ] && keys_bound_to_branches "$KEYS_FILE"; then need_keys=1; fi
   [ -e "$CLONE_DIR" ] && need_clone=1
   [ -e "$BRANCHES_DIR" ] && need_branches=1
   if [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; then need_note=1; fi
-  [ "$need_layout$need_keys$need_clone$need_branches$need_note" = "00000" ] || did_work=1
+  legacy_present && need_legacy=1
+  did_work="$need_layout$need_keys$need_clone$need_branches$need_note$need_legacy"
 
   pre_flight
-  if [ "$did_work" = 0 ]; then
-    echo "nothing to uninstall: neither mods/$CLONE_MOD_NAME nor mods/$BRANCHES_NAME, their status block, hotkey or note is in $HERDR_HOME"
+  if [ "$did_work" = "000000" ]; then
+    echo "nothing to uninstall: neither mods/$CLONE_MOD_NAME nor mods/$BRANCHES_NAME, their pane-header block, hotkey or note is in $HERDR_HOME"
   else
+    # What an earlier version left goes first (tracked: a rollback brings it back), so the layout
+    # edit is computed from the layout as it is after that.
+    if [ "$need_legacy" = 1 ]; then
+      retire_legacy delete
+      done="$done the status-bar install of an earlier version is gone,"
+    fi
     # Compute every edit outside the Herdr home and validate it before anything is replaced.
     if [ "$need_layout" = 1 ]; then
       LAYOUT_FROM="$LAYOUT_REPLACEMENT" LAYOUT_TO="$LAYOUT_ANCHOR"
@@ -1074,7 +1262,7 @@ uninstall_branch_switch() {
     if [ "$need_layout" = 1 ]; then
       REMOVED_LAYOUT_REF=1
       replace_file "$WORK_DIR/my-layout.json" "$CLONE_LAYOUT" || fail "could not write $CLONE_LAYOUT"
-      done="$done the status block of layouts/$CLONE_LAYOUT_NAME.json points at workspace-status again,"
+      done="$done the pane-header block of layouts/$CLONE_LAYOUT_NAME.json points at $STOCK_MOD_NAME again,"
     fi
     if [ "$need_keys" = 1 ]; then
       REMOVED_KEYS=1
