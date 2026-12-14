@@ -11,6 +11,8 @@ after the plugin's `id`, so the TUI `herdr` installs a plugin as a subdirectory 
 
 A plugin folder contains: `README.md`, `herdr-plugin.toml` (manifest; actions wrap `install.sh` argv-style, no shell), `install.sh` (works standalone, idempotent, with refresh and uninstall), and `tests/`.
 
+The installers are long (`space-folder/install.sh` is 1,800 lines), and so are the app's files under `~/.config/herdr-app` (`herdr.d.ts`, the stock mods): find the spot with `grep -n` and read ranges, not whole files, and don't re-read a file you have just edited.
+
 `main` is protected: changes land only through pull requests — see `CONTRIBUTING.md`.
 
 ## Testing
@@ -18,12 +20,14 @@ A plugin folder contains: `README.md`, `herdr-plugin.toml` (manifest; actions wr
 Pure bash, no dependencies; the installer is tested against a `herdr-app` stub on a fake `HERDR_APP_HOME`:
 
 ```sh
-bash files-drag/tests/run.sh              # from the repo root
+bash files-drag/tests/run.sh              # installer tests; [name-filter] selects by substring
 bash branch-switch/tests/run.sh           # installer tests; [name-filter] selects by substring
 bash branch-switch/tests/logic/run.sh     # branch logic, node --test, no deps, Node 22+
 bash space-folder/tests/run.sh            # installer tests; [name-filter] selects by substring
 bash space-folder/tests/logic/run.sh      # decision logic, node --test, no deps, Node 22+
 ```
+
+A full installer suite takes tens of seconds per plugin. While a case is red, run only that case — `bash <plugin>/tests/run.sh <name-filter>` works in every plugin — and run the plugin's full suite at checkpoints and before handing off. CI runs the whole matrix on every push, so a local full matrix before pushing is not required.
 
 Real drag behavior, popups, hotkeys and actual cloning commands are verified manually (`herdr plugin link …`) — see each plugin's README. Tests check only the script's external behavior (exit code, output, file tree, stub state), not internals.
 
@@ -38,6 +42,14 @@ Issues are tracked in GitHub Issues for `ablinovsibset-spec/herdr-plugins` via t
 ### Triage labels
 
 Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Exploration
+
+Give an exploration sub-agent the questions its report must answer and cap the report at about 10k characters; full findings go to a file. Research notes gathered for a spec are published with the spec — see "Research notes" in `docs/agents/issue-tracker.md`.
+
+### Orchestration
+
+`.agents/skills/implement-spec/SKILL.md` is this repository's version of the `implement-spec` skill; for sessions here it overrides the personal one. Its header lists the differences from the base — re-apply them when the personal skill changes.
 
 ### Domain docs
 
