@@ -681,8 +681,8 @@ detect_engine_platform() {
 }
 
 # engine_up_to_date: the engine folder already holds a runnable engine reporting the pinned version
-# — the download can be skipped. Refresh (a later version) reuses this same check: it downloads
-# again only when the pinned version differs from the unpacked one.
+# — the download can be skipped. Refresh reuses this same check: it downloads again only when the
+# pinned version differs from the unpacked one.
 engine_up_to_date() {
   [ -x "$ENGINE_DIR/$ENGINE_EXEC" ] || return 1
   "$ENGINE_DIR/$ENGINE_EXEC" -version 2>/dev/null | grep -qF "PlantUML version $PLANTUML_VERSION"

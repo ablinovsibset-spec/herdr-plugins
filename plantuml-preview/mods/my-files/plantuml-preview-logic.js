@@ -3,8 +3,10 @@
 // (plantuml-preview/tests/logic/). The Files hook's marked block and the glue module
 // (plantuml-preview.js, next to this file) consult these functions; neither changes a decision here.
 //
-// Filled in over several plugin versions: the extension decision, the engine decisions (this
-// version's engine download and lookup, ticket #20), the zoom, palette and error decisions later.
+// In file order: the engine download (the pinned records) and the lookup at render time, the
+// engine call and its palette, the zoom ladder and fit, the live-refresh timings, the render
+// folders, the order and the natural size of the diagrams, the engine's error message, and the
+// file extension.
 
 // --- The engine download (pinned; research notes on spec #18, section 4) ------------------------
 

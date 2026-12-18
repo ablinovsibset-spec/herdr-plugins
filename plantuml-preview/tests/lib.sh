@@ -165,7 +165,7 @@ assert_patched_layout() {
 assert_modules() {
   assert_exists "$(clone_dir)/plantuml-preview.js"
   assert_exists "$(clone_dir)/plantuml-preview-logic.js"
-  # Same sources as the plugin's repo copies: a later version of the plugin fills them there.
+  # The same bytes as the plugin's own sources under mods/my-files.
   cmp -s "$(clone_dir)/plantuml-preview.js" "$PLUGIN_DIR/mods/my-files/plantuml-preview.js" || fail "expected plantuml-preview.js to be the plugin's glue module"
   cmp -s "$(clone_dir)/plantuml-preview-logic.js" "$PLUGIN_DIR/mods/my-files/plantuml-preview-logic.js" || fail "expected plantuml-preview-logic.js to be the plugin's logic module"
 }
@@ -235,7 +235,7 @@ assert_nothing_stashed() {
   [ -z "$found" ] || fail "expected nothing stashed under mods-old/, found: $found"
 }
 
-# engine_dir: where the plugin's engine folder lives (downloaded by a later version; uninstall deletes it).
+# engine_dir: where the plugin's engine folder lives (downloaded by install; uninstall deletes it).
 engine_dir() { printf '%s\n' "$HERDR_APP_HOME/plantuml-preview"; }
 
 # --- The engine fixtures ------------------------------------------------------------------------
