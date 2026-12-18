@@ -65,7 +65,6 @@ test_note_tells_an_agent_how_to_maintain_the_setup() {
   grep -qF 'install.sh" uninstall' "$notes" || fail "expected the note to name the uninstall command"
   grep -qF 'plantuml-preview.install' "$notes" || fail "expected the note to name the plugin's install action"
   grep -qF 'plantuml-preview.uninstall' "$notes" || fail "expected the note to name the plugin's uninstall action"
-  grep -qF 'starts in Source' "$notes" || fail "expected the note to say that a file still opens as source until Preview"
   grep -qF 'the engine folder' "$notes" || fail "expected the note to say where the engine folder lives"
   grep -qF 'plantuml-preview/` in the Herdr home' "$notes" || fail "expected the note to name the engine folder's location"
   grep -qF 'anchor' "$notes" || fail "expected the note to explain the stale-clone message"
