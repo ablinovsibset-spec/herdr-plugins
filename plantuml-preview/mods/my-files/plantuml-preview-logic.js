@@ -111,6 +111,120 @@ export function engineArgs({ file, outDir, dark }) {
   return { argv, cwd, timeoutMs: RENDER_TIMEOUT_MS };
 }
 
+// --- The render folders -------------------------------------------------------------------------
+// Every render writes into its own folder inside the hidden root (<appHome>/.plantuml-preview, set
+// up by the glue): Herdr reloads a mod whenever a file in it is saved and loads images only from its
+// home, so the renders live outside mods/ and nothing is ever written into the project.
+
+// A render folder older than this is swept at a copy's first render. The ten minutes keep one copy
+// from deleting a sibling copy's fresh render (the previous folder of the SAME copy is deleted
+// separately, once the new picture is shown).
+export const RENDER_TTL_MS = 10 * 60 * 1000;
+
+// renderFolderName(NOW): the per-render folder's name — the creation time in UTC, `:` and `.` folded
+// to `-` so the name is glob- and shell-safe, sortable as a plain string, and parsable back by
+// renderFolderAgeMs. Example: 2026-12-18T09-30-00-123Z.
+export function renderFolderName(now) {
+  return new Date(now).toISOString().replace(/[:.]/g, "-");
+}
+
+// renderFolderAgeMs(NAME, NOW): the elapsed time the NAME's leading creation time implies, or null
+// when the name is not a render-folder name — the sweep deletes only what it understands.
+export function renderFolderAgeMs(name, now) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/.exec(name);
+  if (!m) return null;
+  const created = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]), Number(m[7]));
+  if (!Number.isFinite(created)) return null;
+  return Math.max(0, now - created);
+}
+
+// isStaleRenderFolder(NAME, NOW): true when NAME is a render-folder name older than the ten-minute
+// TTL. A name that is not a render folder is never stale (never swept).
+export function isStaleRenderFolder(name, now) {
+  const age = renderFolderAgeMs(name, now);
+  return age !== null && age > RENDER_TTL_MS;
+}
+
+// --- The diagrams of one render ------------------------------------------------------------------
+
+// diagramOrder(NAMES): the SVG files a render produced, in the order they are shown. The engine
+// names them <base>.svg (the first diagram) and <base>_001.svg, <base>_002.svg, … in document
+// order; the suffixes are shown by VALUE, not alphabetically (9 before 10). The unsuffixed file
+// comes first; names that are not diagram files of that shape go last, alphabetical.
+export function diagramOrder(names) {
+  const keyed = names.map((name) => {
+    const m = /^(.*?)(?:_(\d+))?\.svg$/i.exec(name);
+    if (!m) return { name, diagram: false, suffix: -1 };
+    return { name, diagram: true, suffix: m[2] === undefined ? -1 : Number(m[2]) };
+  });
+  return keyed.sort((a, b) => {
+    if (a.diagram !== b.diagram) return a.diagram ? -1 : 1;
+    if (a.suffix !== b.suffix) return a.suffix - b.suffix;
+    return a.name.localeCompare(b.name);
+  }).map((k) => k.name);
+}
+
+// --- The natural size of an SVG -----------------------------------------------------------------
+
+// svgNaturalSize(TEXT): the picture's natural size from its SVG header — the width/height
+// attributes of the opening <svg …> tag (a `px` or `pt` unit is ignored), falling back to the
+// viewBox dimensions, or null when the header states neither (the glue leaves the image unsized,
+// which draws it at its natural pixel size).
+export function svgNaturalSize(text) {
+  if (typeof text !== "string") return null;
+  const tag = /<svg\b[^>]*>/i.exec(text);
+  if (!tag) return null;
+  const head = tag[0];
+  const dim = (attr) => {
+    const m = new RegExp(`\\b${attr}\\s*=\\s*"\\s*([\\d.]+)\\s*(?:px|pt)?\\s*"`, "i").exec(head);
+    return m ? Number(m[1]) : null;
+  };
+  const width = dim("width");
+  const height = dim("height");
+  if (width !== null && height !== null) return { width, height };
+  const box = /\bviewBox\s*=\s*"\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*"/i.exec(head);
+  if (box) return { width: Number(box[1]), height: Number(box[2]) };
+  return null;
+}
+
+// --- The engine's error message -----------------------------------------------------------------
+
+// The longest message shown for a failed render (research notes: control characters out, length
+// capped). The cap applies to the whole message, whatever produced it.
+export const RENDER_ERROR_MAX_CHARS = 300;
+
+// The message for a render the app's exec stopped at the timeout (the runaway-diagram guard,
+// RENDER_TIMEOUT_MS).
+export const RENDER_TIMEOUT_MESSAGE =
+  "The diagram took longer than 10 seconds to render and was stopped.";
+
+// cleanErrorText(TEXT): the engine's wording with control characters (line breaks included) folded
+// to single spaces, and trimmed — shown to the user as a single line.
+function cleanErrorText(text) {
+  return String(text).replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+// renderErrorMessage(EXIT_CODE, STDERR): what the panel shows when the engine exited non-zero.
+// PlantUML reports a syntax error as exit 200 with `ERROR <n> <message>` and `Error line N in
+// standard input` on stderr: the line number and the message are both kept, control characters are
+// stripped, and the whole message is capped. Anything else names the exit code and carries stderr.
+export function renderErrorMessage(exitCode, stderr) {
+  const text = cleanErrorText(stderr ?? "");
+  const line = /\berror line (\d+)\b/i.exec(text);
+  const message = /\bERROR\s+\d+\s+(.*?)\s*(?:\bError line \d+\b.*)?$/i.exec(text);
+  let body;
+  if (line && message) {
+    body = `PlantUML error on line ${line[1]}: ${message[1]}`;
+  } else if (message) {
+    body = `PlantUML error: ${message[1]}`;
+  } else if (text) {
+    body = `PlantUML exited with code ${exitCode}: ${text}`;
+  } else {
+    body = `PlantUML exited with code ${exitCode}`;
+  }
+  return body.length > RENDER_ERROR_MAX_CHARS ? `${body.slice(0, RENDER_ERROR_MAX_CHARS)}…` : body;
+}
+
 // The PlantUML extensions the preview recognizes, with the dot, lower case.
 export const PLANTUML_EXTENSIONS = [".puml", ".plantuml", ".pu", ".iuml", ".wsd"];
 
