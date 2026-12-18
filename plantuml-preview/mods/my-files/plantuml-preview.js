@@ -5,17 +5,20 @@
 //
 // Mod hygiene: no side effects at module top level (the app's check command runs a mod's
 // initialization), engine calls and file writes are guarded by `checking()`, and every asynchronous
-// step runs in a task the view spawned (`cx.spawn`). The watch loop is not here yet: a preview
-// opened by this version is still re-rendered by hand — the live-refresh ticket opens the watch and
-// owns its cancellations (the one place marked below).
+// step runs in a task the view spawned (`cx.spawn`) — the live refresh's debounce in a one-shot
+// app timer (`cx.timer.after`), the appearance poll in a repeating one (`cx.timer.every`). The
+// watch loop and its cancellations live here: the watch is cancelled when the preview is left and
+// when another file is opened; a copy that closes has its pending watch calls cancelled and its
+// tasks stopped by the app itself.
 import * as fs from "fs/promises";
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { appHome, checking, exec, readTextFile, settings } from "herdr";
+import { appHome, checking, exec, readTextFile, settings, watchFolder } from "herdr";
 import {
   engineArgs, engineLookup, isPlantUmlFile, isStaleRenderFolder, diagramOrder,
-  renderErrorMessage, renderFolderName, svgNaturalSize, RENDER_ERROR_MAX_CHARS,
-  RENDER_TIMEOUT_MESSAGE,
+  renderErrorMessage, renderFolderName, svgNaturalSize,
+  fitFactor, widestDiagramWidth, scaledSize, zoomStep,
+  RENDER_ERROR_MAX_CHARS, RENDER_TIMEOUT_MESSAGE, RENDER_DEBOUNCE_MS, APPEARANCE_POLL_MS,
 } from "./plantuml-preview-logic.js";
 
 // The messages of the preview (English interface strings, as elsewhere in Herdr).
@@ -48,9 +51,11 @@ export function previewIsPlantUml(view) {
 
 // previewForget(VIEW): the file's read completed, so the view copy starts from Source again — the
 // preview mode is state of the view copy for one open file, and every newly opened file (and every
-// return to the tree) resets it. Runs in `show`, in the spawned task, after the read.
+// return to the tree) resets it. The preview's background work stops with the state: the watch is
+// cancelled, the pending debounce and the appearance poll are cancelled. Runs in `show`, in the
+// spawned task, after the read.
 export function previewForget(view) {
-  // (The live-refresh ticket cancels this copy's watch and its debounce timer here.)
+  if (view.pp) stopPreviewWork(view.pp);
   view.pp = null;
 }
 
@@ -74,44 +79,237 @@ export function previewToggleRow(view, t, bare) {
       .child(previewShown(view) ? "Source" : "Preview"));
 }
 
-// previewBody(VIEW, THEME): the preview branch of the content area — the stacked diagrams at their
-// natural size, or the message of the moment (Rendering…, an engine error, a remote machine). The
-// element is built fresh on every render (a gpui element is consumed by the render that shows it);
-// what persists on the view copy is the render's data, never an element.
+// previewBody(VIEW, THEME): the preview branch of the content area — the zoom row above the
+// picture area, the diagrams stacked at the current factor, or the message of the moment
+// (Rendering…, an engine error, a remote machine). The element is built fresh on every render (a
+// gpui element is consumed by the render that shows it); what persists on the view copy is the
+// render's data, never an element. The zoom applies at build time: the factor is the chosen
+// ladder step, or the fit factor computed from the widest diagram and the panel width last
+// reported by on_size_change.
 export function previewBody(view, t) {
   const pp = view.pp;
   if (!pp || pp.path !== view.file) return div();
   if (pp.error !== null) return div().id("puml-preview").flex_1().min_h(0).p(12).text_color(t.dim).child(pp.error);
-  if (pp.diagrams !== null) {
-    const items = [];
-    for (const diagram of pp.diagrams) {
-      let el = image(`${RENDER_ROOT}/${pp.folderName}/${diagram.name}`);
-      if (diagram.width !== null) el = el.w(diagram.width).h(diagram.height);
-      items.push(el);
-    }
-    return v_flex().id("puml-preview-diagrams").flex_1().min_h(0).overflow_scrollbar()
-      .p(12).gap(12).items_start().children(items);
-  }
-  return div().id("puml-preview").flex_1().min_h(0).p(12).text_color(t.dim).child(RENDERING_LABEL);
+  return v_flex().id("puml-preview-pane").flex_1().min_h(0)
+    .child(previewZoomRow(view, t))
+    .child(previewDiagrams(view, pp, t));
 }
 
-// previewToggle(VIEW, CX): the click. To Preview: fresh state for the open file and a spawned
-// render. To Source: the stock editor shows again; a render still in flight becomes a no-op that
-// cleans its folder (its state object is the one marked off here).
+// previewZoomRow(VIEW, THEME): the −/+ /Fit row above the diagram, styled like the toggle. − and +
+// walk the ladder (clamped at the ends), Fit returns to the fit factor.
+function previewZoomRow(view, t) {
+  const button = (id, label, press) =>
+    div().id(id).cursor_pointer().rounded(7).px(8).py(2).text_size(12).text_color(t.dim)
+      .hover(s => s.bg(t.hover)).on_click((_e, cx) => press(view, cx)).child(label);
+  return h_flex().id("puml-zoom-row").flex_none().px(14).pt(2).pb(6).gap(6).items_center()
+    .child(button("puml-zoom-out", "−", previewZoomOut))
+    .child(button("puml-zoom-in", "+", previewZoomIn))
+    .child(button("puml-zoom-fit", "Fit", previewZoomFit));
+}
+
+// previewDiagrams(VIEW, PP): the picture area — every diagram of the file stacked in file order,
+// each image element sized by the current factor (a sized image scales the whole picture; an SVG
+// without a natural size stays unsized), scrollable in both directions. While the first render is
+// still running there is nothing to show but the label. The area reports its size through
+// on_size_change, so Fit follows the panel when it is resized.
+function previewDiagrams(view, pp, t) {
+  if (pp.diagrams === null) {
+    return div().id("puml-preview").flex_1().min_h(0).p(12).text_color(t.dim).child(RENDERING_LABEL);
+  }
+  const factor = currentFactor(pp);
+  const items = [];
+  for (const diagram of pp.diagrams) {
+    let el = image(`${RENDER_ROOT}/${pp.folderName}/${diagram.name}`);
+    const size = scaledSize(diagram, factor);
+    if (size !== null) el = el.w(size.width).h(size.height);
+    items.push(el);
+  }
+  return v_flex().id("puml-preview-diagrams").flex_1().min_h(0).overflow_scrollbar()
+    .on_size_change((box, cx) => previewPanelResized(view, box, cx))
+    .p(12).gap(12).items_start().children(items);
+}
+
+// currentFactor(PP): the factor the diagrams are shown at right now — the chosen ladder step, or,
+// in Fit mode, the largest factor ≤ 100 % at which the widest diagram of the file fits the panel
+// width minus its padding. Without a known panel width or a known natural width there is nothing
+// to fit against: 100 %.
+function currentFactor(pp) {
+  if (pp.factor !== null) return pp.factor;
+  const widest = widestDiagramWidth(pp.diagrams ?? []);
+  if (widest === null || pp.panelWidth === null) return 1;
+  return fitFactor(widest, pp.panelWidth);
+}
+
+// previewZoomIn / previewZoomOut (VIEW, CX): one ladder step up or down from the factor in force
+// (in Fit mode that is the fit factor), clamped at the ends of the ladder.
+export function previewZoomIn(view, cx) {
+  const pp = view.pp;
+  if (!pp || !pp.on || pp.path !== view.file) return;
+  pp.factor = zoomStep(currentFactor(pp), 1);
+  cx.notify();
+}
+
+export function previewZoomOut(view, cx) {
+  const pp = view.pp;
+  if (!pp || !pp.on || pp.path !== view.file) return;
+  pp.factor = zoomStep(currentFactor(pp), -1);
+  cx.notify();
+}
+
+// previewZoomFit(VIEW, CX): back to Fit — the factor is recomputed from the panel width the next
+// time the body is built.
+export function previewZoomFit(view, cx) {
+  const pp = view.pp;
+  if (!pp || !pp.on || pp.path !== view.file) return;
+  pp.factor = null;
+  cx.notify();
+}
+
+// previewPanelResized(VIEW, BOX, CX): the picture area reported its size (on first layout and on
+// every change). The report is in window pixels, the elements are sized in script units, and the
+// person's zoom is the ratio between the two. Fit follows the panel: a changed width redraws the
+// pane while Fit is active; with a chosen factor nothing moves, but the width is kept so a later
+// Fit computes against it.
+function previewPanelResized(view, box, cx) {
+  const pp = view.pp;
+  if (!pp || !pp.on) return;
+  const width = box?.width;
+  if (!Number.isFinite(width) || width <= 0) return;
+  const units = width / (settings()?.zoom || 1);
+  const changed = pp.panelWidth !== units;
+  pp.panelWidth = units;
+  if (changed && pp.factor === null) cx.notify();
+}
+
+// previewToggle(VIEW, CX): the click. To Preview: the render state starts fresh (diagrams, error,
+// folder) while the zoom state survives a Source round trip of the same file — only a newly opened
+// file resets it — and the render, the folder watch and the appearance poll start. To Source: the
+// stock editor shows again and the background work stops; a render still in flight becomes a
+// no-op that cleans its folder.
 export function previewToggle(view, cx) {
   if (checking()) return;
   const pp = view.pp;
   if (pp && pp.on && pp.path === view.file) {
-    pp.on = false;
+    stopPreviewWork(pp);
     pp.busy = false;
   } else if (view.file) {
-    view.pp = { path: view.file, on: true, diagrams: null, folderName: null, error: null, busy: true, folder: null, seq: 0 };
-    cx.spawn(async taskCx => {
-      await renderNow(view);
-      taskCx.notify();
-    });
+    const previous = pp && pp.path === view.file ? pp : null;
+    view.pp = {
+      path: view.file, on: true, diagrams: null, folderName: null, error: null,
+      busy: true, folder: previous ? previous.folder : null, seq: 0,
+      factor: previous ? previous.factor : null, panelWidth: previous ? previous.panelWidth : null,
+      dark: settings()?.dark === true, dirty: false, watch: null, debounce: null, poll: null,
+    };
+    startRender(view, cx);
+    startWatchLoop(view, cx);
+    startAppearancePoll(view, cx);
   }
   cx.notify();
+}
+
+// stopPreviewWork(PP): the preview's background work stops — `on` goes false first, so a render
+// still in flight becomes the no-op that cleans its folder; then the watch is cancelled (its
+// pending call resolves and the loop's next check ends it), and the pending debounce and the
+// appearance poll are cancelled.
+function stopPreviewWork(pp) {
+  pp.on = false;
+  if (pp.watch) { pp.watch.cancel(); pp.watch = null; }
+  if (pp.debounce) { pp.debounce.cancel(); pp.debounce = null; }
+  if (pp.poll) { pp.poll.cancel(); pp.poll = null; }
+}
+
+// parentDirOf(PATH): the file's folder, with the trailing slash ("docs/flow.puml" → "docs/",
+// "flow.puml" → "" — the root itself).
+function parentDirOf(path) {
+  const slash = path.lastIndexOf("/");
+  return slash === -1 ? "" : path.slice(0, slash + 1);
+}
+
+// startWatchLoop(VIEW, CX): while the preview is shown, watch the open file's folder and render
+// when the file's own path changes — about half a second after the last event of a burst (the
+// debounce); batches that name other paths are ignored. The loop ends when the preview is left or
+// another file is opened (the state checks around every await), when the view closes (the app
+// cancels a copy's pending watch calls and stops its tasks), and when the folder cannot be
+// watched (a hand refresh — Source and back — still re-renders).
+function startWatchLoop(view, cx) {
+  const pp = view.pp;
+  const path = view.file, root = view.root;
+  if (!pp || !root) return;
+  const watched = under(root, parentDirOf(path));
+  const absolute = under(root, path);
+  cx.spawn(async taskCx => {
+    for (;;) {
+      if (view.pp !== pp || !pp.on || view.file !== path) return;
+      let changed;
+      try {
+        pp.watch = watchFolder(watched);
+        changed = await pp.watch;
+      } catch { return; }
+      pp.watch = null;
+      if (view.pp !== pp || !pp.on || view.file !== path) return;
+      if (!changed.includes(absolute)) continue;
+      scheduleDebouncedRender(view, taskCx);
+    }
+  });
+}
+
+// startAppearancePoll(VIEW, CX): the palette is chosen when a render starts, so a switch between
+// light and dark while the preview is shown must start one. Nothing in the app announces the
+// switch, so the poll compares the appearance this often for as long as the preview is shown
+// (cancelled with it).
+function startAppearancePoll(view, cx) {
+  const pp = view.pp;
+  pp.poll = cx.timer.every(APPEARANCE_POLL_MS, pollCx => {
+    if (!pp.on || view.pp !== pp || view.file !== pp.path) return;
+    const dark = settings()?.dark === true;
+    if (pp.dark === dark) return;
+    pp.dark = dark;
+    if (pp.busy) { pp.dirty = true; return; } // the render in flight is followed by one more, in the new palette
+    scheduleImmediateRender(view, pollCx);
+  });
+}
+
+// scheduleDebouncedRender(VIEW, CX): the open file changed — render about half a second after the
+// last event of the burst; another event restarts the wait. While a render is in flight the
+// change is remembered instead: the running render is followed by one more.
+function scheduleDebouncedRender(view, cx) {
+  const pp = view.pp;
+  if (!pp || !pp.on) return;
+  if (pp.busy) { pp.dirty = true; return; }
+  if (pp.debounce) pp.debounce.cancel();
+  pp.debounce = cx.timer.after(RENDER_DEBOUNCE_MS, timerCx => {
+    pp.debounce = null;
+    startRender(view, timerCx);
+  });
+}
+
+// scheduleImmediateRender(VIEW, CX): a re-render that needs no debounce (the appearance changed).
+function scheduleImmediateRender(view, cx) {
+  const pp = view.pp;
+  if (!pp || !pp.on) return;
+  if (pp.busy) { pp.dirty = true; return; }
+  if (pp.debounce) { pp.debounce.cancel(); pp.debounce = null; }
+  startRender(view, cx);
+}
+
+// startRender(VIEW, CX): the spawned render of one request, and the notification when it ends.
+function startRender(view, cx) {
+  cx.spawn(async taskCx => {
+    await runRender(view);
+    taskCx.notify();
+  });
+}
+
+// runRender(VIEW): one render, plus one more while changes arrived during it — each render
+// consumes the changes that arrived during its run, so the panel ends on the last state of the
+// file. The zoom survives: renderNow touches only the render's data, never the zoom state.
+async function runRender(view) {
+  await renderNow(view);
+  const pp = view.pp;
+  while (pp && pp.on && pp.path === view.file && pp.dirty) {
+    pp.dirty = false;
+    await renderNow(view);
+  }
 }
 
 // --- The render ----------------------------------------------------------------------------------
