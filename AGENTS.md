@@ -8,6 +8,7 @@ after the plugin's `id`, so the TUI `herdr` installs a plugin as a subdirectory 
 - `files-drag/` — drag a Files panel row onto a terminal panel: Herdr prints the absolute path, quoted, without Enter.
 - `branch-switch/` — the branch name in a pane header becomes clickable (Herdr desktop ≥ 0.1.20): a popup branch list of that pane's repository, with a filter and a fetch button; picking one runs `git switch`.
 - `space-folder/` — the spaces sidebar's "+" and cmd-n ask which folder a new space lives in: the OS folder picker feeds the stock `space.new` command.
+- `plantuml-preview/` — a Preview/Source toggle on PlantUML files in the Files panel renders the diagram in place (zoom/fit, dark-light palettes, live refresh): install downloads the pinned native PlantUML engine (no Java/Graphviz).
 
 A plugin folder contains: `README.md`, `herdr-plugin.toml` (manifest; actions wrap `install.sh` argv-style, no shell), `install.sh` (works standalone, idempotent, with refresh and uninstall), and `tests/`.
 
