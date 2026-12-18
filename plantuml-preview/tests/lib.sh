@@ -108,7 +108,8 @@ assert_no_leftover_temp_files() {
 # assert_patched_mod: the clone carries the plugin's three marked regions, each right after its
 # anchor, delimited by the exact marker lines (the starts and ends are indented like their anchors).
 assert_patched_mod() {
-  local file="$(clone_dir)/main.js" n line next close
+  local file n line next close
+  file="$(clone_dir)/main.js"
   assert_exists "$file"
   assert_line_count "$file" "$BLOCK_START" 3
   assert_line_count "$file" "$BLOCK_END" 3
@@ -128,7 +129,8 @@ assert_patched_mod() {
 
 # assert_patched_layout: the layout clone points the Files block at my-files and keeps the block's own id.
 assert_patched_layout() {
-  local file="$(layout_file)"
+  local file
+  file="$(layout_file)"
   assert_exists "$file"
   assert_line_count "$file" '"mod": "my-files"' 1
   assert_line_count "$file" '"mod": "files"' 0
@@ -196,7 +198,8 @@ with_files_drag_patch() {
 
 # assert_drag_intact: files-drag's insert line is still exactly once, right after its anchor.
 assert_drag_intact() {
-  local file="$(clone_dir)/main.js" line
+  local file line
+  file="$(clone_dir)/main.js"
   assert_line_count "$file" '.drag_paths(' 1
   line=$(grep -nF -- "$DRAG_ANCHOR" "$file" | cut -d: -f1)
   [ "$(sed -n "$((line + 1))p" "$file")" = "$DRAG_INSERT" ] || fail "expected files-drag's insert right after its anchor"
