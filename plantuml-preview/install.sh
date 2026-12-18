@@ -880,6 +880,7 @@ install_preview() {
       verify_patched_layout "$WORK_DIR/my-layout.json"
       [ "$CREATED_LAYOUT" = 1 ] || cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
     fi
+    # shellcheck disable=SC2086  # the list is split into module names by design (they carry no spaces)
     stage_modules $missing_modules
 
     # Write. The mod first (the block and the modules belong together), then the modules, then the layout.
@@ -887,6 +888,7 @@ install_preview() {
       PATCHED_MOD=1
       replace_file "$WORK_DIR/mod-main.js" "$CLONE_MOD_JS" || fail "could not write $CLONE_MOD_JS"
     fi
+    # shellcheck disable=SC2086  # as above
     write_modules $missing_modules
     if [ "$need_layout" = 1 ]; then
       PATCHED_LAYOUT=1
