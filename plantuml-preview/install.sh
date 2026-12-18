@@ -879,11 +879,13 @@ install_preview() {
 }
 
 # --- uninstall ---------------------------------------------------------------------------------
-# Return what install changed, nothing else: the marked block, the sibling modules and the note go.
-# While the clone still carries another plugin's block (files-drag's), the clone and the layout are
-# left untouched. Otherwise the layout's Files block points back at the stock Files mod, the clone is
-# set aside (hidden inside mods/, which ignores hidden entries) and deleted once the run is verified,
-# the layout clone stays (other plugins may use it), and the engine folder is deleted when present.
+# Return what install changed, nothing else: the marked block, the sibling modules, the note and
+# the engine folder go — the engine folder (this plugin's download) is deleted whenever it exists,
+# beside files-drag included; a later install retries the download by design. While the clone still
+# carries another plugin's block (files-drag's), the clone and the layout are left untouched.
+# Otherwise the layout's Files block points back at the stock Files mod, and the clone is set aside
+# (hidden inside mods/, which ignores hidden entries) and deleted once the run is verified; the
+# layout clone stays (other plugins may use it).
 
 uninstall_preview() {
   local did_work=0 done="" drag_present=0
@@ -910,24 +912,22 @@ uninstall_preview() {
   # Without any trace of this plugin there is nothing to uninstall — the clone and the layout stay
   # whatever they point at (a Files block pointed at my-files is no proof this plugin put it there).
   # With traces: another plugin's patch in the same clone (files-drag's drag source) keeps the clone
-  # and the layout in place, and the engine folder with them (per the ticket); otherwise the clone
-  # is this plugin's to remove — the layout goes back to the stock mod and the engine folder goes.
+  # and the layout in place; otherwise the clone is this plugin's to remove — the layout goes back
+  # to the stock mod. The engine folder goes in every case where it exists.
   if [ "$clone_exists" = 1 ] && [ "$(count_lines_with '.drag_paths(' "$CLONE_MOD_JS")" -gt 0 ]; then
     drag_present=1
   fi
-  [ "$remove_block$need_glue$need_logic$need_note" = "0000" ] || did_work=1
+  [ "$remove_block$need_glue$need_logic$need_note$remove_engine" = "00000" ] || did_work=1
   if [ "$did_work" = 1 ]; then
     if [ "$clone_exists" = 1 ] && [ "$drag_present" = 0 ]; then
       remove_clone=1
       need_glue=0 need_logic=0 # the modules are inside the clone and go with it
     else
       revert_layout=0
-      remove_engine=0
       remove_clone=0
     fi
   else
     revert_layout=0
-    remove_engine=0
     remove_clone=0
   fi
 
