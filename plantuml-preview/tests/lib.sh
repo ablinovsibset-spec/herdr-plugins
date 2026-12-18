@@ -241,12 +241,14 @@ engine_dir() { printf '%s\n' "$HERDR_APP_HOME/plantuml-preview"; }
 # --- The engine fixtures ------------------------------------------------------------------------
 # The suite never downloads (the spec's rule), so a fixture archive cannot carry the real pinned
 # SHA-256 of a 50 MB release archive. The seam is PLANTUML_PINS_FILE (see install.sh): the suite
-# builds a small fixture archive, computes its real size and SHA-256 with the real shasum, and
-# points install.sh's pinned records at those. `shasum` and `unzip` stay real throughout: every
-# check the installer makes against the fixture is the check it makes against the real download.
+# builds a small fixture archive with the stock `zip`, computes its real size and SHA-256 with the
+# real shasum, and points install.sh's pinned records at those. `shasum` and `unzip` stay real
+# throughout: every check the installer makes against the fixture is the check it makes against the
+# real download. These three system tools are the suite's only ones beyond bash.
 
-# The pinned asset and executable names (research notes §4; the Linux executables were read out of
-# the real archives — see .plan-pp20.md).
+# The pinned asset and executable names (research notes on spec #18, section 4). Each Linux archive
+# is a flat list of the executable and the runtime's shared libraries; the executable's name, which
+# the notes do not record, was read out of the real archives' central directories.
 ENGINE_ASSET_macos_arm64="native-plantuml-macos-arm64-1.2026.10.zip"
 ENGINE_ASSET_linux_amd64="native-plantuml-linux-amd64-1.2026.10.zip"
 ENGINE_ASSET_linux_arm64="native-plantuml-linux-arm64-1.2026.10.zip"

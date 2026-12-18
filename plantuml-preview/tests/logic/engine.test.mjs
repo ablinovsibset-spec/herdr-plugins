@@ -83,7 +83,7 @@ describe("engineLookup", () => {
 
 describe("engineArgs", () => {
   const file = "/Users/me/proj/sequence.puml";
-  const outDir = "/Users/aleksandr/.config/herdr-app/.puml-render/2026-12-18T10-00-00";
+  const outDir = "/Users/me/.config/herdr-app/.plantuml-preview/2026-12-18T10-30-00-123Z";
 
   test("the light call is the verified invocation plus the transparent background", () => {
     const call = engineArgs({ file, outDir, dark: false });

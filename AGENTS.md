@@ -18,7 +18,9 @@ The installers are long (`space-folder/install.sh` is 1,800 lines), and so are t
 
 ## Testing
 
-Pure bash, no dependencies; the installer is tested against a `herdr-app` stub on a fake `HERDR_APP_HOME`:
+Pure bash, no dependencies — the plantuml-preview installer suite also uses the system's own
+`shasum`, `unzip` and `zip` for its engine fixtures; the installer is tested against a `herdr-app`
+stub on a fake `HERDR_APP_HOME`:
 
 ```sh
 bash files-drag/tests/run.sh              # installer tests; [name-filter] selects by substring
