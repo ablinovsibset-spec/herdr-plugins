@@ -24,6 +24,8 @@ bash branch-switch/tests/run.sh           # установщик branch-switch
 bash branch-switch/tests/logic/run.sh     # логика веток, node --test
 bash space-folder/tests/run.sh            # установщик space-folder
 bash space-folder/tests/logic/run.sh      # логика решений, node --test
+bash plantuml-preview/tests/run.sh        # установщик plantuml-preview против заглушек herdr-app/curl
+bash plantuml-preview/tests/logic/run.sh  # логика превью, node --test
 ```
 
 Эти же сьюты плюс shellcheck гоняются в CI (`.github/workflows/tests.yml`) на каждый пуш и на каждый

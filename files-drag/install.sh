@@ -144,6 +144,11 @@ export MOD_INSERT='        .drag_paths([`${this.root}/${path}`], { on: this.on }
 # The Files block of the stock main layout keeps its id ("files") and only points at the mod clone.
 export LAYOUT_ANCHOR='"mod": "files"'
 export LAYOUT_REPLACEMENT='"mod": "my-files"'
+# plantuml-preview lives in the same Files clone; this line opens its block there. refresh drops
+# that block (only the drag patch is re-applied), so the note below names how to re-run its install.
+NEIGHBOR_PREVIEW_MARKER='// plantuml-preview: start'
+# The command the neighbor note names (the slug appears once, here).
+NEIGHBOR_REINSTALL_CMD='herdr plugin install ablinovsibset-spec/herdr-plugins/plantuml-preview'
 
 # Scratch space for Herdr output, patched files and backups: outside the Herdr home, which Herdr watches.
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-files-drag.XXXXXX") || fail "cannot create a temporary directory"
@@ -461,10 +466,14 @@ install_drag() {
 # The previous clone is set aside under mods-old/ (outside mods/, which Herdr scans); the layout
 # clone is not touched, so manual layout edits survive.
 refresh_mod() {
-  local stash n
+  local stash n neighbor_preview=0
   [ -d "$CLONE_MOD_DIR" ] || fail "nothing to refresh, run install first: $CLONE_MOD_DIR does not exist"
   pre_flight
   require_anchor "$MOD_ANCHOR" "$STOCK_MOD_JS"
+
+  # Remember, before the clone is set aside, whether it carried a plantuml-preview block: refresh
+  # re-applies only the drag patch, so that block is dropped with the old clone.
+  [ "$(count_lines_with "$NEIGHBOR_PREVIEW_MARKER" "$CLONE_MOD_JS")" -gt 0 ] && neighbor_preview=1
 
   mkdir -p "$OLD_MODS_DIR" || fail "cannot create $OLD_MODS_DIR"
   stash="$OLD_MODS_DIR/$CLONE_MOD_NAME.old-$(date +%Y%m%d-%H%M%S)"
@@ -486,6 +495,11 @@ refresh_mod() {
   verify_with_herdr
   finish_run
   echo "refreshed: mods/my-files was re-created from the current stock Files mod and patched"
+  # The neighbor rule (US45): the preview never vanishes silently. This only names the command;
+  # this installer never runs another installer.
+  if [ "$neighbor_preview" = 1 ]; then
+    echo "note: the previous clone carried a plantuml-preview block; this refresh dropped it, re-run plantuml-preview's install to restore it: $NEIGHBOR_REINSTALL_CMD"
+  fi
 }
 
 # --- main --------------------------------------------------------------------------------------

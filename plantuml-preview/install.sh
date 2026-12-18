@@ -1,0 +1,1108 @@
+#!/usr/bin/env bash
+# plantuml-preview (a plugin of ablinovsibset-spec/herdr-plugins): PlantUML previews in the Herdr
+# desktop Files panel. This version switches the preview on: the Files clone's marked block is the
+# real hook — a Preview / Source toggle for the five PlantUML extensions and the preview branch of
+# the content area — backed by the glue module (plantuml-preview.js: the engine call, the per-render
+# folder inside the hidden .plantuml-preview folder in the Herdr home, the stacked SVGs at their
+# natural size) and the pure logic module. A .puml, .plantuml, .pu, .iuml or .wsd file still opens
+# as source; Preview renders its diagrams (errors included: a syntax error shows PlantUML's message
+# with its line number, a render over 10 seconds stops, a missing engine says what to run, files on
+# other machines say so, and Source is one click away).
+#
+# This version also installs the machinery and the engine: the Files clone and the layout clone
+# (created only when missing, under the names files-drag uses), the layout's Files block pointed at
+# the clone, and the pinned native PlantUML build downloaded, verified (byte size, then SHA-256) and
+# unpacked into the engine folder. A failed or impossible download only warns: the preview falls
+# back to a plantuml on PATH, and the marked agents-file note is written either way.
+#
+# Usage: install.sh [install|refresh|uninstall]
+#   install    (default) Clone the stock Files mod and main layout through Herdr (only when missing),
+#              point the layout's Files block at the clone, write the marked block and the sibling
+#              modules into the clone, show the cloned layout, and download the native PlantUML
+#              engine for the platform into <home>/plantuml-preview — skipped when the unpacked
+#              version already matches the pinned one (idempotent; files-drag's patch in the same
+#              clone is left untouched; a failed download only warns)
+#   refresh    Re-apply the marked block and the sibling modules onto the current Files clone after
+#              validating the anchors (files-drag's patch in it untouched; a stale standalone clone
+#              is re-created from the current stock Files mod; the engine is downloaded again only
+#              when the pinned version differs)
+#   uninstall  Remove the marked block, the sibling modules and the note. Beside files-drag the clone
+#              and the layout stay; standalone the Files block returns to the stock mod, the clone is
+#              removed, and the engine folder is deleted when present
+#   --help     show this help
+# Works with HERDR_APP_HOME when set, otherwise ~/.config/herdr-app. Bash 3.2 + BSD awk/grep/sed only.
+
+set -u
+
+# --- Rollback state ----------------------------------------------------------------------------
+# What this run has changed in the Herdr home so far. Set right BEFORE each change, so a failure in
+# the middle of a change still restores a sane state. Herdr keeps working on the last working version.
+CREATED_MOD=0       # this run cloned mods/my-files
+CREATED_LAYOUT=0    # this run cloned layouts/my-layout.json
+PATCHED_MOD=0       # this run replaced mods/my-files/main.js (backup: $WORK_DIR/mod-main.js.bak)
+PATCHED_LAYOUT=0    # this run replaced layouts/my-layout.json (backup: $WORK_DIR/my-layout.json.bak)
+CREATED_GLUE=0      # this run wrote mods/my-files/plantuml-preview.js
+PATCHED_GLUE=0      # this run overwrote it (backup: $WORK_DIR/plantuml-preview.js.bak)
+CREATED_LOGIC=0     # this run wrote mods/my-files/plantuml-preview-logic.js
+PATCHED_LOGIC=0     # this run overwrote it (backup: $WORK_DIR/plantuml-preview-logic.js.bak)
+TEMP_FILE=""        # a hidden temporary file in the Herdr home on its way onto a target (replace_file)
+HOME_STAGING=""     # engine install: the hidden unpacked engine in the home on its way onto $ENGINE_DIR
+KEEP_WORK_DIR=0     # a rollback could not restore a backup: keep $WORK_DIR (and the backup) for the person
+SHOWN_BEFORE=""     # the layout Herdr showed before this run
+SHOWN_CHANGED=0     # this run switched the shown layout (layout.clone switches too)
+CLONE_ASIDE=""      # uninstall: the clone folder moved to mods/.my-files.$$.old (deleted for real on success)
+ENGINE_ASIDE=""     # uninstall: the engine folder moved aside (deleted for real on success)
+REFRESH_STASH=""    # refresh: the stale clone moved to mods-old/ (rollback moves it back; kept on success)
+REMOVED_GLUE=0      # uninstall: this run deleted the glue module (kept at $WORK_DIR/plantuml-preview.js.removed)
+REMOVED_LOGIC=0     # uninstall: this run deleted the logic module (kept likewise)
+REMOVED_LAYOUT_REF=0 # uninstall: this run returned the Files block to the stock mod (backup as PATCHED_LAYOUT)
+NOTE_CHANGED=0      # this run appended the note to AGENTS.local.md, or uninstall removed the block
+
+# replace_file SRC DST: put SRC (computed and verified in $WORK_DIR) at DST without ever showing Herdr
+# a half-written DST: SRC is moved to a hidden temporary file next to DST (Herdr ignores hidden files; a
+# move from the temporary directory may be a copy on another volume), which is then renamed onto DST.
+# The temporary file is tracked in TEMP_FILE, so a rollback (or an interrupt) removes it.
+replace_file() {
+  TEMP_FILE="${2%/*}/.${2##*/}.$$.tmp"
+  mv "$1" "$TEMP_FILE" && mv -f "$TEMP_FILE" "$2" || return 1
+  TEMP_FILE=""
+}
+
+# rollback: best-effort restore of everything this run changed; never fails itself.
+rollback() {
+  # 13 change flags above, one zero each; the list-shaped flags join as their emptiness below.
+  [ "$CREATED_MOD$CREATED_LAYOUT$PATCHED_MOD$PATCHED_LAYOUT$CREATED_GLUE$PATCHED_GLUE$CREATED_LOGIC$PATCHED_LOGIC$SHOWN_CHANGED$REMOVED_GLUE$REMOVED_LOGIC$REMOVED_LAYOUT_REF$NOTE_CHANGED" = "0000000000000" ] \
+    && [ -z "$CLONE_ASIDE$ENGINE_ASIDE$REFRESH_STASH$TEMP_FILE" ] && return 0
+  echo "rolling back: restoring $HERDR_HOME to the state before this run" >&2
+  if [ "$SHOWN_CHANGED" = 1 ]; then
+    if [ -z "$SHOWN_BEFORE" ]; then
+      echo "rollback: the layout shown before this run is unknown; check 'herdr-app status' and switch if needed" >&2
+    elif [ "$SHOWN_BEFORE" != "$CLONE_LAYOUT_NAME" ] && ! herdr-app 'do' layout.switch "{\"name\":\"$SHOWN_BEFORE\"}" >/dev/null 2>&1; then
+      echo "rollback: could not show layout $SHOWN_BEFORE again; run: herdr-app do layout.switch '{\"name\":\"$SHOWN_BEFORE\"}'" >&2
+    fi
+  fi
+  if [ -n "$CLONE_ASIDE" ]; then
+    rm -rf "$CLONE_MOD_DIR"
+    mv "$CLONE_ASIDE" "$CLONE_MOD_DIR" || echo "rollback: the clone is kept at $CLONE_ASIDE; move it back to $CLONE_MOD_DIR" >&2
+  fi
+  if [ -n "$ENGINE_ASIDE" ]; then
+    mv "$ENGINE_ASIDE" "$ENGINE_DIR" || echo "rollback: the engine folder is kept at $ENGINE_ASIDE; move it back to $ENGINE_DIR" >&2
+  fi
+  if [ "$CREATED_LAYOUT" = 1 ]; then
+    rm -rf "$CLONE_LAYOUT"
+  elif [ "$PATCHED_LAYOUT" = 1 ] || [ "$REMOVED_LAYOUT_REF" = 1 ]; then
+    if ! replace_file "$WORK_DIR/my-layout.json.bak" "$CLONE_LAYOUT"; then
+      KEEP_WORK_DIR=1
+      echo "rollback: could not restore $CLONE_LAYOUT, the backup is kept at $WORK_DIR/my-layout.json.bak" >&2
+    fi
+  fi
+  if [ -n "$REFRESH_STASH" ]; then
+    rm -rf "$CLONE_MOD_DIR"
+    mv "$REFRESH_STASH" "$CLONE_MOD_DIR" || echo "rollback: the previous clone is kept at $REFRESH_STASH; move it back to $CLONE_MOD_DIR" >&2
+  elif [ "$CREATED_MOD" = 1 ]; then
+    rm -rf "$CLONE_MOD_DIR"
+  elif [ "$PATCHED_MOD" = 1 ]; then
+    if ! replace_file "$WORK_DIR/mod-main.js.bak" "$CLONE_MOD_JS"; then
+      KEEP_WORK_DIR=1
+      echo "rollback: could not restore $CLONE_MOD_JS, the backup is kept at $WORK_DIR/mod-main.js.bak" >&2
+    fi
+  fi
+  if [ "$CREATED_GLUE" = 1 ]; then
+    rm -f "$CLONE_GLUE"
+  elif [ "$PATCHED_GLUE" = 1 ]; then
+    replace_file "$WORK_DIR/$GLUE_NAME.bak" "$CLONE_GLUE" || {
+      KEEP_WORK_DIR=1
+      echo "rollback: could not restore $CLONE_GLUE, the backup is kept at $WORK_DIR/$GLUE_NAME.bak" >&2
+    }
+  elif [ "$REMOVED_GLUE" = 1 ]; then
+    cp "$WORK_DIR/$GLUE_NAME.removed" "$CLONE_GLUE" || {
+      KEEP_WORK_DIR=1
+      echo "rollback: could not restore $CLONE_GLUE, the copy is kept at $WORK_DIR/$GLUE_NAME.removed" >&2
+    }
+  fi
+  if [ "$CREATED_LOGIC" = 1 ]; then
+    rm -f "$CLONE_LOGIC"
+  elif [ "$PATCHED_LOGIC" = 1 ]; then
+    replace_file "$WORK_DIR/$LOGIC_NAME.bak" "$CLONE_LOGIC" || {
+      KEEP_WORK_DIR=1
+      echo "rollback: could not restore $CLONE_LOGIC, the backup is kept at $WORK_DIR/$LOGIC_NAME.bak" >&2
+    }
+  elif [ "$REMOVED_LOGIC" = 1 ]; then
+    cp "$WORK_DIR/$LOGIC_NAME.removed" "$CLONE_LOGIC" || {
+      KEEP_WORK_DIR=1
+      echo "rollback: could not restore $CLONE_LOGIC, the copy is kept at $WORK_DIR/$LOGIC_NAME.removed" >&2
+    }
+  fi
+  if [ "$NOTE_CHANGED" = 1 ]; then
+    if ! replace_file "$WORK_DIR/AGENTS.local.md.bak" "$NOTES_FILE"; then
+      KEEP_WORK_DIR=1
+      echo "rollback: could not restore $NOTES_FILE, the backup is kept at $WORK_DIR/AGENTS.local.md.bak" >&2
+    fi
+  fi
+  [ -z "$TEMP_FILE" ] || rm -f "$TEMP_FILE"
+  return 0
+}
+
+# forget_changes: the mode worked and was verified by Herdr; from here on a failure must not undo it
+# (e.g. a note that cannot be written). What uninstall set aside is deleted for real now; refresh's
+# stash under mods-old/ stays (the person's previous clone, outside the folders Herdr scans).
+forget_changes() {
+  CREATED_MOD=0 CREATED_LAYOUT=0 PATCHED_MOD=0 PATCHED_LAYOUT=0 TEMP_FILE="" SHOWN_CHANGED=0
+  CREATED_GLUE=0 PATCHED_GLUE=0 CREATED_LOGIC=0 PATCHED_LOGIC=0
+  REMOVED_GLUE=0 REMOVED_LOGIC=0 REMOVED_LAYOUT_REF=0 NOTE_CHANGED=0
+  [ -z "$CLONE_ASIDE" ] || rm -rf "$CLONE_ASIDE"
+  [ -z "$ENGINE_ASIDE" ] || rm -rf "$ENGINE_ASIDE"
+  CLONE_ASIDE="" ENGINE_ASIDE="" REFRESH_STASH=""
+}
+
+# fail MESSAGE...: report and exit 1, after restoring everything this run had changed.
+fail() {
+  printf 'install.sh: error: %s\n' "$*" >&2
+  rollback
+  exit 1
+}
+
+case "${1:-}" in
+  install | "") MODE=install ;;
+  refresh) MODE=refresh ;;
+  uninstall) MODE=uninstall ;;
+  -h | --help | help)
+    cat <<'EOF'
+Usage: install.sh [install|refresh|uninstall]
+
+  install    (default) Clone the stock Herdr Files mod and main layout through Herdr (only when
+            missing, under the names files-drag uses), point the layout's Files block at the clone,
+            write the plugin's hook and its two sibling modules into the clone, show the cloned
+            layout, and download the pinned native PlantUML 1.2026.10 engine for the platform
+            (macOS arm64, Linux x86_64, Linux aarch64) into the engine folder
+            <home>/plantuml-preview — verified by byte size and SHA-256 before it is unpacked,
+            verified by its version command after. Skipped when the unpacked engine already
+            matches the pinned version. A failed download, a failed check or an unsupported
+            platform (Intel macOS included) never fails the install: a warning names the reason
+            and the fallback — a plantuml on PATH, or re-running install with a network.
+            Idempotent: re-running it changes nothing when everything is already in place, and
+            files-drag's patch in the same clone is left untouched. The preview is switched on:
+            .puml, .plantuml, .pu, .iuml and .wsd files get a Preview / Source toggle; a file
+            still opens as source until Preview is clicked.
+  uninstall  Remove the hook (the import line and the three marked regions), the sibling modules
+            and the note. Beside files-drag the clone and the layout stay. Standalone the Files
+            block returns to the stock mod, the clone is removed, and the engine folder is deleted
+            when present.
+  refresh    Re-apply the hook (the import line and the three marked regions) and the sibling
+            modules onto the current Files clone after validating its anchors — files-drag's patch
+            in it is left byte for byte, and the layout clone is not touched. A stale standalone
+            clone (the anchors gone, no other plugin's block) is re-created from the current stock
+            Files mod, the previous clone kept under mods-old/. The engine is downloaded again
+            only when the pinned version differs from the unpacked one.
+
+Home: $HERDR_APP_HOME or ~/.config/herdr-app
+EOF
+    exit 0 ;;
+  *)
+    echo "install.sh: unexpected argument '$1' (expected install, refresh or uninstall)" >&2
+    echo "Usage: install.sh [install|refresh|uninstall]" >&2
+    exit 2 ;;
+esac
+if [ $# -gt 1 ]; then
+  echo "install.sh: unexpected argument '$2' (only one mode, install, refresh or uninstall, is accepted)" >&2
+  echo "Usage: install.sh [install|refresh|uninstall]" >&2
+  exit 2
+fi
+
+# --- Where things live -------------------------------------------------------------------------
+
+# This script's own directory, wherever it was started from (the TUI runs it with the plugin root as its
+# working directory, a person from anywhere). The note and the re-clone instruction name it.
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || fail "cannot tell where this script is ($0)"
+export SCRIPT_DIR
+
+# Herdr home: HERDR_APP_HOME when set (made absolute, the script may run from any directory),
+# otherwise Herdr desktop's default.
+if [ -n "${HERDR_APP_HOME:-}" ]; then HERDR_HOME="$HERDR_APP_HOME"; else HERDR_HOME="${HOME:-}/.config/herdr-app"; fi
+case "$HERDR_HOME" in
+  /*) ;;
+  *) HERDR_HOME=$(cd "$HERDR_HOME" 2>/dev/null && pwd) || HERDR_HOME="$PWD/$HERDR_HOME" ;;
+esac
+
+command -v herdr-app > /dev/null 2>&1 || fail "herdr-app is not on PATH: install Herdr desktop (0.1.16 or newer) or add it to PATH"
+[ -d "$HERDR_HOME" ] || fail "Herdr home $HERDR_HOME does not exist (HERDR_APP_HOME): start Herdr desktop once, or point HERDR_APP_HOME at its home"
+
+# --- What gets patched -------------------------------------------------------------------------
+
+STOCK_MOD_DIR="$HERDR_HOME/mods/files"
+STOCK_MOD_JS="$STOCK_MOD_DIR/main.js"
+STOCK_LAYOUT="$HERDR_HOME/layouts/main.json"
+CLONE_MOD_NAME=my-files
+CLONE_MOD_DIR="$HERDR_HOME/mods/$CLONE_MOD_NAME"
+CLONE_MOD_JS="$CLONE_MOD_DIR/main.js"
+CLONE_LAYOUT_NAME=my-layout
+CLONE_LAYOUT="$HERDR_HOME/layouts/$CLONE_LAYOUT_NAME.json"
+NOTES_FILE="$HERDR_HOME/AGENTS.local.md"
+ENGINE_DIR="$HERDR_HOME/plantuml-preview" # the engine this install downloads here (outside mods/)
+PLUGIN_MODULE_DIR="$SCRIPT_DIR/mods/my-files" # the sources of the sibling modules, shipped with the plugin
+GLUE_NAME=plantuml-preview.js
+LOGIC_NAME=plantuml-preview-logic.js
+CLONE_GLUE="$CLONE_MOD_DIR/$GLUE_NAME"
+CLONE_LOGIC="$CLONE_MOD_DIR/$LOGIC_NAME"
+
+# --- The engine (downloaded at install) ---------------------------------------------------------
+# The pinned native PlantUML build (research notes on spec #18, section 4): no Java, no Graphviz,
+# no Homebrew. The version, the byte sizes and the SHA-256 values are pinned — GitHub Releases
+# downloads can arrive truncated, so a mismatch is a failed download, never a corrupt release.
+PLANTUML_VERSION=1.2026.10
+# One record per supported platform: <asset>|<bytes>|<sha256>|<executable inside the archive>.
+PIN_macos_arm64='native-plantuml-macos-arm64-1.2026.10.zip|53860643|2048ee3fcaa99e43db4ff5e242b06ee9c0346c047f4649eec61fcf6f68b72372|plantuml'
+PIN_linux_amd64='native-plantuml-linux-amd64-1.2026.10.zip|51097266|ff48ceb0e2c01d80fa96f09d44c84c00f9b8625f711ccc64cd34de57742ba801|plantuml'
+PIN_linux_arm64='native-plantuml-linux-arm64-1.2026.10.zip|49547067|ea47dd16801b249cf27a641acae507eae9398fcaa1794d94095f2da2c7ffc48a|plantuml'
+# Test seam: the suite builds fixture archives and points PLANTUML_PINS_FILE at a file with the
+# same three assignments (the fixture's real size and SHA-256, computed with the real shasum).
+# Never set it by hand — the shipped values above are the verified ones.
+if [ -n "${PLANTUML_PINS_FILE:-}" ] && [ -f "$PLANTUML_PINS_FILE" ]; then
+  # shellcheck disable=SC1090  # the seam is a test-written file by design
+  . "$PLANTUML_PINS_FILE"
+fi
+
+# The three whole-line anchors of the stock Files mod this plugin patches after (Herdr desktop
+# 0.1.21; none of them is files-drag's anchor, so the two patches do not collide). They are matched
+# as whole lines against the clone that is actually there — never against the stock source alone —
+# before anything is written.
+export ANCHOR_SHOWN='        const text = await readTextFile(under(root, path), { on });'
+export ANCHOR_HEADER='        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))'
+export ANCHOR_CONTENT='      .when(Boolean(this.file), el => el.child(this.code'
+
+# The hook's glue module is a sibling of the clone's main.js and must be imported by it (space-folder
+# patches its stock import the same way). The anchor is the stock Files mod's herdr import line; the
+# insert goes right after it, as its own whole line, and strip removes it exactly.
+export ANCHOR_IMPORT='import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";'
+export MOD_INSERT_IMPORT='import { previewBody, previewForget, previewIsPlantUml, previewShown, previewToggleRow } from "./plantuml-preview.js";'
+
+# The hook's four lines — the content that goes between the marker pairs (the block is a thin hook:
+# every decision it makes is a call into the glue module). Their exact syntax is pinned to the stock
+# 0.1.21 render: region 1 runs in `show`'s spawned task after the read (statement position); the
+# header region continues the outer v_flex chain right after the header row — the header's own chain
+# is closed by the anchor line, so the toggle renders as a right-aligned row directly under it, and
+# the preview body is the panel's own flex_1 branch when a preview is shown (the stock content branch
+# below stays for Source only: region 3 just extends its condition).
+export HOOK_SHOWN='        previewForget(this);'
+export HOOK_HEADER='        .when(previewIsPlantUml(this), el => el.child(previewToggleRow(this, t, bare)))'
+export HOOK_PREVIEW='        .when(previewShown(this), el => el.child(previewBody(this, t)))'
+export HOOK_CONTENT='        && !previewShown(this)'
+
+# The plugin's marked block: every region is delimited by these two exact lines (the contract
+# files-drag looks for), inserted right after its anchor with the anchor's indentation. The
+# INDENT8 pair goes after the statement-position anchors (8 spaces), INDENT6 after the content
+# branch's continuation anchor (6 spaces).
+export BLOCK_START='// plantuml-preview: start'
+export BLOCK_END='// plantuml-preview: end'
+export BLOCK_INDENT8_START='        // plantuml-preview: start'
+export BLOCK_INDENT8_END='        // plantuml-preview: end'
+export BLOCK_INDENT6_START='      // plantuml-preview: start'
+export BLOCK_INDENT6_END='      // plantuml-preview: end'
+
+# The Files block of the stock main layout keeps its id ("files") and only points at the mod clone.
+export LAYOUT_ANCHOR='"mod": "files"'
+export LAYOUT_REPLACEMENT='"mod": "my-files"'
+
+# The marked block in the agent notes (the note's own markers, written by write_note below).
+export NOTE_START='<!-- plantuml-preview start -->'
+export NOTE_END='<!-- plantuml-preview end -->'
+
+# Scratch space for Herdr output, patched files and backups: outside the Herdr home, which Herdr watches.
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-plantuml-preview.XXXXXX") || fail "cannot create a temporary directory"
+trap '[ "$KEEP_WORK_DIR" = 1 ] || rm -rf "$WORK_DIR"; [ -z "$HOME_STAGING" ] || rm -rf "$HOME_STAGING"' EXIT
+# An interrupt (Ctrl-C, SIGTERM, a closed terminal) rolls back like a failure: Herdr keeps the last working version.
+trap 'fail "interrupted, rolling back"' INT TERM HUP
+
+# --- Herdr's CLI -------------------------------------------------------------------------------
+
+# run_herdr ARGS...: run a Herdr CLI command; stdout → $WORK_DIR/out, stderr → $WORK_DIR/err,
+# the exit code → HERDR_RC.
+run_herdr() { herdr-app "$@" >"$WORK_DIR/out" 2>"$WORK_DIR/err"; HERDR_RC=$?; }
+
+# oneline FILE: the file's text with line breaks folded to spaces (for messages).
+oneline() { tr '\n' ' ' < "$1" 2>/dev/null; }
+
+# no_window_error RC: true when a Herdr command that needs the window failed because there is none
+# (exit 2, or Herdr's own message on stderr).
+no_window_error() { [ "$1" -eq 2 ] || grep -qF 'no Herdr window' "$WORK_DIR/err" 2>/dev/null; }
+
+# herdr_do COMMAND JSON: `herdr-app do COMMAND JSON`, which needs Herdr's window: refuse when there is
+# none. Otherwise HERDR_RC holds the exit code for the caller's own failure message.
+herdr_do() {
+  run_herdr 'do' "$1" "$2"
+  if no_window_error "$HERDR_RC"; then
+    fail "no Herdr window is running for $HERDR_HOME (herdr-app do $1 exited $HERDR_RC): open Herdr and re-run"
+  fi
+}
+
+# herdr_status: `herdr-app status` (it needs the window too): refuse when there is none. The output is
+# in $WORK_DIR/out, the exit code in HERDR_RC.
+herdr_status() {
+  run_herdr status
+  if no_window_error "$HERDR_RC"; then
+    fail "Herdr's status failed: no Herdr window is running for $HERDR_HOME, open Herdr and re-run ($(oneline "$WORK_DIR/err"))"
+  fi
+}
+
+# herdr_clone mod|layout FROM TO: let Herdr itself create the clone (asset paths, provenance, clicks).
+herdr_clone() {
+  herdr_do "$1.clone" "{\"name\":\"$2\",\"as\":\"$3\"}"
+  [ "$HERDR_RC" -eq 0 ] || fail "Herdr could not clone $2 as $3 (herdr-app do $1.clone exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err")"
+}
+
+# check_mod: Herdr's own mod check. Judged by the exit code only: a WARN line on stderr is normal.
+check_mod() {
+  run_herdr check "$CLONE_MOD_DIR"
+  cat "$WORK_DIR/out"
+  [ "$HERDR_RC" -eq 0 ] || fail "Herdr's check of $CLONE_MOD_DIR failed (herdr-app check exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err"). To rebuild the clone from the current stock mod: bash \"$SCRIPT_DIR/install.sh\" refresh"
+}
+
+# show_status: print Herdr's status; a failing status is a failing install.
+show_status() {
+  herdr_status
+  [ "$HERDR_RC" -eq 0 ] || fail "Herdr's status failed (herdr-app status exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err")"
+  cat "$WORK_DIR/out"
+}
+
+# pre_flight: Herdr's clone and switch commands talk to its window; refuse before touching anything
+# when there is none. Also remembers the layout shown before this run (for a rollback).
+pre_flight() {
+  herdr_status
+  [ "$HERDR_RC" -eq 0 ] || fail "cannot talk to Herdr (herdr-app status exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err")"
+  SHOWN_BEFORE=$(layout_in_status "$WORK_DIR/out")
+}
+
+# layout_in_status FILE: the value of "layout" in a `herdr-app status` output file (pretty or compact JSON).
+layout_in_status() {
+  grep -oE '"layout":[[:space:]]*"[^"]*"' "$1" 2>/dev/null | head -n 1 | sed -E 's/^"layout":[[:space:]]*"([^"]*)"$/\1/'
+}
+
+# ensure_layout_shown: this run created or patched a clone, so Herdr must show the layout clone.
+# layout.clone already switches; anything else needs layout.switch.
+ensure_layout_shown() {
+  herdr_status
+  [ "$HERDR_RC" -eq 0 ] || fail "cannot tell which layout Herdr shows (herdr-app status exited $HERDR_RC): $(oneline "$WORK_DIR/err")"
+  [ "$(layout_in_status "$WORK_DIR/out")" = "$CLONE_LAYOUT_NAME" ] && return 0
+  SHOWN_CHANGED=1
+  herdr_do layout.switch "{\"name\":\"$CLONE_LAYOUT_NAME\"}"
+  [ "$HERDR_RC" -eq 0 ] || fail "Herdr could not show layout $CLONE_LAYOUT_NAME (herdr-app do layout.switch exited $HERDR_RC): $(oneline "$WORK_DIR/out") $(oneline "$WORK_DIR/err")"
+  echo "layout $CLONE_LAYOUT_NAME is now shown"
+}
+
+# --- The edits ---------------------------------------------------------------------------------
+
+# count_lines_with TEXT FILE: number of lines of FILE containing the fixed string TEXT (0 when none
+# or FILE cannot be read).
+count_lines_with() {
+  local n
+  n=$(grep -cF -- "$1" "$2" 2>/dev/null) || n=0
+  printf '%s\n' "${n:-0}"
+}
+
+# count_whole_lines TEXT FILE: number of lines of FILE that are exactly TEXT (leading and trailing
+# whitespace included — the anchors are whole-line anchors).
+count_whole_lines() {
+  local n
+  n=$(grep -xFc -- "$1" "$2" 2>/dev/null) || n=0
+  printf '%s\n' "${n:-0}"
+}
+
+# require_stock_anchor TEXT FILE: TEXT must be on exactly one line of the stock FILE, or the script
+# refuses before creating anything.
+require_stock_anchor() {
+  local n
+  [ -f "$2" ] || fail "$2 not found: it is the stock file this script patches a clone of"
+  n=$(count_whole_lines "$1" "$2")
+  if [ "$n" -eq 0 ]; then
+    fail "anchor not found in $2 ($1): Herdr's stock file changed, this script needs a new anchor. Nothing was patched"
+  elif [ "$n" -ne 1 ]; then
+    fail "anchor found $n times in $2 ($1): refusing to patch, the edit would not be unique. Nothing was patched"
+  fi
+}
+
+# require_stock_layout_anchor TEXT FILE: the layout anchor is matched as a substring (the stock
+# layout is pretty-printed; the anchor line is indented), on exactly one line.
+require_stock_layout_anchor() {
+  local n
+  [ -f "$2" ] || fail "$2 not found: it is the stock file this script patches a clone of"
+  n=$(count_lines_with "$1" "$2")
+  if [ "$n" -eq 0 ]; then
+    fail "anchor not found in $2 ($1): Herdr's stock file changed, this script needs a new anchor. Nothing was patched"
+  elif [ "$n" -ne 1 ]; then
+    fail "anchor found $n times in $2 ($1): refusing to patch, the edit would not be unique. Nothing was patched"
+  fi
+}
+
+# require_clone_anchor TEXT FILE NAME: the anchor must be on exactly one line of the CLONE FILE.
+# A clone without the anchors it was cloned from is stale (Herdr was updated since it was made):
+# the message names the command that rebuilds it, and nothing is written.
+require_clone_anchor() {
+  local n
+  [ -f "$2" ] || fail "$2 not found: it is the clone this script patches"
+  n=$(count_whole_lines "$1" "$2")
+  if [ "$n" -eq 0 ]; then
+    fail "anchor not found in $2 ($1): the clone is stale — Herdr was updated after mods/$CLONE_MOD_NAME was made. To rebuild the clone from the current stock Files mod and re-apply this patch: bash \"$SCRIPT_DIR/install.sh\" refresh. Nothing was patched"
+  elif [ "$n" -ne 1 ]; then
+    fail "anchor found $n times in $2 ($1): refusing to patch, the edit would not be unique. Nothing was patched"
+  fi
+}
+
+# patch_mod SRC DST: DST is SRC with the hook's import line after the stock herdr import and the
+# marked block — the header region's two hook lines between its marker pair, one line for each of
+# the other two regions — after each of the three anchors.
+patch_mod() {
+  awk '
+    $0 == ENVIRON["ANCHOR_IMPORT"] { print; print ENVIRON["MOD_INSERT_IMPORT"]; next }
+    $0 == ENVIRON["ANCHOR_SHOWN"] { print; print ENVIRON["BLOCK_INDENT8_START"]; print ENVIRON["HOOK_SHOWN"]; print ENVIRON["BLOCK_INDENT8_END"]; next }
+    $0 == ENVIRON["ANCHOR_HEADER"] { print; print ENVIRON["BLOCK_INDENT8_START"]; print ENVIRON["HOOK_HEADER"]; print ENVIRON["HOOK_PREVIEW"]; print ENVIRON["BLOCK_INDENT8_END"]; next }
+    $0 == ENVIRON["ANCHOR_CONTENT"] { print; print ENVIRON["BLOCK_INDENT6_START"]; print ENVIRON["HOOK_CONTENT"]; print ENVIRON["BLOCK_INDENT6_END"]; next }
+    { print }' "$1" > "$2"
+}
+
+# strip_mod SRC DST: DST is SRC without the plugin's marked regions (each from a start line to the
+# next end line, both inclusive, any indentation) and without the hook's import line — everything
+# else, files-drag's patch included, is kept byte for byte.
+strip_mod() {
+  awk '
+    $0 == ENVIRON["MOD_INSERT_IMPORT"] { next }
+    {
+      t = $0
+      gsub(/^[ \t]+/, "", t)
+      gsub(/[ \t]+$/, "", t)
+      if (t == ENVIRON["BLOCK_START"]) { skipping = 1; next }
+      if (skipping && t == ENVIRON["BLOCK_END"]) { skipping = 0; next }
+      if (skipping) next
+      print
+    }' "$1" > "$2"
+}
+
+# patch_layout SRC DST: DST is SRC with the Files block's "mod" pointed at the clone.
+patch_layout() {
+  awk '{
+    i = index($0, ENVIRON["LAYOUT_ANCHOR"])
+    if (i) $0 = substr($0, 1, i - 1) ENVIRON["LAYOUT_REPLACEMENT"] substr($0, i + length(ENVIRON["LAYOUT_ANCHOR"]))
+    print
+  }' "$1" > "$2"
+}
+
+# unpatch_layout SRC DST: the reverse (uninstall: the Files block points at the stock mod again).
+unpatch_layout() {
+  awk '{
+    i = index($0, ENVIRON["LAYOUT_REPLACEMENT"])
+    if (i) $0 = substr($0, 1, i - 1) ENVIRON["LAYOUT_ANCHOR"] substr($0, i + length(ENVIRON["LAYOUT_REPLACEMENT"]))
+    print
+  }' "$1" > "$2"
+}
+
+# verify_patched_mod FILE: the computed edit is exactly what was intended.
+verify_patched_mod() {
+  [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$1")" -eq 1 ] || fail "internal error: the hook's import line is not exactly once in the patched mod, nothing was written"
+  [ "$(count_lines_with "$BLOCK_START" "$1")" -eq 3 ] || fail "internal error: the marked block does not start 3 times in the patched mod, nothing was written"
+  [ "$(count_lines_with "$BLOCK_END" "$1")" -eq 3 ] || fail "internal error: the marked block does not end 3 times in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$HOOK_SHOWN" "$1")" -eq 1 ] || fail "internal error: the show hook line is not exactly once in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$HOOK_HEADER" "$1")" -eq 1 ] || fail "internal error: the header hook line is not exactly once in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$HOOK_PREVIEW" "$1")" -eq 1 ] || fail "internal error: the preview hook line is not exactly once in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$HOOK_CONTENT" "$1")" -eq 1 ] || fail "internal error: the content hook line is not exactly once in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$ANCHOR_SHOWN" "$1")" -eq 1 ] || fail "internal error: the show anchor is not unique in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$ANCHOR_HEADER" "$1")" -eq 1 ] || fail "internal error: the header anchor is not unique in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$ANCHOR_CONTENT" "$1")" -eq 1 ] || fail "internal error: the content anchor is not unique in the patched mod, nothing was written"
+}
+
+# verify_stripped_mod SRC FILE: the computed strip removed every region, the import line, and
+# changed nothing else.
+verify_stripped_mod() {
+  [ "$(count_whole_lines "$BLOCK_START" "$2")" -eq 0 ] || fail "internal error: the marked block is still in the stripped mod, nothing was written"
+  [ "$(count_whole_lines "$BLOCK_END" "$2")" -eq 0 ] || fail "internal error: the marked block is still in the stripped mod, nothing was written"
+  [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$2")" -eq 0 ] || fail "internal error: the hook's import line is still in the stripped mod, nothing was written"
+  [ "$(count_lines_with '.drag_paths(' "$1")" -eq "$(count_lines_with '.drag_paths(' "$2")" ] || fail "internal error: the stripped mod lost a line of another plugin's patch, nothing was written"
+}
+
+verify_patched_layout() {
+  [ "$(count_lines_with "$LAYOUT_ANCHOR" "$1")" -eq 0 ] || fail "internal error: the stock mod reference is still in the patched layout, nothing was written"
+  [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$1")" -eq 1 ] || fail "internal error: the mod clone reference is not unique in the patched layout, nothing was written"
+}
+
+verify_unpatched_layout() {
+  [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$1")" -eq 0 ] || fail "internal error: the mod clone reference is still in the reverted layout, nothing was written"
+  [ "$(count_lines_with "$LAYOUT_ANCHOR" "$1")" -eq 1 ] || fail "internal error: the stock mod reference is not unique in the reverted layout, nothing was written"
+}
+
+# --- The agent note ----------------------------------------------------------------------------
+
+# with_script_dir: copy stdin to stdout with every @@SCRIPT_DIR@@ replaced by the script's own directory.
+# ENVIRON (not awk -v): a path is taken literally, backslashes and ampersands included.
+with_script_dir() {
+  awk -v p='@@SCRIPT_DIR@@' '{ while ((i = index($0, p)) > 0) $0 = substr($0, 1, i - 1) ENVIRON["SCRIPT_DIR"] substr($0, i + length(p)); print }'
+}
+
+# write_note: append the marked block to the agent's notes once; never rewrite the file.
+write_note() {
+  if [ -f "$NOTES_FILE" ] && grep -qF '<!-- plantuml-preview start -->' "$NOTES_FILE"; then
+    return 0
+  fi
+  {
+    [ -f "$NOTES_FILE" ] && [ -s "$NOTES_FILE" ] && printf '\n'
+    cat <<'NOTE' | with_script_dir
+<!-- plantuml-preview start -->
+## Files panel: PlantUML preview (plantuml-preview)
+
+- `mods/my-files` (the shared clone of the stock `files` mod) carries the plugin's hook: an import
+  of `./plantuml-preview.js` right after the stock `herdr` import in `main.js`, and three
+  `// plantuml-preview: start` … `// plantuml-preview: end` regions — right after the file read in
+  `show` (resets the preview state on open), after the header's file-name element (the Preview /
+  Source toggle row and the preview branch of the content area — the header's own builder chain is
+  closed by that line, so the toggle is a row of the panel directly under the header), and inside
+  the content branch of `render` (a guard on the stock condition: the editor renders only while
+  Source is shown, so the stock lines are untouched). Two sibling modules sit next to `main.js`:
+  `plantuml-preview.js` (the glue: app API, file access, the engine call, image rendering) and
+  `plantuml-preview-logic.js` (the pure decisions, tested with node).
+- A `.puml`, `.plantuml`, `.pu`, `.iuml` or `.wsd` file (any letter case) shows a Preview / Source
+  toggle; every newly opened file starts in Source. Preview renders every diagram of the file into
+  the hidden `.plantuml-preview/` folder at the root of the Herdr home (outside `mods/`; a Herdr
+  reload happens on any save inside a mod folder, and images load only from the home), names each
+  per-render folder by its creation time, deletes the previous folder of the same view copy once
+  the new picture is shown, and sweeps folders older than ten minutes at a copy's first render.
+  Nothing is ever written into the project. A syntax error shows PlantUML's message with its line
+  number; a render over 10 seconds stops with a message; no engine (re-run this install, or put a
+  `plantuml` on PATH) and files on other machines have their own messages; a vanished file shows
+  the stock wording.
+- The native PlantUML 1.2026.10 engine is in `plantuml-preview/` in the Herdr home, outside
+  `mods/` (Herdr never scans or reloads it). Install downloaded it for the platform (macOS arm64,
+  Linux x86_64 or Linux aarch64) from the pinned GitHub Releases archive, checked its byte size
+  and SHA-256 against the pinned values before unpacking, and verified it by its version command.
+  A download that failed or a platform without a native build only printed a warning: the preview
+  falls back to a `plantuml` on PATH, and re-running install (or refresh) retries the download.
+  Refresh downloads again only when the pinned version differs from the unpacked one.
+- `layouts/my-layout.json` is a clone of the stock `main` layout whose Files block points at
+  `my-files` (`"mod": "my-files"`; the block id stays `files`). The clones are shared with
+  files-drag when that plugin is installed; its patch in the same clone stays untouched.
+- Both clones belong to the user: Herdr never updates them. They were created by Herdr's own
+  `mod.clone` / `layout.clone` commands, which the script re-runs after checking they are missing.
+- Install (idempotent): `bash "@@SCRIPT_DIR@@/install.sh"`, or with the TUI plugin installed
+  `herdr plugin action invoke plantuml-preview.install`. The path is the script's own directory:
+  the `plantuml-preview` folder of a clone of `ablinovsibset-spec/herdr-plugins`, or the installed
+  plugin directory; after a plugin update or reinstall it may change (`herdr plugin list`).
+- Uninstall: `bash "@@SCRIPT_DIR@@/install.sh" uninstall`, or `herdr plugin action invoke
+  plantuml-preview.uninstall`. It removes the hook, the two sibling modules and itself. Beside
+  files-drag the clone and the layout stay; standalone the Files block returns to the stock `files`
+  mod, `mods/my-files` is removed, and the engine folder (`plantuml-preview/` in the Herdr home,
+  outside `mods/`, downloaded by install) is deleted when present.
+- If the script says an anchor was not found, the clone is stale (Herdr was updated after it was
+  made): `bash "@@SCRIPT_DIR@@/install.sh" refresh` re-applies the hook (with the TUI plugin:
+  `herdr plugin action invoke plantuml-preview.refresh`) — standalone it re-creates the clone from
+  the current stock mod, beside files-drag run files-drag's refresh first.
+  Do not patch stock files (Herdr rewrites them on every start).
+- Rollback: `herdr-app do layout.switch '{"name":"main"}'` (or Herdr's `ctrl-alt-shift-escape`),
+  then delete `mods/my-files` and `layouts/my-layout.json` if they are not wanted, and this block.
+<!-- plantuml-preview end -->
+NOTE
+  } >> "$NOTES_FILE" || fail "could not append the note to $NOTES_FILE"
+  echo "appended the note to $NOTES_FILE"
+}
+
+# remove_note SRC DST: DST is SRC without the block from NOTE_START to NOTE_END (both inclusive) and
+# the empty line install put before it. Returns 1 when the end marker is missing after the start
+# marker: such a block is left for a person to remove.
+remove_note() {
+  awk '
+    function out(s) { if (n++) printf "\n"; printf "%s", s }
+    $0 == ENVIRON["NOTE_START"] { skipping = 1; held_valid = 0; next }
+    skipping && $0 == ENVIRON["NOTE_END"] { skipping = 0; next }
+    skipping { next }
+    # Every other line is held back one step, so the empty line before the block can be dropped with it.
+    {
+      if (held_valid) { out(held); held_valid = 0 }
+      if ($0 == "") { held = $0; held_valid = 1; next }
+      out($0); next
+    }
+    END { if (skipping) exit 1; if (held_valid) out(held) }' "$1" > "$2"
+}
+
+# --- How install ends --------------------------------------------------------------------------
+
+# verify_with_herdr: the clones are in place; Herdr's own check of the mod clone.
+verify_with_herdr() {
+  check_mod
+}
+
+# finish_run: the mode is done and verified. Print Herdr's status; from here on a failure must not
+# undo the work (the changes are forgotten), then the engine download is attempted (it only warns)
+# and the agent note is written.
+finish_run() {
+  show_status
+  forget_changes
+  install_engine
+  write_note
+}
+
+# --- The engine download -----------------------------------------------------------------------
+# Everything here only warns, never fails the install: the Files patch stays installed and the
+# preview falls back to a plantuml on PATH. A later install retries the download. Runs after
+# forget_changes, so nothing it does is ever rolled back — its staging lives in $WORK_DIR, and the
+# only thing it puts into the home is the verified engine itself.
+
+warn_engine() { printf 'install.sh: warning: %s\n' "$*" >&2; }
+
+# engine_fallback_note: the tail of every engine warning — what the preview uses instead and how
+# the download comes back.
+engine_fallback_note() {
+  local found
+  found=$(command -v plantuml 2>/dev/null) || found=""
+  if [ -n "$found" ]; then
+    printf 'the preview will use the plantuml on PATH (%s); re-running install retries the download' "$found"
+  else
+    printf 'no plantuml was found on PATH to fall back to; re-running install with a network retries the download'
+  fi
+}
+
+# detect_engine_platform: uname decides (the same platforms the manifest declares). Sets
+# ENGINE_PLATFORM ("macos-arm64", "linux-amd64", "linux-arm64", or "" when unsupported) and, when
+# empty, ENGINE_UNSUPPORTED_REASON.
+detect_engine_platform() {
+  local os arch
+  os=$(uname -s 2>/dev/null) || os=""
+  arch=$(uname -m 2>/dev/null) || arch=""
+  case "$os/$arch" in
+    Darwin/arm64) ENGINE_PLATFORM=macos-arm64; return 0 ;;
+    Linux/x86_64) ENGINE_PLATFORM=linux-amd64; return 0 ;;
+    Linux/arm64 | Linux/aarch64) ENGINE_PLATFORM=linux-arm64; return 0 ;;
+    Darwin/*) ENGINE_PLATFORM=""; ENGINE_UNSUPPORTED_REASON="Intel macOS has no native PlantUML build"; return 0 ;;
+    */*) ENGINE_PLATFORM=""; ENGINE_UNSUPPORTED_REASON="Windows and other systems are not supported by this plugin"; return 0 ;;
+    *) ENGINE_PLATFORM=""; ENGINE_UNSUPPORTED_REASON="the platform could not be detected (uname failed)"; return 0 ;;
+  esac
+}
+
+# engine_up_to_date: the engine folder already holds a runnable engine reporting the pinned version
+# — the download can be skipped. Refresh (a later version) reuses this same check: it downloads
+# again only when the pinned version differs from the unpacked one.
+engine_up_to_date() {
+  [ -x "$ENGINE_DIR/$ENGINE_EXEC" ] || return 1
+  "$ENGINE_DIR/$ENGINE_EXEC" -version 2>/dev/null | grep -qF "PlantUML version $PLANTUML_VERSION"
+}
+
+# install_engine: download, verify (byte size, then SHA-256), unpack whole, make runnable, verify
+# by the version command, delete the staged archive. Skipped when the unpacked version already
+# matches the pinned one. The download is staged in $WORK_DIR (outside the watched folders); the
+# unpacked engine moves into the home through a hidden staging folder (a cross-volume move may be
+# a copy, and the EXIT trap cleans a partial one), then renames onto $ENGINE_DIR in one step.
+install_engine() {
+  detect_engine_platform
+  if [ -z "$ENGINE_PLATFORM" ]; then
+    warn_engine "no engine will be downloaded: $ENGINE_UNSUPPORTED_REASON. $(engine_fallback_note)"
+    return 0
+  fi
+  local pin_var="PIN_${ENGINE_PLATFORM//-/_}"
+  ENGINE_PIN="${!pin_var:-}" # the platform's pinned record: <asset>|<bytes>|<sha256>|<executable>
+  if [ -z "$ENGINE_PIN" ]; then
+    warn_engine "no pinned engine record for $ENGINE_PLATFORM. $(engine_fallback_note)"
+    return 0
+  fi
+  IFS='|' read -r ENGINE_ASSET ENGINE_BYTES ENGINE_SHA ENGINE_EXEC <<< "$ENGINE_PIN"
+  if engine_up_to_date; then
+    echo "the PlantUML $PLANTUML_VERSION engine is already unpacked in $ENGINE_DIR, skipping the download"
+    return 0
+  fi
+  local tool
+  for tool in curl shasum unzip; do
+    command -v "$tool" > /dev/null 2>&1 || { warn_engine "$tool is not on PATH, the engine cannot be downloaded. $(engine_fallback_note)"; return 0; }
+  done
+
+  local staged="$WORK_DIR/$ENGINE_ASSET" rc
+  curl -fSL -o "$staged" "https://github.com/plantuml/plantuml/releases/download/v$PLANTUML_VERSION/$ENGINE_ASSET" 2>"$WORK_DIR/curl.err"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    warn_engine "the engine download failed (curl exited $rc: $(oneline "$WORK_DIR/curl.err")). $(engine_fallback_note)"
+    return 0
+  fi
+  if [ ! -f "$staged" ]; then
+    warn_engine "the engine download produced no file. $(engine_fallback_note)"
+    return 0
+  fi
+
+  local bytes
+  bytes=$(wc -c < "$staged") || bytes=0
+  bytes=$((bytes + 0))
+  if [ "$bytes" -ne "$ENGINE_BYTES" ]; then
+    warn_engine "the engine download is incomplete — expected $ENGINE_BYTES bytes, got $bytes (a truncated download). $(engine_fallback_note)"
+    rm -f "$staged"
+    return 0
+  fi
+
+  local sha
+  sha=$(shasum -a 256 < "$staged") || { warn_engine "the engine download could not be hashed (shasum failed). $(engine_fallback_note)"; rm -f "$staged"; return 0; }
+  sha=${sha%% *} # shasum on stdin prints "HASH -"
+  if [ "$sha" != "$ENGINE_SHA" ]; then
+    warn_engine "the engine download failed its SHA-256 check (expected $ENGINE_SHA, got $sha — a truncated or tampered download, never unpacked). $(engine_fallback_note)"
+    rm -f "$staged"
+    return 0
+  fi
+
+  rm -rf "$WORK_DIR/engine"
+  mkdir -p "$WORK_DIR/engine"
+  unzip -q "$staged" -d "$WORK_DIR/engine" 2>"$WORK_DIR/unzip.err"
+  rc=$?
+  rm -f "$staged" # the staged archive goes once it has been unpacked
+  if [ "$rc" -ne 0 ]; then
+    warn_engine "the downloaded engine archive could not be unpacked (unzip exited $rc: $(oneline "$WORK_DIR/unzip.err")). $(engine_fallback_note)"
+    return 0
+  fi
+  if [ ! -f "$WORK_DIR/engine/$ENGINE_EXEC" ]; then
+    warn_engine "the unpacked engine archive does not contain $ENGINE_EXEC. $(engine_fallback_note)"
+    return 0
+  fi
+  chmod +x "$WORK_DIR/engine/$ENGINE_EXEC" || { warn_engine "could not make $ENGINE_EXEC runnable. $(engine_fallback_note)"; return 0; }
+  if ! "$WORK_DIR/engine/$ENGINE_EXEC" -version 2>"$WORK_DIR/version.err" | grep -qF "PlantUML version $PLANTUML_VERSION"; then
+    warn_engine "the unpacked engine did not report PlantUML version $PLANTUML_VERSION ($(oneline "$WORK_DIR/version.err")). $(engine_fallback_note)"
+    return 0
+  fi
+
+  if [ -d "$ENGINE_DIR" ]; then
+    rm -rf "$ENGINE_DIR" || { warn_engine "could not replace the engine folder $ENGINE_DIR. $(engine_fallback_note)"; return 0; }
+  fi
+  HOME_STAGING="$HERDR_HOME/.plantuml-preview.$$.new"
+  mv "$WORK_DIR/engine" "$HOME_STAGING" || { warn_engine "could not move the unpacked engine into $HERDR_HOME. $(engine_fallback_note)"; return 0; }
+  mv "$HOME_STAGING" "$ENGINE_DIR" || { warn_engine "could not put the engine into $ENGINE_DIR. $(engine_fallback_note)"; return 0; }
+  HOME_STAGING=""
+  echo "downloaded and verified the PlantUML $PLANTUML_VERSION engine ($ENGINE_ASSET, byte size and SHA-256 checked) into $ENGINE_DIR"
+}
+
+# --- install -----------------------------------------------------------------------------------
+
+install_preview() {
+  local mod_state=missing layout_state=missing need_mod=0 need_layout=0 need_glue=0 need_logic=0 need_note=0
+
+  if [ -d "$CLONE_MOD_DIR" ]; then
+    [ -f "$CLONE_MOD_JS" ] || fail "$CLONE_MOD_JS is missing: mods/my-files is not a working clone. Remove the folder and re-run, or rebuild it from the stock mod"
+    local starts ends imports
+    starts=$(count_lines_with "$BLOCK_START" "$CLONE_MOD_JS")
+    ends=$(count_lines_with "$BLOCK_END" "$CLONE_MOD_JS")
+    imports=$(count_whole_lines "$MOD_INSERT_IMPORT" "$CLONE_MOD_JS")
+    if [ "$starts" -eq 3 ] && [ "$ends" -eq 3 ] && [ "$imports" -eq 1 ]; then mod_state=patched
+    elif [ "$starts" -eq 0 ] && [ "$ends" -eq 0 ] && [ "$imports" -eq 0 ]; then mod_state=unpatched
+    else
+      fail "the marked block in $CLONE_MOD_JS is damaged ($starts start and $ends end lines, and the hook's import line $imports times, expected 3 of each and one import): remove the block by hand or rebuild the clone, then re-run"
+    fi
+  fi
+  if [ -f "$CLONE_LAYOUT" ]; then
+    if [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$CLONE_LAYOUT")" -gt 0 ]; then layout_state=patched; else layout_state=unpatched; fi
+  fi
+  [ -f "$CLONE_GLUE" ] || need_glue=1
+  [ -f "$CLONE_LOGIC" ] || need_logic=1
+  if ! { [ -f "$NOTES_FILE" ] && grep -qF '<!-- plantuml-preview start -->' "$NOTES_FILE"; }; then need_note=1; fi
+  [ "$mod_state" = patched ] || need_mod=1
+  [ "$layout_state" = patched ] || need_layout=1
+
+  if [ "$need_mod" = 0 ] && [ "$need_layout" = 0 ] && [ "$need_glue" = 0 ] && [ "$need_logic" = 0 ] && [ "$need_note" = 0 ]; then
+    # Everything is in place: change nothing, switch nothing.
+    echo "already installed: the marked block, the sibling modules, layouts/$CLONE_LAYOUT_NAME.json and the note are in place, nothing to do"
+  else
+    pre_flight
+    # The plugin must be complete before anything is written into the Herdr home.
+    if [ "$need_glue" = 1 ] && [ ! -f "$PLUGIN_MODULE_DIR/$GLUE_NAME" ]; then
+      fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$GLUE_NAME is missing (the glue module this install writes into the clone)"
+    fi
+    if [ "$need_logic" = 1 ] && [ ! -f "$PLUGIN_MODULE_DIR/$LOGIC_NAME" ]; then
+      fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$LOGIC_NAME is missing (the logic module this install writes into the clone)"
+    fi
+    # Validate the anchors on the stock sources before creating anything.
+    if [ "$need_mod" = 1 ]; then
+      require_stock_anchor "$ANCHOR_IMPORT" "$STOCK_MOD_JS"
+      require_stock_anchor "$ANCHOR_SHOWN" "$STOCK_MOD_JS"
+      require_stock_anchor "$ANCHOR_HEADER" "$STOCK_MOD_JS"
+      require_stock_anchor "$ANCHOR_CONTENT" "$STOCK_MOD_JS"
+    fi
+    if [ "$need_layout" = 1 ]; then require_stock_layout_anchor "$LAYOUT_ANCHOR" "$STOCK_LAYOUT"; fi
+
+    if [ ! -d "$CLONE_MOD_DIR" ]; then
+      CREATED_MOD=1
+      herdr_clone mod files "$CLONE_MOD_NAME"
+    fi
+    if [ ! -f "$CLONE_LAYOUT" ]; then
+      CREATED_LAYOUT=1
+      SHOWN_CHANGED=1 # layout.clone shows the clone
+      herdr_clone layout main "$CLONE_LAYOUT_NAME"
+    fi
+    [ -d "$CLONE_MOD_DIR" ] && [ -f "$CLONE_MOD_JS" ] || fail "Herdr did not create $CLONE_MOD_JS"
+    [ -f "$CLONE_LAYOUT" ] || fail "Herdr did not create $CLONE_LAYOUT"
+
+    # Compute the patched files outside the Herdr home and validate them before anything is replaced.
+    # The anchors are validated against the clone that is actually there — never against the stock
+    # source alone: a clone made by an older Herdr may lack them.
+    if [ "$need_mod" = 1 ]; then
+      require_clone_anchor "$ANCHOR_IMPORT" "$CLONE_MOD_JS"
+      require_clone_anchor "$ANCHOR_SHOWN" "$CLONE_MOD_JS"
+      require_clone_anchor "$ANCHOR_HEADER" "$CLONE_MOD_JS"
+      require_clone_anchor "$ANCHOR_CONTENT" "$CLONE_MOD_JS"
+      patch_mod "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js" || fail "could not compute the patched mod"
+      verify_patched_mod "$WORK_DIR/mod-main.js"
+      [ "$CREATED_MOD" = 1 ] || cp "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js.bak" || fail "could not back up $CLONE_MOD_JS"
+    fi
+    if [ "$need_layout" = 1 ]; then
+      local n
+      n=$(count_lines_with "$LAYOUT_ANCHOR" "$CLONE_LAYOUT")
+      if [ "$n" -eq 0 ]; then
+        fail "anchor not found in $CLONE_LAYOUT ($LAYOUT_ANCHOR): the Files block does not reference the stock files mod (changed by hand or by another plugin?). Nothing was patched"
+      fi
+      patch_layout "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json" || fail "could not compute the patched layout"
+      verify_patched_layout "$WORK_DIR/my-layout.json"
+      [ "$CREATED_LAYOUT" = 1 ] || cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
+    fi
+    if [ "$need_glue" = 1 ]; then
+      cp "$PLUGIN_MODULE_DIR/$GLUE_NAME" "$WORK_DIR/$GLUE_NAME" || fail "could not stage $GLUE_NAME"
+    fi
+    if [ "$need_logic" = 1 ]; then
+      cp "$PLUGIN_MODULE_DIR/$LOGIC_NAME" "$WORK_DIR/$LOGIC_NAME" || fail "could not stage $LOGIC_NAME"
+    fi
+
+    # Write. The mod first (the block and the modules belong together), then the layout.
+    if [ "$need_mod" = 1 ]; then
+      PATCHED_MOD=1
+      replace_file "$WORK_DIR/mod-main.js" "$CLONE_MOD_JS" || fail "could not write $CLONE_MOD_JS"
+    fi
+    if [ "$need_glue" = 1 ]; then
+      if [ -f "$CLONE_GLUE" ]; then PATCHED_GLUE=1; else CREATED_GLUE=1; fi
+      replace_file "$WORK_DIR/$GLUE_NAME" "$CLONE_GLUE" || fail "could not write $CLONE_GLUE"
+    fi
+    if [ "$need_logic" = 1 ]; then
+      if [ -f "$CLONE_LOGIC" ]; then PATCHED_LOGIC=1; else CREATED_LOGIC=1; fi
+      replace_file "$WORK_DIR/$LOGIC_NAME" "$CLONE_LOGIC" || fail "could not write $CLONE_LOGIC"
+    fi
+    if [ "$need_layout" = 1 ]; then
+      PATCHED_LAYOUT=1
+      replace_file "$WORK_DIR/my-layout.json" "$CLONE_LAYOUT" || fail "could not write $CLONE_LAYOUT"
+    fi
+    echo "installed: the PlantUML preview is switched on in mods/$CLONE_MOD_NAME and layouts/$CLONE_LAYOUT_NAME.json (.puml files open as source until Preview is clicked)"
+  fi
+
+  verify_with_herdr
+  # This run did some work: the user must end on the clone, even when only the mod was repaired.
+  if [ "$need_mod" = 1 ] || [ "$need_layout" = 1 ]; then ensure_layout_shown; fi
+  finish_run
+}
+
+# --- uninstall ---------------------------------------------------------------------------------
+# Return what install changed, nothing else: the marked block, the sibling modules, the note and
+# the engine folder go — the engine folder (this plugin's download) is deleted whenever it exists,
+# beside files-drag included; a later install retries the download by design. While the clone still
+# carries another plugin's block (files-drag's), the clone and the layout are left untouched.
+# Otherwise the layout's Files block points back at the stock Files mod, and the clone is set aside
+# (hidden inside mods/, which ignores hidden entries) and deleted once the run is verified; the
+# layout clone stays (other plugins may use it).
+
+uninstall_preview() {
+  local did_work=0 done="" drag_present=0
+  local clone_exists=0 remove_block=0
+  local need_glue=0 need_logic=0 need_note=0 revert_layout=0 remove_clone=0 remove_engine=0
+
+  [ -d "$CLONE_MOD_DIR" ] && [ -f "$CLONE_MOD_JS" ] && clone_exists=1
+
+  if [ "$clone_exists" = 1 ]; then
+    local starts ends imports
+    starts=$(count_lines_with "$BLOCK_START" "$CLONE_MOD_JS")
+    ends=$(count_lines_with "$BLOCK_END" "$CLONE_MOD_JS")
+    imports=$(count_whole_lines "$MOD_INSERT_IMPORT" "$CLONE_MOD_JS")
+    if [ "$starts" -gt 0 ] || [ "$ends" -gt 0 ] || [ "$imports" -gt 0 ]; then
+      [ "$starts" -eq "$ends" ] || fail "the marked block in $CLONE_MOD_JS is damaged ($starts start and $ends end lines): remove it by hand, then re-run uninstall"
+      remove_block=1
+    fi
+    [ -f "$CLONE_GLUE" ] && need_glue=1
+    [ -f "$CLONE_LOGIC" ] && need_logic=1
+  fi
+  if [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; then need_note=1; fi
+  if [ -f "$CLONE_LAYOUT" ] && [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$CLONE_LAYOUT")" -gt 0 ]; then revert_layout=1; fi
+  [ -d "$ENGINE_DIR" ] && remove_engine=1
+  # Without any trace of this plugin there is nothing to uninstall — the clone and the layout stay
+  # whatever they point at (a Files block pointed at my-files is no proof this plugin put it there).
+  # With traces: another plugin's patch in the same clone (files-drag's drag source) keeps the clone
+  # and the layout in place; otherwise the clone is this plugin's to remove — the layout goes back
+  # to the stock mod. The engine folder goes in every case where it exists.
+  if [ "$clone_exists" = 1 ] && [ "$(count_lines_with '.drag_paths(' "$CLONE_MOD_JS")" -gt 0 ]; then
+    drag_present=1
+  fi
+  [ "$remove_block$need_glue$need_logic$need_note$remove_engine" = "00000" ] || did_work=1
+  if [ "$did_work" = 1 ]; then
+    if [ "$clone_exists" = 1 ] && [ "$drag_present" = 0 ]; then
+      remove_clone=1
+      need_glue=0 need_logic=0 # the modules are inside the clone and go with it
+    else
+      revert_layout=0
+      remove_clone=0
+    fi
+  else
+    revert_layout=0
+    remove_clone=0
+  fi
+
+  pre_flight
+  if [ "$did_work" = 0 ]; then
+    echo "nothing to uninstall: neither mods/$CLONE_MOD_NAME, the marked block, the sibling modules, the note nor the engine folder is in $HERDR_HOME"
+  else
+    # Compute every edit outside the Herdr home and validate it before anything is replaced.
+    if [ "$revert_layout" = 1 ]; then
+      unpatch_layout "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json" || fail "could not compute the reverted layout"
+      verify_unpatched_layout "$WORK_DIR/my-layout.json"
+      cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
+    fi
+    if [ "$remove_block" = 1 ]; then
+      strip_mod "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js" || fail "could not compute the stripped mod"
+      verify_stripped_mod "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js"
+      cp "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js.bak" || fail "could not back up $CLONE_MOD_JS"
+    fi
+    if [ "$need_glue" = 1 ]; then
+      cp "$CLONE_GLUE" "$WORK_DIR/$GLUE_NAME.removed" || fail "could not copy $CLONE_GLUE aside"
+    fi
+    if [ "$need_logic" = 1 ]; then
+      cp "$CLONE_LOGIC" "$WORK_DIR/$LOGIC_NAME.removed" || fail "could not copy $CLONE_LOGIC aside"
+    fi
+    if [ "$need_note" = 1 ]; then
+      if [ "$(count_lines_with "$NOTE_START" "$NOTES_FILE")" -eq 1 ] && [ "$(count_lines_with "$NOTE_END" "$NOTES_FILE")" -eq 1 ] \
+         && remove_note "$NOTES_FILE" "$WORK_DIR/AGENTS.local.md"; then
+        [ -n "$(tail -c 1 "$NOTES_FILE")" ] && printf '\n' >> "$WORK_DIR/AGENTS.local.md"
+        cp "$NOTES_FILE" "$WORK_DIR/AGENTS.local.md.bak" || fail "could not back up $NOTES_FILE"
+      else
+        echo "cannot find this plugin's block in $NOTES_FILE (from $NOTE_START to $NOTE_END): remove it by hand"
+        need_note=0
+      fi
+    fi
+
+    # Write. The layout first (nothing may point at a folder about to disappear), then the clone
+    # (reverted in place beside files-drag; set aside standalone, which takes the block and the
+    # modules with it), then the engine folder, then the modules (beside files-drag), then the note.
+    if [ "$revert_layout" = 1 ]; then
+      REMOVED_LAYOUT_REF=1
+      replace_file "$WORK_DIR/my-layout.json" "$CLONE_LAYOUT" || fail "could not write $CLONE_LAYOUT"
+      done="$done the Files block of layouts/$CLONE_LAYOUT_NAME.json points at the stock files mod again,"
+    fi
+    if [ "$remove_clone" = 1 ]; then
+      CLONE_ASIDE="$HERDR_HOME/mods/.$CLONE_MOD_NAME.$$.old"
+      mv "$CLONE_MOD_DIR" "$CLONE_ASIDE" || { CLONE_ASIDE=""; fail "could not remove $CLONE_MOD_DIR"; }
+      done="$done mods/$CLONE_MOD_NAME is removed,"
+    elif [ "$remove_block" = 1 ]; then
+      PATCHED_MOD=1
+      replace_file "$WORK_DIR/mod-main.js" "$CLONE_MOD_JS" || fail "could not write $CLONE_MOD_JS"
+      done="$done the marked block is removed from mods/$CLONE_MOD_NAME/main.js,"
+    fi
+    if [ "$remove_engine" = 1 ]; then
+      ENGINE_ASIDE="$HERDR_HOME/.plantuml-preview.$$.old"
+      mv "$ENGINE_DIR" "$ENGINE_ASIDE" || { ENGINE_ASIDE=""; fail "could not remove $ENGINE_DIR"; }
+      done="$done the engine folder is deleted,"
+    fi
+    if [ "$need_glue" = 1 ]; then
+      REMOVED_GLUE=1
+      rm "$CLONE_GLUE" || { REMOVED_GLUE=0; fail "could not remove $CLONE_GLUE"; }
+      done="$done $GLUE_NAME is removed,"
+    fi
+    if [ "$need_logic" = 1 ]; then
+      REMOVED_LOGIC=1
+      rm "$CLONE_LOGIC" || { REMOVED_LOGIC=0; fail "could not remove $CLONE_LOGIC"; }
+      done="$done $LOGIC_NAME is removed,"
+    fi
+    if [ "$need_note" = 1 ]; then
+      NOTE_CHANGED=1
+      replace_file "$WORK_DIR/AGENTS.local.md" "$NOTES_FILE" || fail "could not write $NOTES_FILE"
+      done="$done the agent note is removed,"
+    fi
+    echo "uninstalled:${done%,}"
+  fi
+  show_status
+  forget_changes
+}
+
+# --- refresh -----------------------------------------------------------------------------------
+# Re-apply this plugin's marked block and sibling modules onto the current Files clone, leaving
+# files-drag's block in it byte for byte: the clone is stripped of this plugin's regions and of the
+# hook's import line, the anchors are validated against the clone that is actually there, and the
+# patch is computed again (a correct clone comes out byte-identical; a hand-edited region is
+# repaired). The layout clone is never touched. The engine is downloaded again only when the
+# pinned version differs from the unpacked one, and the note is re-applied. This installer never
+# runs files-drag's.
+
+refresh_preview() {
+  [ -d "$CLONE_MOD_DIR" ] || fail "nothing to refresh, run install first: $CLONE_MOD_DIR does not exist"
+  [ -f "$CLONE_MOD_JS" ] || fail "$CLONE_MOD_JS is missing: mods/my-files is not a working clone. Remove the folder and re-run, or rebuild it from the stock mod"
+  if [ ! -f "$PLUGIN_MODULE_DIR/$GLUE_NAME" ]; then
+    fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$GLUE_NAME is missing (the glue module this refresh writes into the clone)"
+  fi
+  if [ ! -f "$PLUGIN_MODULE_DIR/$LOGIC_NAME" ]; then
+    fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$LOGIC_NAME is missing (the logic module this refresh writes into the clone)"
+  fi
+  pre_flight
+
+  local starts ends
+  starts=$(count_lines_with "$BLOCK_START" "$CLONE_MOD_JS")
+  ends=$(count_lines_with "$BLOCK_END" "$CLONE_MOD_JS")
+  [ "$starts" -eq "$ends" ] || fail "the marked block in $CLONE_MOD_JS is damaged ($starts start and $ends end lines): remove it by hand, then re-run refresh"
+
+  # This plugin's traces out, everything else (files-drag's patch included) kept byte for byte.
+  strip_mod "$CLONE_MOD_JS" "$WORK_DIR/refresh-base.js" || fail "could not compute the stripped clone"
+  verify_stripped_mod "$CLONE_MOD_JS" "$WORK_DIR/refresh-base.js"
+
+  # The anchors are validated against the clone that is actually there — never against the stock
+  # source alone: a clone made by an older Herdr may lack them. A missing anchor makes the clone
+  # stale: standalone it is re-created from the current stock Files mod (the previous clone is kept
+  # under mods-old/), while a clone that also carries files-drag's patch is refused — rebuilding it
+  # would drop that block. An anchor that is not unique is a hand edit: refused.
+  local stale=0 recreated=0 anchor n
+  for anchor in "$ANCHOR_IMPORT" "$ANCHOR_SHOWN" "$ANCHOR_HEADER" "$ANCHOR_CONTENT"; do
+    n=$(count_whole_lines "$anchor" "$WORK_DIR/refresh-base.js")
+    if [ "$n" -eq 0 ]; then stale=1
+    elif [ "$n" -ne 1 ]; then
+      fail "anchor found $n times in $WORK_DIR/refresh-base.js ($anchor): refusing to patch, the edit would not be unique. Nothing was written"
+    fi
+  done
+  if [ "$stale" = 1 ]; then
+    if [ "$(count_lines_with '.drag_paths(' "$WORK_DIR/refresh-base.js")" -gt 0 ]; then
+      fail "the clone is stale — Herdr was updated after mods/$CLONE_MOD_NAME was made — and it carries files-drag's patch, which rebuilding the clone from stock would drop. Rebuild the clone with files-drag's refresh first, then re-run this refresh: bash \"$SCRIPT_DIR/install.sh\" refresh. Nothing was written"
+    fi
+    require_stock_anchor "$ANCHOR_IMPORT" "$STOCK_MOD_JS"
+    require_stock_anchor "$ANCHOR_SHOWN" "$STOCK_MOD_JS"
+    require_stock_anchor "$ANCHOR_HEADER" "$STOCK_MOD_JS"
+    require_stock_anchor "$ANCHOR_CONTENT" "$STOCK_MOD_JS"
+    local stamp stash
+    stamp=$(date +%Y%m%d-%H%M%S)
+    stash="$HERDR_HOME/mods-old/$CLONE_MOD_NAME.old-$stamp"
+    mkdir -p "$HERDR_HOME/mods-old" || fail "cannot create $HERDR_HOME/mods-old"
+    n=1
+    while [ -e "$stash" ]; do stash="$HERDR_HOME/mods-old/$CLONE_MOD_NAME.old-$stamp-$n"; n=$((n + 1)); done
+    REFRESH_STASH="$stash"
+    mv "$CLONE_MOD_DIR" "$stash" || { REFRESH_STASH=""; fail "could not move $CLONE_MOD_DIR aside to $stash"; }
+    echo "previous clone kept at $stash"
+    CREATED_MOD=1
+    recreated=1
+    herdr_clone mod files "$CLONE_MOD_NAME"
+    [ -f "$CLONE_MOD_JS" ] || fail "Herdr did not create $CLONE_MOD_JS"
+    strip_mod "$CLONE_MOD_JS" "$WORK_DIR/refresh-base.js" || fail "could not compute the stripped clone"
+    for anchor in "$ANCHOR_IMPORT" "$ANCHOR_SHOWN" "$ANCHOR_HEADER" "$ANCHOR_CONTENT"; do
+      require_clone_anchor "$anchor" "$WORK_DIR/refresh-base.js"
+    done
+  fi
+
+  patch_mod "$WORK_DIR/refresh-base.js" "$WORK_DIR/mod-main.js" || fail "could not compute the patched mod"
+  verify_patched_mod "$WORK_DIR/mod-main.js"
+  cp "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js.bak" || fail "could not back up $CLONE_MOD_JS"
+
+  cp "$PLUGIN_MODULE_DIR/$GLUE_NAME" "$WORK_DIR/$GLUE_NAME" || fail "could not stage $GLUE_NAME"
+  cp "$PLUGIN_MODULE_DIR/$LOGIC_NAME" "$WORK_DIR/$LOGIC_NAME" || fail "could not stage $LOGIC_NAME"
+
+  # Write. The mod first (the block and the modules belong together), then the modules.
+  PATCHED_MOD=1
+  replace_file "$WORK_DIR/mod-main.js" "$CLONE_MOD_JS" || fail "could not write $CLONE_MOD_JS"
+  if [ -f "$CLONE_GLUE" ]; then PATCHED_GLUE=1; else CREATED_GLUE=1; fi
+  replace_file "$WORK_DIR/$GLUE_NAME" "$CLONE_GLUE" || fail "could not write $CLONE_GLUE"
+  if [ -f "$CLONE_LOGIC" ]; then PATCHED_LOGIC=1; else CREATED_LOGIC=1; fi
+  replace_file "$WORK_DIR/$LOGIC_NAME" "$CLONE_LOGIC" || fail "could not write $CLONE_LOGIC"
+
+  verify_with_herdr
+  show_status
+  forget_changes
+  install_engine
+  write_note
+  if [ "$recreated" = 1 ]; then
+    echo "refreshed: mods/$CLONE_MOD_NAME was re-created from the current stock Files mod and patched"
+  else
+    echo "refreshed: the marked block and the sibling modules were re-applied onto mods/$CLONE_MOD_NAME (files-drag's patch in it, if any, is untouched; the layout clone is untouched)"
+  fi
+}
+
+# --- main --------------------------------------------------------------------------------------
+if [ "$MODE" = uninstall ]; then uninstall_preview; elif [ "$MODE" = refresh ]; then refresh_preview; else install_preview; fi
