@@ -658,21 +658,29 @@ uninstall_preview() {
   if [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; then need_note=1; fi
   if [ -f "$CLONE_LAYOUT" ] && [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$CLONE_LAYOUT")" -gt 0 ]; then revert_layout=1; fi
   [ -d "$ENGINE_DIR" ] && remove_engine=1
-  # The layout is reverted and the clone removed only when, without this plugin's block, nothing
-  # else uses the clone: another plugin's patch (files-drag's drag source) keeps the clone and the
-  # layout in place (and, per the ticket, the engine folder with them).
+  # Without any trace of this plugin there is nothing to uninstall — the clone and the layout stay
+  # whatever they point at (a Files block pointed at my-files is no proof this plugin put it there).
+  # With traces: another plugin's patch in the same clone (files-drag's drag source) keeps the clone
+  # and the layout in place, and the engine folder with them (per the ticket); otherwise the clone
+  # is this plugin's to remove — the layout goes back to the stock mod and the engine folder goes.
   if [ "$clone_exists" = 1 ] && [ "$(count_lines_with '.drag_paths(' "$CLONE_MOD_JS")" -gt 0 ]; then
     drag_present=1
   fi
-  if [ "$clone_exists" = 1 ] && [ "$drag_present" = 0 ]; then
-    remove_clone=1
-    need_glue=0 need_logic=0 # the modules are inside the clone and go with it
+  [ "$remove_block$need_glue$need_logic$need_note" = "0000" ] || did_work=1
+  if [ "$did_work" = 1 ]; then
+    if [ "$clone_exists" = 1 ] && [ "$drag_present" = 0 ]; then
+      remove_clone=1
+      need_glue=0 need_logic=0 # the modules are inside the clone and go with it
+    else
+      revert_layout=0
+      remove_engine=0
+      remove_clone=0
+    fi
   else
     revert_layout=0
     remove_engine=0
     remove_clone=0
   fi
-  [ "$remove_block$need_glue$need_logic$need_note$revert_layout$remove_clone$remove_engine" = "0000000" ] || did_work=1
 
   pre_flight
   if [ "$did_work" = 0 ]; then
