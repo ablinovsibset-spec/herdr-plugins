@@ -17,7 +17,7 @@ layout_file() { printf '%s\n' "$HERDR_APP_HOME/layouts/my-layout.json"; }
 # Whole-line anchor lines of the stock Files mod (research notes §2, 0.1.21) — the three this plugin
 # patches after, none of them files-drag's, plus files-drag's own anchor and insert line (for the
 # cohabitation tests, which simulate an installed files-drag by hand).
-ANCHOR_SHOWN='        const text = await readTextFile(under(root, path), { on });'
+ANCHOR_SHOW='  show(path, cx) {'
 ANCHOR_HEADER='        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))'
 ANCHOR_CONTENT='      .when(Boolean(this.file), el => el.child(this.code'
 DRAG_ANCHOR='.on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))'
@@ -34,12 +34,12 @@ NOTE_END='<!-- plantuml-preview end -->'
 ANCHOR_IMPORT='import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";'
 MOD_INSERT_IMPORT='import { previewBody, previewForget, previewIsPlantUml, previewShown, previewToggleRow } from "./plantuml-preview.js";'
 
-# The four hook lines inside the marker pairs (the thin block: every line calls into the glue). The
-# header region carries two of them: the toggle row and the preview branch of the content area.
-HOOK_SHOWN='        previewForget(this);'
+# The three hook lines, one per marked region (the thin block: every line calls into the glue). The
+# content hook stands between the stock condition (this.code) and the stock ternary: in Source that
+# ternary runs literally, in Preview the content area is the preview body alone.
+HOOK_SHOW='    previewForget(this);'
 HOOK_HEADER='        .when(previewIsPlantUml(this), el => el.child(previewToggleRow(this, t, bare)))'
-HOOK_PREVIEW='        .when(previewShown(this), el => el.child(previewBody(this, t)))'
-HOOK_CONTENT='        && !previewShown(this)'
+HOOK_CONTENT='        && 0 || previewShown(this) ? previewBody(this, t) : this.code'
 
 fail() { printf 'not ok: %s\n' "$*" >&2; exit 1; }
 
@@ -119,10 +119,11 @@ assert_no_leftover_temp_files() {
 
 # assert_patched_mod: the clone carries the hook's import line right after the stock herdr import,
 # and the three marked regions, each right after its anchor, delimited by the exact marker lines
-# (the starts and ends are indented like their anchors) with the hook's line(s) inside — the header
-# region carries two: the toggle row and the preview branch.
+# (indented like their hook line) with the hook's line inside — one per region. The stock lines
+# stay: the two stock lines that follow the content anchor in the stock follow the region's end
+# marker in the clone, byte for byte (nothing but the block stands between them).
 assert_patched_mod() {
-  local file n line next hook1 hook2 hook_line close
+  local file n line next hook_line close content_line stock
   file="$(clone_dir)/main.js"
   assert_exists "$file"
   line=$(grep -nF -- "$ANCHOR_IMPORT" "$file" | cut -d: -f1)
@@ -131,28 +132,22 @@ assert_patched_mod() {
   assert_line_count "$file" "$BLOCK_END" 3
   for n in 1 2 3; do
     case "$n" in
-      1) line=$(grep -nF -- "$ANCHOR_SHOWN" "$file" | cut -d: -f1); hook1=$HOOK_SHOWN; hook2="" ;;
-      2) line=$(grep -nF -- "$ANCHOR_HEADER" "$file" | cut -d: -f1); hook1=$HOOK_HEADER; hook2=$HOOK_PREVIEW ;;
-      3) line=$(grep -nF -- "$ANCHOR_CONTENT" "$file" | cut -d: -f1); hook1=$HOOK_CONTENT; hook2="" ;;
+      1) line=$(grep -nF -- "$ANCHOR_SHOW" "$file" | cut -d: -f1); hook_line=$HOOK_SHOW ;;
+      2) line=$(grep -nF -- "$ANCHOR_HEADER" "$file" | cut -d: -f1); hook_line=$HOOK_HEADER ;;
+      3) line=$(grep -nF -- "$ANCHOR_CONTENT" "$file" | cut -d: -f1); hook_line=$HOOK_CONTENT; content_line=$line ;;
     esac
-    # The marker lines are indented like their anchor; trim before comparing.
+    # The marker lines are indented like their hook; trim before comparing.
     next=$(sed -n "$((line + 1))p" "$file"); next=${next#"${next%%[! ]*}"}
-    hook_line=$(sed -n "$((line + 2))p" "$file")
-    if [ -n "$hook2" ]; then
-      hook_line2=$(sed -n "$((line + 3))p" "$file")
-      close=$(sed -n "$((line + 4))p" "$file")
-    else
-      hook_line2=""
-      close=$(sed -n "$((line + 3))p" "$file")
-    fi
-    close=${close#"${close%%[! ]*}"}
+    close=$(sed -n "$((line + 3))p" "$file"); close=${close#"${close%%[! ]*}"}
     [ "$next" = "$BLOCK_START" ] || fail "expected the block to start right after anchor $n (line $line), got: $next"
-    [ "$hook_line" = "$hook1" ] || fail "expected the hook's line for anchor $n (line $line), got: $hook_line"
-    [ "$close" = "$BLOCK_END" ] || fail "expected the block to close right after its hook line(s) (anchor $n), got: $close"
-    if [ -n "$hook2" ] && [ "$hook_line2" != "$hook2" ]; then
-      fail "expected the hook's second line for anchor $n (line $line), got: $hook_line2"
-    fi
+    [ "$(sed -n "$((line + 2))p" "$file")" = "$hook_line" ] || fail "expected the hook's line for anchor $n (line $line), got: $(sed -n "$((line + 2))p" "$file")"
+    [ "$close" = "$BLOCK_END" ] || fail "expected the block to close right after its hook line (anchor $n), got: $close"
   done
+  # Source stays the stock branch: the stock lines after the content anchor still follow the region.
+  stock="$HERDR_APP_HOME/mods/files/main.js"
+  line=$(grep -nF -- "$ANCHOR_CONTENT" "$stock" | cut -d: -f1)
+  [ "$(sed -n "$((line + 1)),$((line + 2))p" "$stock")" = "$(sed -n "$((content_line + 4)),$((content_line + 5))p" "$file")" ] \
+    || fail "expected the stock content lines to follow the marked block byte for byte"
 }
 
 # assert_patched_layout: the layout clone points the Files block at my-files and keeps the block's own id.
@@ -198,7 +193,7 @@ notes_file() { printf '%s\n' "$HERDR_APP_HOME/AGENTS.local.md"; }
 # hand_clone_mod / hand_clone_layout: create the clones the way Herdr does (unpatched, provenance recorded).
 hand_clone_mod() {
   herdr-app 'do' mod.clone '{"name":"files","as":"my-files"}' > /dev/null
-  assert_whole_line_count "$(clone_dir)/main.js" "$ANCHOR_SHOWN" 1
+  assert_whole_line_count "$(clone_dir)/main.js" "$ANCHOR_SHOW" 1
 }
 
 hand_clone_layout() {

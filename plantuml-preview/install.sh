@@ -266,7 +266,7 @@ fi
 # 0.1.21; none of them is files-drag's anchor, so the two patches do not collide). They are matched
 # as whole lines against the clone that is actually there — never against the stock source alone —
 # before anything is written.
-export ANCHOR_SHOWN='        const text = await readTextFile(under(root, path), { on });'
+export ANCHOR_SHOW='  show(path, cx) {'
 export ANCHOR_HEADER='        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))'
 export ANCHOR_CONTENT='      .when(Boolean(this.file), el => el.child(this.code'
 
@@ -276,24 +276,29 @@ export ANCHOR_CONTENT='      .when(Boolean(this.file), el => el.child(this.code'
 export ANCHOR_IMPORT='import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";'
 export MOD_INSERT_IMPORT='import { previewBody, previewForget, previewIsPlantUml, previewShown, previewToggleRow } from "./plantuml-preview.js";'
 
-# The hook's four lines — the content that goes between the marker pairs (the block is a thin hook:
+# The hook's three lines — the content that goes between the marker pairs (the block is a thin hook:
 # every decision it makes is a call into the glue module). Their exact syntax is pinned to the stock
-# 0.1.21 render: region 1 runs in `show`'s spawned task after the read (statement position); the
-# header region continues the outer v_flex chain right after the header row — the header's own chain
-# is closed by the anchor line, so the toggle renders as a right-aligned row directly under it, and
-# the preview body is the panel's own flex_1 branch when a preview is shown (the stock content branch
-# below stays for Source only: region 3 just extends its condition).
-export HOOK_SHOWN='        previewForget(this);'
+# 0.1.21 mod. The show hook is the first statement of the method body, so it runs on every call —
+# another file, the tree (`show(null)`), a context switch — before anything is read: the preview
+# state resets with the file, and a read that completes late cannot reset a preview started after it.
+# The header hook continues the outer v_flex chain right after the header row: the header's own chain
+# is closed by the anchor line, so the toggle renders as a right-aligned row directly under it. The
+# content hook stands between the stock condition and the stock ternary's question mark: it discards
+# that condition (`&& 0 ||` — a comma would split the arguments of `child`, which takes one child),
+# shows the preview body while a preview is shown, and otherwise hands the stock condition back, so
+# the stock ternary that follows runs literally in Source and never in Preview.
+export HOOK_SHOW='    previewForget(this);'
 export HOOK_HEADER='        .when(previewIsPlantUml(this), el => el.child(previewToggleRow(this, t, bare)))'
-export HOOK_PREVIEW='        .when(previewShown(this), el => el.child(previewBody(this, t)))'
-export HOOK_CONTENT='        && !previewShown(this)'
+export HOOK_CONTENT='        && 0 || previewShown(this) ? previewBody(this, t) : this.code'
 
 # The plugin's marked block: every region is delimited by these two exact lines (the contract
-# files-drag looks for), inserted right after its anchor with the anchor's indentation. The
-# INDENT8 pair goes after the statement-position anchors (8 spaces), INDENT6 after the content
-# branch's continuation anchor (6 spaces).
+# files-drag looks for), right after its anchor and indented like the hook line it wraps — INDENT4
+# for the statement that opens show's body (its anchor line is indented two), INDENT8 for the
+# header's continuation line, INDENT6 for the content branch's continuation anchor.
 export BLOCK_START='// plantuml-preview: start'
 export BLOCK_END='// plantuml-preview: end'
+export BLOCK_INDENT4_START='    // plantuml-preview: start'
+export BLOCK_INDENT4_END='    // plantuml-preview: end'
 export BLOCK_INDENT8_START='        // plantuml-preview: start'
 export BLOCK_INDENT8_END='        // plantuml-preview: end'
 export BLOCK_INDENT6_START='      // plantuml-preview: start'
@@ -448,13 +453,12 @@ require_clone_anchor() {
 }
 
 # patch_mod SRC DST: DST is SRC with the hook's import line after the stock herdr import and the
-# marked block — the header region's two hook lines between its marker pair, one line for each of
-# the other two regions — after each of the three anchors.
+# marked block — one hook line between its marker pair — after each of the three anchors.
 patch_mod() {
   awk '
     $0 == ENVIRON["ANCHOR_IMPORT"] { print; print ENVIRON["MOD_INSERT_IMPORT"]; next }
-    $0 == ENVIRON["ANCHOR_SHOWN"] { print; print ENVIRON["BLOCK_INDENT8_START"]; print ENVIRON["HOOK_SHOWN"]; print ENVIRON["BLOCK_INDENT8_END"]; next }
-    $0 == ENVIRON["ANCHOR_HEADER"] { print; print ENVIRON["BLOCK_INDENT8_START"]; print ENVIRON["HOOK_HEADER"]; print ENVIRON["HOOK_PREVIEW"]; print ENVIRON["BLOCK_INDENT8_END"]; next }
+    $0 == ENVIRON["ANCHOR_SHOW"] { print; print ENVIRON["BLOCK_INDENT4_START"]; print ENVIRON["HOOK_SHOW"]; print ENVIRON["BLOCK_INDENT4_END"]; next }
+    $0 == ENVIRON["ANCHOR_HEADER"] { print; print ENVIRON["BLOCK_INDENT8_START"]; print ENVIRON["HOOK_HEADER"]; print ENVIRON["BLOCK_INDENT8_END"]; next }
     $0 == ENVIRON["ANCHOR_CONTENT"] { print; print ENVIRON["BLOCK_INDENT6_START"]; print ENVIRON["HOOK_CONTENT"]; print ENVIRON["BLOCK_INDENT6_END"]; next }
     { print }' "$1" > "$2"
 }
@@ -499,11 +503,10 @@ verify_patched_mod() {
   [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$1")" -eq 1 ] || fail "internal error: the hook's import line is not exactly once in the patched mod, nothing was written"
   [ "$(count_lines_with "$BLOCK_START" "$1")" -eq 3 ] || fail "internal error: the marked block does not start 3 times in the patched mod, nothing was written"
   [ "$(count_lines_with "$BLOCK_END" "$1")" -eq 3 ] || fail "internal error: the marked block does not end 3 times in the patched mod, nothing was written"
-  [ "$(count_whole_lines "$HOOK_SHOWN" "$1")" -eq 1 ] || fail "internal error: the show hook line is not exactly once in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$HOOK_SHOW" "$1")" -eq 1 ] || fail "internal error: the show hook line is not exactly once in the patched mod, nothing was written"
   [ "$(count_whole_lines "$HOOK_HEADER" "$1")" -eq 1 ] || fail "internal error: the header hook line is not exactly once in the patched mod, nothing was written"
-  [ "$(count_whole_lines "$HOOK_PREVIEW" "$1")" -eq 1 ] || fail "internal error: the preview hook line is not exactly once in the patched mod, nothing was written"
   [ "$(count_whole_lines "$HOOK_CONTENT" "$1")" -eq 1 ] || fail "internal error: the content hook line is not exactly once in the patched mod, nothing was written"
-  [ "$(count_whole_lines "$ANCHOR_SHOWN" "$1")" -eq 1 ] || fail "internal error: the show anchor is not unique in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$ANCHOR_SHOW" "$1")" -eq 1 ] || fail "internal error: the show anchor is not unique in the patched mod, nothing was written"
   [ "$(count_whole_lines "$ANCHOR_HEADER" "$1")" -eq 1 ] || fail "internal error: the header anchor is not unique in the patched mod, nothing was written"
   [ "$(count_whole_lines "$ANCHOR_CONTENT" "$1")" -eq 1 ] || fail "internal error: the content anchor is not unique in the patched mod, nothing was written"
 }
@@ -548,12 +551,13 @@ write_note() {
 
 - `mods/my-files` (the shared clone of the stock `files` mod) carries the plugin's hook: an import
   of `./plantuml-preview.js` right after the stock `herdr` import in `main.js`, and three
-  `// plantuml-preview: start` … `// plantuml-preview: end` regions — right after the file read in
-  `show` (resets the preview state on open), after the header's file-name element (the Preview /
-  Source toggle row and the preview branch of the content area — the header's own builder chain is
-  closed by that line, so the toggle is a row of the panel directly under the header), and inside
-  the content branch of `render` (a guard on the stock condition: the editor renders only while
-  Source is shown, so the stock lines are untouched). Two sibling modules sit next to `main.js`:
+  `// plantuml-preview: start` … `// plantuml-preview: end` regions — the first statement of `show`
+  (resets the preview state on every call: another file, the tree, a context switch), right after
+  the header's file-name element (the Preview / Source toggle row — the header's own builder chain
+  is closed by that line, so the toggle is a row of the panel directly under the header), and inside
+  the content branch of `render` (the preview branch: while a preview is shown the content area is
+  the preview alone; in Source the stock editor branch runs as it is, so the stock lines are
+  untouched). Two sibling modules sit next to `main.js`:
   `plantuml-preview.js` (the glue: app API, file access, the engine call, image rendering) and
   `plantuml-preview-logic.js` (the pure decisions, tested with node).
 - A `.puml`, `.plantuml`, `.pu`, `.iuml` or `.wsd` file (any letter case) shows a Preview / Source
@@ -807,7 +811,7 @@ install_preview() {
     # Validate the anchors on the stock sources before creating anything.
     if [ "$need_mod" = 1 ]; then
       require_stock_anchor "$ANCHOR_IMPORT" "$STOCK_MOD_JS"
-      require_stock_anchor "$ANCHOR_SHOWN" "$STOCK_MOD_JS"
+      require_stock_anchor "$ANCHOR_SHOW" "$STOCK_MOD_JS"
       require_stock_anchor "$ANCHOR_HEADER" "$STOCK_MOD_JS"
       require_stock_anchor "$ANCHOR_CONTENT" "$STOCK_MOD_JS"
     fi
@@ -830,7 +834,7 @@ install_preview() {
     # source alone: a clone made by an older Herdr may lack them.
     if [ "$need_mod" = 1 ]; then
       require_clone_anchor "$ANCHOR_IMPORT" "$CLONE_MOD_JS"
-      require_clone_anchor "$ANCHOR_SHOWN" "$CLONE_MOD_JS"
+      require_clone_anchor "$ANCHOR_SHOW" "$CLONE_MOD_JS"
       require_clone_anchor "$ANCHOR_HEADER" "$CLONE_MOD_JS"
       require_clone_anchor "$ANCHOR_CONTENT" "$CLONE_MOD_JS"
       patch_mod "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js" || fail "could not compute the patched mod"
@@ -1043,7 +1047,7 @@ refresh_preview() {
   # under mods-old/), while a clone that also carries files-drag's patch is refused — rebuilding it
   # would drop that block. An anchor that is not unique is a hand edit: refused.
   local stale=0 recreated=0 anchor n
-  for anchor in "$ANCHOR_IMPORT" "$ANCHOR_SHOWN" "$ANCHOR_HEADER" "$ANCHOR_CONTENT"; do
+  for anchor in "$ANCHOR_IMPORT" "$ANCHOR_SHOW" "$ANCHOR_HEADER" "$ANCHOR_CONTENT"; do
     n=$(count_whole_lines "$anchor" "$WORK_DIR/refresh-base.js")
     if [ "$n" -eq 0 ]; then stale=1
     elif [ "$n" -ne 1 ]; then
@@ -1055,7 +1059,7 @@ refresh_preview() {
       fail "the clone is stale — Herdr was updated after mods/$CLONE_MOD_NAME was made — and it carries files-drag's patch, which rebuilding the clone from stock would drop. Rebuild the clone with files-drag's refresh first, then re-run this refresh: bash \"$SCRIPT_DIR/install.sh\" refresh. Nothing was written"
     fi
     require_stock_anchor "$ANCHOR_IMPORT" "$STOCK_MOD_JS"
-    require_stock_anchor "$ANCHOR_SHOWN" "$STOCK_MOD_JS"
+    require_stock_anchor "$ANCHOR_SHOW" "$STOCK_MOD_JS"
     require_stock_anchor "$ANCHOR_HEADER" "$STOCK_MOD_JS"
     require_stock_anchor "$ANCHOR_CONTENT" "$STOCK_MOD_JS"
     local stamp stash
@@ -1072,7 +1076,7 @@ refresh_preview() {
     herdr_clone mod files "$CLONE_MOD_NAME"
     [ -f "$CLONE_MOD_JS" ] || fail "Herdr did not create $CLONE_MOD_JS"
     strip_mod "$CLONE_MOD_JS" "$WORK_DIR/refresh-base.js" || fail "could not compute the stripped clone"
-    for anchor in "$ANCHOR_IMPORT" "$ANCHOR_SHOWN" "$ANCHOR_HEADER" "$ANCHOR_CONTENT"; do
+    for anchor in "$ANCHOR_IMPORT" "$ANCHOR_SHOW" "$ANCHOR_HEADER" "$ANCHOR_CONTENT"; do
       require_clone_anchor "$anchor" "$WORK_DIR/refresh-base.js"
     done
   fi

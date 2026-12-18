@@ -4,19 +4,19 @@
 # before Herdr is asked to clone.
 
 # clone_without_anchor WHICH: hand-clone the mod, then remove one anchor line from THE CLONE (the
-# stock source keeps it — the state of a clone made by an older Herdr).
+# stock source keeps it — the state of a clone made by an older Herdr). WHICH: show, header, content.
 clone_without_anchor() {
   hand_clone_mod
   local line file
   file="$(clone_dir)/main.js"
   case "$1" in
-    shown) line=$(grep -nF -- "$ANCHOR_SHOWN" "$file" | cut -d: -f1) ;;
+    show) line=$(grep -nF -- "$ANCHOR_SHOW" "$file" | cut -d: -f1) ;;
     header) line=$(grep -nF -- "$ANCHOR_HEADER" "$file" | cut -d: -f1) ;;
     content) line=$(grep -nF -- "$ANCHOR_CONTENT" "$file" | cut -d: -f1) ;;
   esac
   sed "${line}d" "$file" > "$TEST_ROOT/clone.js" && mv "$TEST_ROOT/clone.js" "$file"
   case "$1" in
-    shown) assert_whole_line_count "$file" "$ANCHOR_SHOWN" 0 ;;
+    show) assert_whole_line_count "$file" "$ANCHOR_SHOW" 0 ;;
     header) assert_whole_line_count "$file" "$ANCHOR_HEADER" 0 ;;
     content) assert_whole_line_count "$file" "$ANCHOR_CONTENT" 0 ;;
   esac
@@ -35,9 +35,9 @@ assert_stale_clone_refused() {
   [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
 }
 
-test_install_refuses_a_clone_missing_the_shown_anchor() {
+test_install_refuses_a_clone_missing_the_show_anchor() {
   new_home
-  clone_without_anchor shown
+  clone_without_anchor show
   hand_clone_layout
   assert_stale_clone_refused
 }
@@ -117,7 +117,7 @@ test_install_refuses_when_a_stock_mod_anchor_is_missing() {
   new_home
   local file line
   file="$HERDR_APP_HOME/mods/files/main.js"
-  line=$(grep -nF -- "$ANCHOR_SHOWN" "$file" | cut -d: -f1)
+  line=$(grep -nF -- "$ANCHOR_SHOW" "$file" | cut -d: -f1)
   sed "${line}d" "$file" > "$TEST_ROOT/stock.js" && mv "$TEST_ROOT/stock.js" "$file"
   local before
   before=$(snapshot)

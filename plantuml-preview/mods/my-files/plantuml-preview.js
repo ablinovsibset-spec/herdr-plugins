@@ -49,11 +49,12 @@ export function previewIsPlantUml(view) {
   return isPlantUmlFile(view.file);
 }
 
-// previewForget(VIEW): the file's read completed, so the view copy starts from Source again — the
-// preview mode is state of the view copy for one open file, and every newly opened file (and every
-// return to the tree) resets it. The preview's background work stops with the state: the watch is
-// cancelled, the pending debounce and the appearance poll are cancelled. Runs in `show`, in the
-// spawned task, after the read.
+// previewForget(VIEW): the view copy starts from Source again — the preview mode is state of the
+// view copy for one open file, and every call of `show` resets it: another file, the tree
+// (`show(null)`), a context switch. The preview's background work stops with the state: the watch is
+// cancelled, the pending debounce and the appearance poll are cancelled. Runs as the first statement
+// of `show`, before anything is read — a read that completes late (a file the user already left)
+// finds no preview to reset — and needs no `cx` (the back button calls `show(null)` without one).
 export function previewForget(view) {
   if (view.pp) stopPreviewWork(view.pp);
   view.pp = null;
@@ -81,7 +82,9 @@ export function previewToggleRow(view, t, bare) {
 
 // previewBody(VIEW, THEME): the preview branch of the content area — the zoom row above the
 // picture area, the diagrams stacked at the current factor, or the message of the moment
-// (Rendering…, an engine error, a remote machine). The element is built fresh on every render (a
+// (Rendering…, an engine error, a remote machine). While a preview is shown it is the content
+// area's only child: the hook's content line chooses between this body and the stock editor branch.
+// The element is built fresh on every render (a
 // gpui element is consumed by the render that shows it); what persists on the view copy is the
 // render's data, never an element. The zoom applies at build time: the factor is the chosen
 // ladder step, or the fit factor computed from the widest diagram and the panel width last

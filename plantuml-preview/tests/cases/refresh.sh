@@ -63,10 +63,10 @@ test_refresh_repairs_a_hand_edited_region_and_rewrites_the_modules() {
   new_home
   run_install install
   assert_status 0
-  # A balanced region missing one hook line: install would report "already installed" (the counts
+  # A balanced region missing its hook line: install would report "already installed" (the counts
   # all match), but the panel would be broken — refresh re-applies the block as install writes it.
   local line
-  line=$(grep -nF -- "$HOOK_PREVIEW" "$(clone_dir)/main.js" | cut -d: -f1)
+  line=$(grep -nF -- "$HOOK_SHOW" "$(clone_dir)/main.js" | cut -d: -f1)
   sed "${line}d" "$(clone_dir)/main.js" > "$TEST_ROOT/main.js" && mv "$TEST_ROOT/main.js" "$(clone_dir)/main.js"
   printf 'not the glue module\n' > "$(clone_dir)/plantuml-preview.js"
   stub_log_clear
