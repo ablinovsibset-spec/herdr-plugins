@@ -4,9 +4,20 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
-  RENDER_TTL_MS, renderFolderName, renderFolderAgeMs, isStaleRenderFolder, renderFolderToDrop,
+  RENDER_TTL_MS, RENDER_TIMEOUT_MS, RENDER_TIMEOUT_MESSAGE,
+  renderFolderName, renderFolderAgeMs, isStaleRenderFolder, renderFolderToDrop,
   diagramOrder, svgNaturalSize, renderErrorMessage,
 } from "../../mods/my-files/plantuml-preview-logic.js";
+
+describe("the render timeout", () => {
+  test("ten seconds, and the message names them", () => {
+    // The spec: "a render that takes longer than 10 seconds to stop with a message". Both are
+    // pinned here by their literals — the message is built from the constant, so they cannot
+    // drift apart — and the README quotes the message verbatim.
+    assert.equal(RENDER_TIMEOUT_MS, 10000);
+    assert.equal(RENDER_TIMEOUT_MESSAGE, "The diagram took longer than 10 seconds to render and was stopped.");
+  });
+});
 
 describe("renderFolderName", () => {
   test("starts with the time it was created, and the age comes back from the name", () => {

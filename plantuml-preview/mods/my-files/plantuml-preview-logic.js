@@ -124,8 +124,9 @@ export const ZOOM_LADDER = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 // too narrow for even that (padding alone wider than the panel) clamps here.
 export const ZOOM_MIN = ZOOM_LADDER[0];
 
-// The padding around the picture area, both sides together (the preview body is `.p(12)`).
-// Fit fits a diagram into the panel width minus this.
+// The padding around the picture area, both sides together. The glue pads the preview's boxes with
+// half of it (`.p(PREVIEW_PADDING_PX / 2)`) and Fit fits a diagram into the panel width minus all
+// of it — one number for both, so they cannot drift apart.
 export const PREVIEW_PADDING_PX = 24;
 
 // Factors this close to a ladder step count as at the step: a fit factor can land a float hair
@@ -294,9 +295,9 @@ export function svgNaturalSize(text) {
 export const RENDER_ERROR_MAX_CHARS = 300;
 
 // The message for a render the app's exec stopped at the timeout (the runaway-diagram guard,
-// RENDER_TIMEOUT_MS).
+// RENDER_TIMEOUT_MS). Built from the constant, so the message cannot name another number.
 export const RENDER_TIMEOUT_MESSAGE =
-  "The diagram took longer than 10 seconds to render and was stopped.";
+  `The diagram took longer than ${RENDER_TIMEOUT_MS / 1000} seconds to render and was stopped.`;
 
 // cleanErrorText(TEXT): the engine's wording with control characters (line breaks included) folded
 // to single spaces, and trimmed — shown to the user as a single line.

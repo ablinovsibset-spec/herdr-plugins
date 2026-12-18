@@ -19,6 +19,7 @@ import {
   renderErrorMessage, renderFolderName, renderFolderToDrop, svgNaturalSize,
   fitFactor, widestDiagramWidth, scaledSize, zoomStep,
   RENDER_ERROR_MAX_CHARS, RENDER_TIMEOUT_MESSAGE, RENDER_DEBOUNCE_MS, APPEARANCE_POLL_MS,
+  PREVIEW_PADDING_PX,
 } from "./plantuml-preview-logic.js";
 
 // The messages of the preview (English interface strings, as elsewhere in Herdr).
@@ -84,19 +85,20 @@ export function previewToggleRow(view, t, bare) {
 // picture area, the diagrams stacked at the current factor, or the message of the moment
 // (Rendering…, an engine error, a remote machine). While a preview is shown it is the content
 // area's only child: the hook's content line chooses between this body and the stock editor branch.
-// The element is built fresh on every render (a
-// gpui element is consumed by the render that shows it); what persists on the view copy is the
-// render's data, never an element. The zoom applies at build time: the factor is the chosen
-// ladder step, or the fit factor computed from the widest diagram and the panel width last
-// reported by on_size_change.
+// The element is built fresh on every render (a gpui element is consumed by the render that shows
+// it); what persists on the view copy is the render's data, never an element. The zoom applies at
+// build time: the factor is the chosen ladder step, or the fit factor computed from the widest
+// diagram and the panel width last reported by on_size_change.
 export function previewBody(view, t) {
   const pp = view.pp;
-  if (!pp || pp.path !== view.file) return div();
-  if (pp.error !== null) return div().id("puml-preview").flex_1().min_h(0).p(12).text_color(t.dim).child(pp.error);
+  if (!isLive(view, pp, view.file)) return div();
+  if (pp.error !== null) return div().id("puml-preview").flex_1().min_h(0).p(PREVIEW_PADDING_PX / 2).text_color(t.dim).child(pp.error);
   return v_flex().id("puml-preview-pane").flex_1().min_h(0)
     .child(previewZoomRow(view, t))
     .child(previewDiagrams(view, pp, t));
 }
+
+// --- The preview's machinery: nothing below is exported; the block calls the five functions above
 
 // previewZoomRow(VIEW, THEME): the −/+ /Fit row above the diagram, styled like the toggle. − and +
 // walk the ladder (clamped at the ends), Fit returns to the fit factor.
@@ -114,10 +116,11 @@ function previewZoomRow(view, t) {
 // each image element sized by the current factor (a sized image scales the whole picture; an SVG
 // without a natural size stays unsized), scrollable in both directions. While the first render is
 // still running there is nothing to show but the label. The area reports its size through
-// on_size_change, so Fit follows the panel when it is resized.
+// on_size_change, so Fit follows the panel when it is resized. The area's padding is half
+// PREVIEW_PADDING_PX on each side: Fit computes against the panel width minus all of it.
 function previewDiagrams(view, pp, t) {
   if (pp.diagrams === null) {
-    return div().id("puml-preview").flex_1().min_h(0).p(12).text_color(t.dim).child(RENDERING_LABEL);
+    return div().id("puml-preview").flex_1().min_h(0).p(PREVIEW_PADDING_PX / 2).text_color(t.dim).child(RENDERING_LABEL);
   }
   const factor = currentFactor(pp);
   const items = [];
@@ -129,7 +132,7 @@ function previewDiagrams(view, pp, t) {
   }
   return v_flex().id("puml-preview-diagrams").flex_1().min_h(0).overflow_scrollbar()
     .on_size_change((box, cx) => previewPanelResized(view, box, cx))
-    .p(12).gap(12).items_start().children(items);
+    .p(PREVIEW_PADDING_PX / 2).gap(12).items_start().children(items);
 }
 
 // currentFactor(PP): the factor the diagrams are shown at right now — the chosen ladder step, or,
@@ -143,27 +146,35 @@ function currentFactor(pp) {
   return fitFactor(widest, pp.panelWidth);
 }
 
+// isLive(VIEW, PP, PATH): the preview PP is still the one this view copy shows for PATH — not
+// reset, not replaced, not switched off, and the file did not change. Every asynchronous step
+// checks it around its awaits: a preview left while a step was pending must not touch the view
+// afterwards.
+function isLive(view, pp, path) {
+  return !!pp && pp.on === true && view.pp === pp && view.file === path && pp.path === path;
+}
+
 // previewZoomIn / previewZoomOut (VIEW, CX): one ladder step up or down from the factor in force
 // (in Fit mode that is the fit factor), clamped at the ends of the ladder.
-export function previewZoomIn(view, cx) {
+function previewZoomIn(view, cx) {
   const pp = view.pp;
-  if (!pp || !pp.on || pp.path !== view.file) return;
+  if (!isLive(view, pp, view.file)) return;
   pp.factor = zoomStep(currentFactor(pp), 1);
   cx.notify();
 }
 
-export function previewZoomOut(view, cx) {
+function previewZoomOut(view, cx) {
   const pp = view.pp;
-  if (!pp || !pp.on || pp.path !== view.file) return;
+  if (!isLive(view, pp, view.file)) return;
   pp.factor = zoomStep(currentFactor(pp), -1);
   cx.notify();
 }
 
 // previewZoomFit(VIEW, CX): back to Fit — the factor is recomputed from the panel width the next
 // time the body is built.
-export function previewZoomFit(view, cx) {
+function previewZoomFit(view, cx) {
   const pp = view.pp;
-  if (!pp || !pp.on || pp.path !== view.file) return;
+  if (!isLive(view, pp, view.file)) return;
   pp.factor = null;
   cx.notify();
 }
@@ -190,10 +201,10 @@ function previewPanelResized(view, box, cx) {
 // unless the file lives on another machine: nothing here can be watched for it, and the render
 // shows the message. To Source: the stock editor shows again and the background work stops; a
 // render still in flight becomes the no-op that cleans its folder.
-export function previewToggle(view, cx) {
+function previewToggle(view, cx) {
   if (checking()) return;
   const pp = view.pp;
-  if (pp && pp.on && pp.path === view.file) {
+  if (isLive(view, pp, view.file)) {
     stopPreviewWork(pp);
   } else if (view.file) {
     const previous = pp && pp.path === view.file ? pp : null;
@@ -241,14 +252,14 @@ function startWatchLoop(view, cx) {
   const absolute = under(root, path);
   cx.spawn(async taskCx => {
     for (;;) {
-      if (view.pp !== pp || !pp.on || view.file !== path) return;
+      if (!isLive(view, pp, path)) return;
       let changed;
       try {
         pp.watch = watchFolder(watched);
         changed = await pp.watch;
       } catch { return; }
       pp.watch = null;
-      if (view.pp !== pp || !pp.on || view.file !== path) return;
+      if (!isLive(view, pp, path)) return;
       if (!changed.includes(absolute)) continue;
       scheduleDebouncedRender(view, taskCx);
     }
@@ -262,13 +273,21 @@ function startWatchLoop(view, cx) {
 function startAppearancePoll(view, cx) {
   const pp = view.pp;
   pp.poll = cx.timer.every(APPEARANCE_POLL_MS, pollCx => {
-    if (!pp.on || view.pp !== pp || view.file !== pp.path) return;
+    if (!isLive(view, pp, pp.path)) return;
     const dark = settings()?.dark === true;
     if (pp.dark === dark) return;
     pp.dark = dark;
-    if (pp.busy) { pp.dirty = true; return; } // the render in flight is followed by one more, in the new palette
+    if (rememberChange(pp)) return; // the render in flight is followed by one more, in the new palette
     scheduleImmediateRender(view, pollCx);
   });
+}
+
+// rememberChange(PP): a change arrived while a render is running. It is remembered (the running
+// render is followed by one more) and never rendered in parallel; true when it was remembered.
+function rememberChange(pp) {
+  if (!pp.busy) return false;
+  pp.dirty = true;
+  return true;
 }
 
 // scheduleDebouncedRender(VIEW, CX): the open file changed — render about half a second after the
@@ -277,7 +296,7 @@ function startAppearancePoll(view, cx) {
 function scheduleDebouncedRender(view, cx) {
   const pp = view.pp;
   if (!pp || !pp.on) return;
-  if (pp.busy) { pp.dirty = true; return; }
+  if (rememberChange(pp)) return;
   if (pp.debounce) pp.debounce.cancel();
   pp.debounce = cx.timer.after(RENDER_DEBOUNCE_MS, timerCx => {
     pp.debounce = null;
@@ -289,7 +308,7 @@ function scheduleDebouncedRender(view, cx) {
 function scheduleImmediateRender(view, cx) {
   const pp = view.pp;
   if (!pp || !pp.on) return;
-  if (pp.busy) { pp.dirty = true; return; }
+  if (rememberChange(pp)) return;
   if (pp.debounce) { pp.debounce.cancel(); pp.debounce = null; }
   startRender(view, cx);
 }
@@ -306,15 +325,15 @@ function startRender(view, cx) {
 // consumes the changes that arrived during its run, so the panel ends on the last state of the
 // file. The zoom survives: renderNow touches only the render's data, never the zoom state. The run
 // is busy from before its first render to after its last: a change that arrives meanwhile is
-// remembered (pp.dirty) by whoever sees it and never rendered in parallel — one engine process at
-// a time, and the picture is always the last state's.
+// remembered (rememberChange) by whoever sees it and never rendered in parallel — one engine
+// process at a time, and the picture is always the last state's.
 async function runRender(view) {
   const pp = view.pp;
-  if (!pp || !pp.on || pp.path !== view.file) return;
+  if (!isLive(view, pp, view.file)) return;
   pp.busy = true;
   try {
     await renderNow(view);
-    while (pp.on && pp.path === view.file && pp.dirty) {
+    while (isLive(view, pp, pp.path) && pp.dirty) {
       pp.dirty = false;
       await renderNow(view);
     }
@@ -373,6 +392,14 @@ async function sweepStale(path) {
   }
 }
 
+// errorText(ERROR): the panel's message for a render the app's exec rejected — its own wording
+// when the rejection reads like the timeout, otherwise the error's text, capped.
+function errorText(error) {
+  return /timed?\s?out/i.test(String(error))
+    ? RENDER_TIMEOUT_MESSAGE
+    : `PlantUML could not render this diagram: ${String(error).slice(0, RENDER_ERROR_MAX_CHARS)}`;
+}
+
 // renderNow(VIEW): one render, in the spawned task. Guards first (machine, availability, engine),
 // then the engine call into a fresh per-render folder, then the diagrams are collected from the
 // folder (never from stdout: exec caps output at 8 MiB) and shown stacked at their natural size.
@@ -389,7 +416,7 @@ async function renderNow(view) {
     // A file that has vanished shows the stock wording (an open that already found it gone shows
     // it through the stock error element anyway).
     const text = await readTextFile(under(root, path), { on: null });
-    if (!pp.on || view.file !== path) return;
+    if (!isLive(view, pp, path)) return;
     if (text === null) { pp.error = GONE_MESSAGE; return; }
     // What runs the render.
     const engine = await lookupEngine();
@@ -407,14 +434,12 @@ async function renderNow(view) {
       result = await exec(engine.command[0], [...engine.command.slice(1), ...call.argv],
         { cwd: call.cwd, timeout: call.timeoutMs });
     } catch (error) {
-      if (!pp.on || view.file !== path) return;
-      pp.error = /timed?\s?out/i.test(String(error))
-        ? RENDER_TIMEOUT_MESSAGE
-        : `PlantUML could not render this diagram: ${String(error).slice(0, RENDER_ERROR_MAX_CHARS)}`;
+      if (!isLive(view, pp, path)) return;
+      pp.error = errorText(error);
       return;
     }
     // The picture belongs to the copy that asked for it; anything else deletes its folder.
-    if (!pp.on || view.file !== path) return;
+    if (!isLive(view, pp, path)) return;
     if (result.code !== 0) {
       pp.error = renderErrorMessage(result.code, result.stderr);
       return;
@@ -438,9 +463,7 @@ async function renderNow(view) {
     pp.seq += 1;
     shown = true;
   } catch (error) {
-    pp.error = /timed?\s?out/i.test(String(error))
-      ? RENDER_TIMEOUT_MESSAGE
-      : `PlantUML could not render this diagram: ${String(error).slice(0, RENDER_ERROR_MAX_CHARS)}`;
+    pp.error = errorText(error);
   } finally {
     const drop = renderFolderToDrop(folder, previous, shown);
     if (drop) await removeFolder(drop);
