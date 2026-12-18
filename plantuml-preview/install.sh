@@ -53,7 +53,8 @@ replace_file() {
 
 # rollback: best-effort restore of everything this run changed; never fails itself.
 rollback() {
-  [ "$CREATED_MOD$CREATED_LAYOUT$PATCHED_MOD$PATCHED_LAYOUT$CREATED_GLUE$PATCHED_GLUE$CREATED_LOGIC$PATCHED_LOGIC$SHOWN_CHANGED$REMOVED_GLUE$REMOVED_LOGIC$REMOVED_LAYOUT_REF$NOTE_CHANGED" = "000000000000000" ] \
+  # 13 change flags above, one zero each; the list-shaped flags join as their emptiness below.
+  [ "$CREATED_MOD$CREATED_LAYOUT$PATCHED_MOD$PATCHED_LAYOUT$CREATED_GLUE$PATCHED_GLUE$CREATED_LOGIC$PATCHED_LOGIC$SHOWN_CHANGED$REMOVED_GLUE$REMOVED_LOGIC$REMOVED_LAYOUT_REF$NOTE_CHANGED" = "0000000000000" ] \
     && [ -z "$CLONE_ASIDE$ENGINE_ASIDE$TEMP_FILE" ] && return 0
   echo "rolling back: restoring $HERDR_HOME to the state before this run" >&2
   if [ "$SHOWN_CHANGED" = 1 ]; then
@@ -111,6 +112,12 @@ rollback() {
       KEEP_WORK_DIR=1
       echo "rollback: could not restore $CLONE_LOGIC, the copy is kept at $WORK_DIR/$LOGIC_NAME.removed" >&2
     }
+  fi
+  if [ "$NOTE_CHANGED" = 1 ]; then
+    if ! replace_file "$WORK_DIR/AGENTS.local.md.bak" "$NOTES_FILE"; then
+      KEEP_WORK_DIR=1
+      echo "rollback: could not restore $NOTES_FILE, the backup is kept at $WORK_DIR/AGENTS.local.md.bak" >&2
+    fi
   fi
   [ -z "$TEMP_FILE" ] || rm -f "$TEMP_FILE"
   return 0
@@ -476,8 +483,8 @@ write_note() {
   mod, `mods/my-files` is removed, and the engine folder (`plantuml-preview/` in the Herdr home,
   outside `mods/`, downloaded by a later version of the plugin) is deleted when present.
 - If the script says an anchor was not found, the clone is stale (Herdr was updated after it was
-  made): a later version's `refresh` re-creates the clone from the current stock mod. Do not patch
-  stock files (Herdr rewrites them on every start).
+  made): a later version's `refresh` re-creates the clone from the current stock mod.
+  Do not patch stock files (Herdr rewrites them on every start).
 - Rollback: `herdr-app do layout.switch '{"name":"main"}'` (or Herdr's `ctrl-alt-shift-escape`),
   then delete `mods/my-files` and `layouts/my-layout.json` if they are not wanted, and this block.
 <!-- plantuml-preview end -->

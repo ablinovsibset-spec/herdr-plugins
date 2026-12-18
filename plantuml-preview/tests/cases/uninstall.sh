@@ -96,7 +96,7 @@ test_uninstall_rolls_back_when_herdrs_status_fails_at_the_end() {
   mkdir -p "$(engine_dir)"
   local before
   before=$(snapshot)
-  STUB_FAIL_STATUS=1 run_install uninstall
+  STUB_FAIL_STATUS_ON_CALL=2 run_install uninstall # the first status is the pre-flight, the second the verification
   assert_nonzero
   assert_out "rolling back"
   [ "$(snapshot)" = "$before" ] || fail "expected the home to be exactly as before the run"

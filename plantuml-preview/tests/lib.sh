@@ -85,7 +85,10 @@ shown_layout() { sed -n 's/^layout=//p' "$HERDR_APP_HOME/.stub-state" 2>/dev/nul
 assert_shown() { [ "$(shown_layout)" = "$1" ] || fail "expected layout '$1' to be shown, got '$(shown_layout)'"; }
 
 stub_log() { cat "$HERDR_APP_HOME/.stub-log" 2>/dev/null; }
-stub_log_clear() { : > "$HERDR_APP_HOME/.stub-log"; }
+stub_log_clear() {
+  : > "$HERDR_APP_HOME/.stub-log"
+  rm -f "$HERDR_APP_HOME/.stub-status-count" # the status call counter starts per run
+}
 # assert_stub_calls TEXT N: the stub's log has N lines containing TEXT.
 assert_stub_calls() {
   local n

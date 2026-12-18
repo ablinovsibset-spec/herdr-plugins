@@ -11,7 +11,8 @@
 # "Window" = the socket file $HERDR_APP_HOME/herdr-app.sock exists. The shown layout lives in
 # $HERDR_APP_HOME/.stub-state; every invocation is appended to $HERDR_APP_HOME/.stub-log.
 # Failure injection: STUB_NO_WINDOW=1, STUB_FAIL_CLONE=1|mod|layout, STUB_FAIL_CHECK=<exit>, STUB_FAIL_SWITCH=1,
-# STUB_FAIL_STATUS=<exit>, STUB_FAIL_VERSION=1; version via STUB_HERDR_VERSION (default 0.1.18).
+# STUB_FAIL_STATUS=<exit>, STUB_FAIL_STATUS_ON_CALL=<n> (only the n-th status call fails — the count
+# is kept in $HERDR_APP_HOME/.stub-status-count), STUB_FAIL_VERSION=1; version via STUB_HERDR_VERSION (default 0.1.18).
 # Interrupt injection: STUB_SIGNAL_ON=<subcommand> (--version, status, check, mod.clone, layout.clone,
 # layout.switch) → once that subcommand is handled, the stub sends SIGTERM to its parent (install.sh),
 # as a Ctrl-C in another terminal or a kill would.
@@ -54,9 +55,16 @@ case "${1:-}" in
     exit 0 ;;
   status)
     need_window
+    n=1
+    [ -f "$home/.stub-status-count" ] && n=$(( $(cat "$home/.stub-status-count") + 1 ))
+    printf '%s\n' "$n" > "$home/.stub-status-count"
     if [ -n "${STUB_FAIL_STATUS:-}" ]; then
       echo '{ "error": "status failed (stub failure)" }' >&2
       exit "$STUB_FAIL_STATUS"
+    fi
+    if [ "$n" = "${STUB_FAIL_STATUS_ON_CALL:-0}" ]; then
+      echo '{ "error": "status failed (stub failure)" }' >&2
+      exit 1
     fi
     printf '{\n  "layout": "%s",\n  "errors": [],\n  "space": "stub-space",\n  "floats": {}\n}\n' "$(shown)"
     signal_parent status
