@@ -231,6 +231,17 @@ export function isStaleRenderFolder(name, now) {
   return age !== null && age > RENDER_TTL_MS;
 }
 
+// renderFolderToDrop(CURRENT, PREVIOUS, SHOWN): the folder a finished render deletes. CURRENT is
+// the folder the render wrote into (null when it never got one), PREVIOUS the folder of the same
+// view copy that was on show until now. A render whose picture is now on show (SHOWN) deletes the
+// previous one — the old picture goes exactly when the new one is there; a failed or abandoned one
+// deletes its own, so the cache never keeps a folder nobody shows. The folder on show is never
+// the one deleted.
+export function renderFolderToDrop(current, previous, shown) {
+  if (!shown) return current ?? null;
+  return previous && previous !== current ? previous : null;
+}
+
 // --- The diagrams of one render ------------------------------------------------------------------
 
 // diagramOrder(NAMES): the SVG files a render produced, in the order they are shown. The engine

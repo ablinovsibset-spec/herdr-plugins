@@ -16,7 +16,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, readTextFile, settings, watchFolder } from "herdr";
 import {
   engineArgs, engineLookup, isPlantUmlFile, isStaleRenderFolder, diagramOrder,
-  renderErrorMessage, renderFolderName, svgNaturalSize,
+  renderErrorMessage, renderFolderName, renderFolderToDrop, svgNaturalSize,
   fitFactor, widestDiagramWidth, scaledSize, zoomStep,
   RENDER_ERROR_MAX_CHARS, RENDER_TIMEOUT_MESSAGE, RENDER_DEBOUNCE_MS, APPEARANCE_POLL_MS,
 } from "./plantuml-preview-logic.js";
@@ -186,26 +186,25 @@ function previewPanelResized(view, box, cx) {
 
 // previewToggle(VIEW, CX): the click. To Preview: the render state starts fresh (diagrams, error,
 // folder) while the zoom state survives a Source round trip of the same file — only a newly opened
-// file resets it — and the render, the folder watch and the appearance poll start. To Source: the
-// stock editor shows again and the background work stops; a render still in flight becomes a
-// no-op that cleans its folder.
+// file resets it — and the render starts; the folder watch and the appearance poll start with it,
+// unless the file lives on another machine: nothing here can be watched for it, and the render
+// shows the message. To Source: the stock editor shows again and the background work stops; a
+// render still in flight becomes the no-op that cleans its folder.
 export function previewToggle(view, cx) {
   if (checking()) return;
   const pp = view.pp;
   if (pp && pp.on && pp.path === view.file) {
     stopPreviewWork(pp);
-    pp.busy = false;
   } else if (view.file) {
     const previous = pp && pp.path === view.file ? pp : null;
     view.pp = {
       path: view.file, on: true, diagrams: null, folderName: null, error: null,
-      busy: true, folder: previous ? previous.folder : null, seq: 0,
+      busy: true, folder: previous ? previous.folder : null, seq: 0, // busy: the first render is requested next
       factor: previous ? previous.factor : null, panelWidth: previous ? previous.panelWidth : null,
       dark: settings()?.dark === true, dirty: false, watch: null, debounce: null, poll: null,
     };
     startRender(view, cx);
-    startWatchLoop(view, cx);
-    startAppearancePoll(view, cx);
+    if (!view.on) { startWatchLoop(view, cx); startAppearancePoll(view, cx); }
   }
   cx.notify();
 }
@@ -305,36 +304,53 @@ function startRender(view, cx) {
 
 // runRender(VIEW): one render, plus one more while changes arrived during it — each render
 // consumes the changes that arrived during its run, so the panel ends on the last state of the
-// file. The zoom survives: renderNow touches only the render's data, never the zoom state.
+// file. The zoom survives: renderNow touches only the render's data, never the zoom state. The run
+// is busy from before its first render to after its last: a change that arrives meanwhile is
+// remembered (pp.dirty) by whoever sees it and never rendered in parallel — one engine process at
+// a time, and the picture is always the last state's.
 async function runRender(view) {
-  await renderNow(view);
   const pp = view.pp;
-  while (pp && pp.on && pp.path === view.file && pp.dirty) {
-    pp.dirty = false;
+  if (!pp || !pp.on || pp.path !== view.file) return;
+  pp.busy = true;
+  try {
     await renderNow(view);
+    while (pp.on && pp.path === view.file && pp.dirty) {
+      pp.dirty = false;
+      await renderNow(view);
+    }
+  } finally {
+    pp.busy = false;
   }
 }
 
 // --- The render ----------------------------------------------------------------------------------
 
 // lookupEngine(): what a render runs — the unpacked engine from the engine folder, else a plantuml
-// on PATH (by name, never a resolved path), else the message saying what to install.
+// on PATH (by name, never a resolved path), else the message saying what to install. PATH is probed
+// only when the unpacked engine is missing: the probe is a process, and the order is fixed, so an
+// unpacked engine never pays for it (once per render otherwise).
 async function lookupEngine() {
   let unpacked = null;
   try {
     const names = await fs.readdir(`${appHome()}/${ENGINE_DIR}`);
     if (names.includes(ENGINE_EXECUTABLE)) unpacked = `${appHome()}/${ENGINE_DIR}/${ENGINE_EXECUTABLE}`;
   } catch { /* no engine folder: fall through to PATH */ }
-  let onPath = null;
-  try {
-    // A fixed-string probe: "command -v plantuml" reaches sh as one argv element ("puml-lookup"
-    // is only the $0 name), never a shell string built from input. The "arguments only, never a
-    // shell" decision covers the engine render call; this PATH probe is the same shape by
-    // construction — nothing user-controlled is ever interpreted by a shell.
-    const found = await exec("sh", ["-c", "command -v plantuml", "puml-lookup"], { timeout: 5000 });
-    if (found.code === 0 && found.stdout.trim() !== "") onPath = "plantuml";
-  } catch { /* no sh, no plantuml */ }
+  const onPath = unpacked ? null : await plantumlOnPath();
   return engineLookup(unpacked, onPath);
+}
+
+// plantumlOnPath(): "plantuml" when a plantuml is on PATH, else null. A fixed-string probe:
+// "command -v plantuml" reaches sh as one argv element ("puml-lookup" is only the $0 name), never a
+// shell string built from input. The "arguments only, never a shell" decision covers the engine
+// render call; this PATH probe is the same shape by construction — nothing user-controlled is ever
+// interpreted by a shell.
+async function plantumlOnPath() {
+  try {
+    const found = await exec("sh", ["-c", "command -v plantuml", "puml-lookup"], { timeout: 5000 });
+    return found.code === 0 && found.stdout.trim() !== "" ? "plantuml" : null;
+  } catch {
+    return null; // no sh, no plantuml
+  }
 }
 
 // removeFolder(PATH): delete a render folder file by file — the app's file module has neither stat
@@ -360,9 +376,12 @@ async function sweepStale(path) {
 // renderNow(VIEW): one render, in the spawned task. Guards first (machine, availability, engine),
 // then the engine call into a fresh per-render folder, then the diagrams are collected from the
 // folder (never from stdout: exec caps output at 8 MiB) and shown stacked at their natural size.
+// The folder goes unless its picture is on show: a failed or abandoned render deletes its own,
+// a successful one the previous render's of this copy (renderFolderToDrop decides which).
 async function renderNow(view) {
   const pp = view.pp, path = view.file, root = view.root;
   if (!pp || pp.path !== path || !root) return;
+  let folder = null, previous = null, shown = false;
   try {
     if (checking()) return;
     // A file that lives on another machine has no local engine for it.
@@ -378,7 +397,7 @@ async function renderNow(view) {
     // This copy's first render sweeps the renders older than ten minutes.
     const home = appHome(), renderRoot = `${home}/${RENDER_ROOT}`;
     if (pp.seq === 0) await sweepStale(renderRoot);
-    const folder = `${renderRoot}/${renderFolderName(Date.now())}`;
+    folder = `${renderRoot}/${renderFolderName(Date.now())}`;
     await fs.mkdir(folder, { recursive: true });
     // The engine call: arguments only (never a shell, never stdin), SVG into the render folder,
     // the file's folder as the working directory so relative !includes resolve next to it.
@@ -388,14 +407,14 @@ async function renderNow(view) {
       result = await exec(engine.command[0], [...engine.command.slice(1), ...call.argv],
         { cwd: call.cwd, timeout: call.timeoutMs });
     } catch (error) {
-      if (!pp.on || view.file !== path) { await removeFolder(folder); return; }
+      if (!pp.on || view.file !== path) return;
       pp.error = /timed?\s?out/i.test(String(error))
         ? RENDER_TIMEOUT_MESSAGE
         : `PlantUML could not render this diagram: ${String(error).slice(0, RENDER_ERROR_MAX_CHARS)}`;
       return;
     }
     // The picture belongs to the copy that asked for it; anything else deletes its folder.
-    if (!pp.on || view.file !== path) { await removeFolder(folder); return; }
+    if (!pp.on || view.file !== path) return;
     if (result.code !== 0) {
       pp.error = renderErrorMessage(result.code, result.stderr);
       return;
@@ -410,20 +429,20 @@ async function renderNow(view) {
       const size = svgNaturalSize(header ?? "");
       diagrams.push({ name, width: size === null ? null : size.width, height: size === null ? null : size.height });
     }
-    // Shown: only now does the previous render folder of this copy go.
-    const previous = pp.folder;
+    // Shown: from here the previous render folder of this copy is the one that goes.
+    previous = pp.folder;
     pp.folder = folder;
     pp.folderName = folder.split("/").pop();
     pp.diagrams = diagrams;
     pp.error = null;
-    pp.busy = false;
     pp.seq += 1;
-    if (previous) await removeFolder(previous);
+    shown = true;
   } catch (error) {
-    if (pp) pp.error = /timed?\s?out/i.test(String(error))
+    pp.error = /timed?\s?out/i.test(String(error))
       ? RENDER_TIMEOUT_MESSAGE
       : `PlantUML could not render this diagram: ${String(error).slice(0, RENDER_ERROR_MAX_CHARS)}`;
   } finally {
-    if (pp) pp.busy = false;
+    const drop = renderFolderToDrop(folder, previous, shown);
+    if (drop) await removeFolder(drop);
   }
 }

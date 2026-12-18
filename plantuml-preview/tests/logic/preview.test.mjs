@@ -4,7 +4,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
-  RENDER_TTL_MS, renderFolderName, renderFolderAgeMs, isStaleRenderFolder,
+  RENDER_TTL_MS, renderFolderName, renderFolderAgeMs, isStaleRenderFolder, renderFolderToDrop,
   diagramOrder, svgNaturalSize, renderErrorMessage,
 } from "../../mods/my-files/plantuml-preview-logic.js";
 
@@ -67,6 +67,42 @@ describe("isStaleRenderFolder", () => {
     // minutes ago, is fresh by NAME and must not look stale to A.
     const bFolder = renderFolderName(now - 2 * 60 * 1000);
     assert.equal(isStaleRenderFolder(bFolder, now), false);
+  });
+});
+
+describe("renderFolderToDrop", () => {
+  // Two render folders of one view copy: the previous one, on show until now, and the current one,
+  // the folder a render just wrote into (a later name — the name is the creation time).
+  const previous = renderFolderName(Date.UTC(2026, 11, 18, 10, 30, 0, 123));
+  const current = renderFolderName(Date.UTC(2026, 11, 18, 10, 30, 1, 0));
+
+  test("a render whose picture is now on show deletes the previous one, never its own", () => {
+    // The old picture goes exactly when the new one is there: nothing in between is deleted.
+    assert.equal(renderFolderToDrop(current, previous, true), previous);
+  });
+
+  test("the first picture of a copy replaces nothing", () => {
+    assert.equal(renderFolderToDrop(current, null, true), null);
+  });
+
+  test("a failed render deletes its own folder; the previous picture's folder is kept", () => {
+    // PlantUML writes an error image into the folder of a failed render: with live refresh, every
+    // save of a broken diagram would leave one more behind. It goes at once; the previous folder
+    // stays until a later successful render replaces it.
+    assert.equal(renderFolderToDrop(current, previous, false), current);
+    assert.equal(renderFolderToDrop(current, null, false), current);
+  });
+
+  test("a render that failed before it got a folder deletes nothing", () => {
+    // No engine, a vanished file, a remote machine, a failed sweep: nothing was written.
+    assert.equal(renderFolderToDrop(null, previous, false), null);
+    assert.equal(renderFolderToDrop(null, null, false), null);
+  });
+
+  test("the folder on show is never the one deleted", () => {
+    // Two renders of one copy within the same millisecond share a name: dropping "the previous
+    // one" would then delete the picture just shown.
+    assert.equal(renderFolderToDrop(current, current, true), null);
   });
 });
 
