@@ -3,7 +3,113 @@
 // (plantuml-preview/tests/logic/). The Files hook's marked block and the glue module
 // (plantuml-preview.js, next to this file) consult these functions; neither changes a decision here.
 //
-// Filled in over several plugin versions: this one starts with the extension decision.
+// Filled in over several plugin versions: the extension decision, the engine decisions (this
+// version's engine download and lookup, ticket #20), the zoom, palette and error decisions later.
+
+// --- The engine download (pinned; research notes on spec #18, section 4) ------------------------
+
+// The PlantUML release the installer downloads. The asset names, byte sizes and SHA-256 values are
+// pinned: GitHub Releases downloads can arrive truncated, so a mismatch is a failed download, never
+// a corrupt release. Upstream publishes no checksum files — the hashes were computed from the
+// release archives once (research notes §4).
+export const ENGINE_VERSION = "1.2026.10";
+
+// One pinned record per supported platform. `executable` is the name of the engine file inside the
+// archive (the macOS archive holds exactly that one file; the Linux archives are the executable
+// plus the runtime's shared libraries, all unpacked whole).
+const ENGINE_ARCHIVES = {
+  "macos-arm64": {
+    supported: true,
+    asset: "native-plantuml-macos-arm64-1.2026.10.zip",
+    bytes: 53860643,
+    sha256: "2048ee3fcaa99e43db4ff5e242b06ee9c0346c047f4649eec61fcf6f68b72372",
+    executable: "plantuml",
+  },
+  "linux-amd64": {
+    supported: true,
+    asset: "native-plantuml-linux-amd64-1.2026.10.zip",
+    bytes: 51097266,
+    sha256: "ff48ceb0e2c01d80fa96f09d44c84c00f9b8625f711ccc64cd34de57742ba801",
+    executable: "plantuml",
+  },
+  "linux-arm64": {
+    supported: true,
+    asset: "native-plantuml-linux-arm64-1.2026.10.zip",
+    bytes: 49547067,
+    sha256: "ea47dd16801b249cf27a641acae507eae9398fcaa1794d94095f2da2c7ffc48a",
+    executable: "plantuml",
+  },
+};
+
+// enginePlatform(PLATFORM): the pinned download for a platform id ("macos-arm64", "linux-amd64",
+// "linux-arm64" — the ids the installer's uname case computes), or supported: false with the reason.
+// Intel macOS has no native build at all; Windows' archive is pinned upstream for completeness but
+// is out of scope here. Reads nothing else.
+export function enginePlatform(platform) {
+  const archive = ENGINE_ARCHIVES[platform];
+  if (archive) return archive;
+  const reasons = {
+    "macos-x64": "no native PlantUML build for Intel macOS",
+    "windows-x64": "Windows is not supported by this plugin",
+  };
+  return { supported: false, reason: reasons[platform] ?? "no native PlantUML build for this platform" };
+}
+
+// --- The engine lookup at render time -----------------------------------------------------------
+
+// engineLookup(UNPACKED, PATH_FOUND): what a render runs, in this order — the unpacked engine from
+// the engine folder (an absolute path), then a `plantuml` on PATH (always run by that name, never
+// by a resolved path), otherwise a message saying what to run. The inputs are the glue's findings:
+// null/"" when absent — PATH_FOUND only says the name exists on PATH, its value is never a command.
+// The command is always an argument list (here: the engine alone; engineArgs appends the file).
+export function engineLookup(unpacked, pathFound) {
+  if (unpacked) return { kind: "unpacked", command: [unpacked] };
+  if (pathFound) return { kind: "path", command: ["plantuml"] };
+  return {
+    kind: "missing",
+    message:
+      "No PlantUML engine is available for the preview. " +
+      "Re-run the plugin's install to download it, or install a plantuml command on PATH.",
+  };
+}
+
+// --- The engine call ----------------------------------------------------------------------------
+
+// A render stops after this long (the runaway-diagram guard; the app's exec applies it).
+export const RENDER_TIMEOUT_MS = 10000;
+
+// The neutral dark parameter set (research notes §4): light text and arrows on dark fills, so a
+// diagram reads as part of a dark panel. Command-line -S parameters are defaults: a diagram that
+// sets its own skinparams or theme still wins.
+const DARK_PARAMETERS = [
+  "-SdefaultFontColor=#DDDDDD",
+  "-SarrowColor=#AAAAAA",
+  "-SarrowFontColor=#DDDDDD",
+  "-SparticipantBackgroundColor=#2A2A2A",
+  "-SparticipantBorderColor=#AAAAAA",
+  "-SdatabaseBackgroundColor=#2A2A2A",
+  "-SdatabaseBorderColor=#AAAAAA",
+  "-SnoteBackgroundColor=#333333",
+  "-SnoteBorderColor=#888888",
+  "-SsequenceLifeLineBorderColor=#666666",
+];
+
+// engineArgs({ file, outDir, dark }): the engine call for one render — always an argument list,
+// never a shell string, never stdin (the app's exec takes argv only). SVG output, the built-in
+// Smetana layout (Graphviz is never needed), no metadata, and a transparent background in both
+// palettes so no white or black slab sits on the panel. dark: true adds the neutral dark parameter
+// set; dark: false keeps PlantUML's own colors. The output folder is the render folder (an absolute
+// path is used as is), the file path is the last argument, and the working directory is the file's
+// folder, so relative !include paths resolve next to it.
+export function engineArgs({ file, outDir, dark }) {
+  const argv = ["-tsvg", "-Playout=smetana", "-nometadata", "-SbackgroundColor=transparent"];
+  if (dark) argv.push(...DARK_PARAMETERS);
+  argv.push("-o", outDir, file);
+  const slash = file.lastIndexOf("/");
+  const backslash = file.lastIndexOf("\\");
+  const cwd = file.slice(0, Math.max(slash, backslash));
+  return { argv, cwd, timeoutMs: RENDER_TIMEOUT_MS };
+}
 
 // The PlantUML extensions the preview recognizes, with the dot, lower case.
 export const PLANTUML_EXTENSIONS = [".puml", ".plantuml", ".pu", ".iuml", ".wsd"];
