@@ -1,0 +1,144 @@
+# Tests of anchor validation: the three whole-line anchors are checked against the clone that is
+# actually there (never against the stock source alone) before anything is written; a clone without
+# them is stale and the message names the command that rebuilds it. The stock anchors are checked
+# before Herdr is asked to clone.
+
+# clone_without_anchor WHICH: hand-clone the mod, then remove one anchor line from THE CLONE (the
+# stock source keeps it — the state of a clone made by an older Herdr).
+clone_without_anchor() {
+  hand_clone_mod
+  local line file
+  file="$(clone_dir)/main.js"
+  case "$1" in
+    shown) line=$(grep -nF -- "$ANCHOR_SHOWN" "$file" | cut -d: -f1) ;;
+    header) line=$(grep -nF -- "$ANCHOR_HEADER" "$file" | cut -d: -f1) ;;
+    content) line=$(grep -nF -- "$ANCHOR_CONTENT" "$file" | cut -d: -f1) ;;
+  esac
+  sed "${line}d" "$file" > "$TEST_ROOT/clone.js" && mv "$TEST_ROOT/clone.js" "$file"
+  case "$1" in
+    shown) assert_whole_line_count "$file" "$ANCHOR_SHOWN" 0 ;;
+    header) assert_whole_line_count "$file" "$ANCHOR_HEADER" 0 ;;
+    content) assert_whole_line_count "$file" "$ANCHOR_CONTENT" 0 ;;
+  esac
+}
+
+# assert_stale_clone_refused: the run fails before anything is written, naming the refresh command.
+assert_stale_clone_refused() {
+  local before
+  before=$(snapshot)
+  run_install install
+  assert_nonzero
+  assert_out "anchor not found in"
+  assert_out "clone is stale"
+  assert_out "bash \"$PLUGIN_DIR/install.sh\" refresh"
+  assert_out "Nothing was patched"
+  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
+}
+
+test_install_refuses_a_clone_missing_the_shown_anchor() {
+  new_home
+  clone_without_anchor shown
+  hand_clone_layout
+  assert_stale_clone_refused
+}
+
+test_install_refuses_a_clone_missing_the_header_anchor() {
+  new_home
+  clone_without_anchor header
+  hand_clone_layout
+  assert_stale_clone_refused
+}
+
+test_install_refuses_a_clone_missing_the_content_anchor() {
+  new_home
+  clone_without_anchor content
+  hand_clone_layout
+  assert_stale_clone_refused
+}
+
+test_install_refuses_a_clone_whose_anchor_is_not_unique() {
+  new_home
+  hand_clone_mod
+  printf '%s\n' "$ANCHOR_CONTENT" >> "$(clone_dir)/main.js" # a second content branch (a hand edit)
+  hand_clone_layout
+  local before
+  before=$(snapshot)
+  run_install install
+  assert_nonzero
+  assert_out "anchor found 2 times"
+  assert_out "Nothing was patched"
+  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
+}
+
+test_install_checks_the_clone_even_when_the_stock_still_has_the_anchor() {
+  # The stock mod has all anchors; only the clone (made by an older Herdr) lost one. The stock
+  # source alone must not vouch for the clone.
+  new_home
+  clone_without_anchor header
+  assert_whole_line_count "$HERDR_APP_HOME/mods/files/main.js" "$ANCHOR_HEADER" 1 # the stock still has it
+  hand_clone_layout
+  assert_stale_clone_refused
+}
+
+test_install_refuses_when_a_stock_mod_anchor_is_missing() {
+  new_home
+  local file line
+  file="$HERDR_APP_HOME/mods/files/main.js"
+  line=$(grep -nF -- "$ANCHOR_SHOWN" "$file" | cut -d: -f1)
+  sed "${line}d" "$file" > "$TEST_ROOT/stock.js" && mv "$TEST_ROOT/stock.js" "$file"
+  local before
+  before=$(snapshot)
+  run_install install
+  assert_nonzero
+  assert_out "$file"
+  assert_out "anchor not found"
+  assert_out "needs a new anchor"
+  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
+  assert_missing "$(clone_dir)"
+  assert_missing "$(layout_file)"
+  assert_shown main
+}
+
+test_install_refuses_when_a_stock_mod_anchor_is_not_unique() {
+  new_home
+  local file
+  file="$HERDR_APP_HOME/mods/files/main.js"
+  printf '%s\n' "$ANCHOR_HEADER" >> "$file"
+  local before
+  before=$(snapshot)
+  run_install install
+  assert_nonzero
+  assert_out "anchor found 2 times"
+  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
+  assert_missing "$(clone_dir)"
+}
+
+test_install_refuses_when_the_stock_layout_anchor_is_missing() {
+  new_home
+  sed '/"mod": "files"/d' "$HERDR_APP_HOME/layouts/main.json" > "$TEST_ROOT/layout.json" \
+    && mv "$TEST_ROOT/layout.json" "$HERDR_APP_HOME/layouts/main.json"
+  local before
+  before=$(snapshot)
+  run_install install
+  assert_nonzero
+  assert_out "$HERDR_APP_HOME/layouts/main.json"
+  assert_out "anchor not found"
+  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
+  assert_missing "$(clone_dir)"
+  assert_missing "$(layout_file)"
+}
+
+test_install_refuses_a_layout_clone_whose_files_block_left_the_stock_mod() {
+  new_home
+  hand_clone_mod
+  hand_clone_layout
+  sed 's/"mod": "files"/"mod": "my-own-files"/' "$(layout_file)" > "$TEST_ROOT/layout.json" \
+    && mv "$TEST_ROOT/layout.json" "$(layout_file)"
+  local before
+  before=$(snapshot)
+  run_install install
+  assert_nonzero
+  assert_out "$(layout_file)"
+  assert_out "Nothing was patched"
+  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
+}
