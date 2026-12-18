@@ -527,8 +527,8 @@ install_preview() {
   if [ -d "$CLONE_MOD_DIR" ]; then
     [ -f "$CLONE_MOD_JS" ] || fail "$CLONE_MOD_JS is missing: mods/my-files is not a working clone. Remove the folder and re-run, or rebuild it from the stock mod"
     local starts ends
-    starts=$(count_whole_lines "$BLOCK_START" "$CLONE_MOD_JS")
-    ends=$(count_whole_lines "$BLOCK_END" "$CLONE_MOD_JS")
+    starts=$(count_lines_with "$BLOCK_START" "$CLONE_MOD_JS")
+    ends=$(count_lines_with "$BLOCK_END" "$CLONE_MOD_JS")
     if [ "$starts" -eq 3 ] && [ "$ends" -eq 3 ]; then mod_state=patched
     elif [ "$starts" -eq 0 ] && [ "$ends" -eq 0 ]; then mod_state=unpatched
     else
@@ -646,8 +646,8 @@ uninstall_preview() {
 
   if [ "$clone_exists" = 1 ]; then
     local starts ends
-    starts=$(count_whole_lines "$BLOCK_START" "$CLONE_MOD_JS")
-    ends=$(count_whole_lines "$BLOCK_END" "$CLONE_MOD_JS")
+    starts=$(count_lines_with "$BLOCK_START" "$CLONE_MOD_JS")
+    ends=$(count_lines_with "$BLOCK_END" "$CLONE_MOD_JS")
     if [ "$starts" -gt 0 ] || [ "$ends" -gt 0 ]; then
       [ "$starts" -eq "$ends" ] || fail "the marked block in $CLONE_MOD_JS is damaged ($starts start and $ends end lines): remove it by hand, then re-run uninstall"
       remove_block=1
