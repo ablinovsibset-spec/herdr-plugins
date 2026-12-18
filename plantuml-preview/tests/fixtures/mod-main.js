@@ -1,8 +1,13 @@
 // Excerpt of the stock Herdr desktop Files mod (~/.config/herdr-app/mods/files/main.js, 0.1.21).
-// Test fixture for install.sh: the show method with its file reading (the line plantuml-preview
-// anchors on), the render header with its file-name element (the second anchor), the content branch
-// of render (the third anchor), and the tree row builder with its click handler — the line
+// Test fixture for install.sh: the stock imports (the herdr import is the line the hook's glue
+// import anchors after), the show method with its file reading (the line plantuml-preview anchors
+// on), the render header with its file-name element (the second anchor), the content branch of
+// render (the third anchor), and the tree row builder with its click handler — the line
 // files-drag patches, a different line, so the two patches do not collide.
+// A lazy file browser for the focused pane's folder, with bounded read-only previews.
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
   show(path, cx) {
     cx.spawn(async () => {
         const text = await readTextFile(under(root, path), { on });

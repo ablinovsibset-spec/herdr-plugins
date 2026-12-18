@@ -29,6 +29,18 @@ BLOCK_END='// plantuml-preview: end'
 NOTE_START='<!-- plantuml-preview start -->'
 NOTE_END='<!-- plantuml-preview end -->'
 
+# The hook's glue import: the whole line the installer puts right after the stock Files mod's herdr
+# import line, and the whole line uninstall strips.
+ANCHOR_IMPORT='import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";'
+MOD_INSERT_IMPORT='import { previewBody, previewForget, previewIsPlantUml, previewShown, previewToggleRow } from "./plantuml-preview.js";'
+
+# The four hook lines inside the marker pairs (the thin block: every line calls into the glue). The
+# header region carries two of them: the toggle row and the preview branch of the content area.
+HOOK_SHOWN='        previewForget(this);'
+HOOK_HEADER='        .when(previewIsPlantUml(this), el => el.child(previewToggleRow(this, t, bare)))'
+HOOK_PREVIEW='        .when(previewShown(this), el => el.child(previewBody(this, t)))'
+HOOK_CONTENT='        && !previewShown(this)'
+
 fail() { printf 'not ok: %s\n' "$*" >&2; exit 1; }
 
 # new_home: a stock Herdr home with the Files mod and the main layout, a "running window", layout main shown.
@@ -105,25 +117,41 @@ assert_no_leftover_temp_files() {
 
 # --- The installed tree -------------------------------------------------------------------------
 
-# assert_patched_mod: the clone carries the plugin's three marked regions, each right after its
-# anchor, delimited by the exact marker lines (the starts and ends are indented like their anchors).
+# assert_patched_mod: the clone carries the hook's import line right after the stock herdr import,
+# and the three marked regions, each right after its anchor, delimited by the exact marker lines
+# (the starts and ends are indented like their anchors) with the hook's line(s) inside — the header
+# region carries two: the toggle row and the preview branch.
 assert_patched_mod() {
-  local file n line next close
+  local file n line next hook1 hook2 hook_line close
   file="$(clone_dir)/main.js"
   assert_exists "$file"
+  line=$(grep -nF -- "$ANCHOR_IMPORT" "$file" | cut -d: -f1)
+  [ "$(sed -n "$((line + 1))p" "$file")" = "$MOD_INSERT_IMPORT" ] || fail "expected the hook's import right after the stock herdr import (line $line), got: $(sed -n "$((line + 1))p" "$file")"
   assert_line_count "$file" "$BLOCK_START" 3
   assert_line_count "$file" "$BLOCK_END" 3
   for n in 1 2 3; do
     case "$n" in
-      1) line=$(grep -nF -- "$ANCHOR_SHOWN" "$file" | cut -d: -f1) ;;
-      2) line=$(grep -nF -- "$ANCHOR_HEADER" "$file" | cut -d: -f1) ;;
-      3) line=$(grep -nF -- "$ANCHOR_CONTENT" "$file" | cut -d: -f1) ;;
+      1) line=$(grep -nF -- "$ANCHOR_SHOWN" "$file" | cut -d: -f1); hook1=$HOOK_SHOWN; hook2="" ;;
+      2) line=$(grep -nF -- "$ANCHOR_HEADER" "$file" | cut -d: -f1); hook1=$HOOK_HEADER; hook2=$HOOK_PREVIEW ;;
+      3) line=$(grep -nF -- "$ANCHOR_CONTENT" "$file" | cut -d: -f1); hook1=$HOOK_CONTENT; hook2="" ;;
     esac
     # The marker lines are indented like their anchor; trim before comparing.
     next=$(sed -n "$((line + 1))p" "$file"); next=${next#"${next%%[! ]*}"}
-    close=$(sed -n "$((line + 2))p" "$file"); close=${close#"${close%%[! ]*}"}
+    hook_line=$(sed -n "$((line + 2))p" "$file")
+    if [ -n "$hook2" ]; then
+      hook_line2=$(sed -n "$((line + 3))p" "$file")
+      close=$(sed -n "$((line + 4))p" "$file")
+    else
+      hook_line2=""
+      close=$(sed -n "$((line + 3))p" "$file")
+    fi
+    close=${close#"${close%%[! ]*}"}
     [ "$next" = "$BLOCK_START" ] || fail "expected the block to start right after anchor $n (line $line), got: $next"
-    [ "$close" = "$BLOCK_END" ] || fail "expected the block to close right after its start (anchor $n), got: $close"
+    [ "$hook_line" = "$hook1" ] || fail "expected the hook's line for anchor $n (line $line), got: $hook_line"
+    [ "$close" = "$BLOCK_END" ] || fail "expected the block to close right after its hook line(s) (anchor $n), got: $close"
+    if [ -n "$hook2" ] && [ "$hook_line2" != "$hook2" ]; then
+      fail "expected the hook's second line for anchor $n (line $line), got: $hook_line2"
+    fi
   done
 }
 

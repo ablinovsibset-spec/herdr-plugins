@@ -56,6 +56,39 @@ test_install_refuses_a_clone_missing_the_content_anchor() {
   assert_stale_clone_refused
 }
 
+test_install_refuses_a_clone_missing_the_herdr_import_anchor() {
+  # A clone made by an older Herdr may not even have the herdr import line the hook's import
+  # anchors on: stale, nothing written, the refresh command named.
+  new_home
+  hand_clone_mod
+  sed '/^import { spaces, panes, focused/d' "$(clone_dir)/main.js" \
+    > "$TEST_ROOT/clone.js" && mv "$TEST_ROOT/clone.js" "$(clone_dir)/main.js"
+  hand_clone_layout
+  assert_stale_clone_refused
+}
+
+test_install_refuses_a_clone_with_markers_but_without_the_hooks_import() {
+  # The three marker regions without the glue import can only be a hand edit: Herdr's own check
+  # would pass (the file parses) and the panel would break at the first render. The install refuses
+  # and writes nothing.
+  new_home
+  hand_clone_mod
+  hand_clone_layout
+  # Hand-apply the markers without the import: patch, then take the hook's import line out again.
+  run_install install
+  assert_status 0
+  local line
+  line=$(grep -nF -- "$MOD_INSERT_IMPORT" "$(clone_dir)/main.js" | cut -d: -f1)
+  sed "${line}d" "$(clone_dir)/main.js" > "$TEST_ROOT/clone.js" && mv "$TEST_ROOT/clone.js" "$(clone_dir)/main.js"
+  local before
+  before=$(snapshot)
+  run_install install
+  assert_nonzero
+  assert_out "damaged"
+  assert_out "by hand"
+  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
+}
+
 test_install_refuses_a_clone_whose_anchor_is_not_unique() {
   new_home
   hand_clone_mod
@@ -97,6 +130,22 @@ test_install_refuses_when_a_stock_mod_anchor_is_missing() {
   assert_missing "$(clone_dir)"
   assert_missing "$(layout_file)"
   assert_shown main
+}
+
+test_install_refuses_when_the_stock_herdr_import_anchor_is_missing() {
+  # The hook's import anchors on the stock herdr import line; without it (a changed stock file) the
+  # install refuses before anything is written.
+  new_home
+  sed '/^import { spaces, panes, focused/d' "$HERDR_APP_HOME/mods/files/main.js" \
+    > "$TEST_ROOT/stock.js" && mv "$TEST_ROOT/stock.js" "$HERDR_APP_HOME/mods/files/main.js"
+  local before
+  before=$(snapshot)
+  run_install install
+  assert_nonzero
+  assert_out "anchor not found in"
+  assert_out "needs a new anchor"
+  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
+  assert_missing "$(clone_dir)"
 }
 
 test_install_refuses_when_a_stock_mod_anchor_is_not_unique() {
