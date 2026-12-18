@@ -37,6 +37,7 @@ test_uninstall_beside_files_drag_removes_only_this_plugin_traces() {
   assert_exists "$(layout_file)"
   assert_drag_intact
   assert_line_count "$(clone_dir)/main.js" "$BLOCK_START" 0
+  assert_line_count "$(clone_dir)/main.js" "$MOD_INSERT_IMPORT" 0 # the hook's import line goes too
   assert_missing "$(clone_dir)/plantuml-preview.js"
   assert_missing "$(clone_dir)/plantuml-preview-logic.js"
   assert_line_count "$(layout_file)" '"mod": "my-files"' 1
@@ -143,4 +144,23 @@ test_uninstall_refuses_a_damaged_block() {
   assert_out "damaged"
   assert_out "by hand"
   [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
+}
+
+test_uninstall_removes_a_leftover_hooks_import_line() {
+  # A hand edit can leave the glue's import line after the regions are already gone: the import is
+  # this plugin's trace and goes with the uninstall (the clone and the layout stay beside drag, or
+  # standalone as usual — here the whole clone goes).
+  installed_home
+  local line
+  line=$(grep -nF -- "$MOD_INSERT_IMPORT" "$(clone_dir)/main.js" | cut -d: -f1)
+  sed "${line}d" "$(clone_dir)/main.js" > "$TEST_ROOT/clone.js" && mv "$TEST_ROOT/clone.js" "$(clone_dir)/main.js" # the import without the regions
+  stub_log_clear
+
+  run_install uninstall
+  assert_status 0
+  assert_stdout "uninstalled"
+  assert_missing "$(clone_dir)"
+  assert_missing "$(clone_dir)/plantuml-preview.js"
+  assert_no_note
+  assert_no_aside
 }

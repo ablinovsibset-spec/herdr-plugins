@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # plantuml-preview (a plugin of ablinovsibset-spec/herdr-plugins): PlantUML previews in the Herdr
-# desktop Files panel. This version installs the machinery and the engine: the Files clone and the
-# layout clone (created only when missing, under the names files-drag uses), the layout's Files
-# block pointed at the clone, the plugin's marked block and its two sibling modules written into
-# the clone (the block is still placeholder comments — a later version switches the preview on),
-# and the pinned native PlantUML build downloaded, verified (byte size, then SHA-256) and unpacked
-# into the engine folder. A failed or impossible download only warns: the preview falls back to a
-# plantuml on PATH, and the marked agents-file note is written either way.
-# Files behavior is unchanged: a .puml file still opens as source.
+# desktop Files panel. This version switches the preview on: the Files clone's marked block is the
+# real hook — a Preview / Source toggle for the five PlantUML extensions and the preview branch of
+# the content area — backed by the glue module (plantuml-preview.js: the engine call, the per-render
+# folder inside the hidden .plantuml-preview folder in the Herdr home, the stacked SVGs at their
+# natural size) and the pure logic module. A .puml, .plantuml, .pu, .iuml or .wsd file still opens
+# as source; Preview renders its diagrams (errors included: a syntax error shows PlantUML's message
+# with its line number, a render over 10 seconds stops, a missing engine says what to run, files on
+# other machines say so, and Source is one click away).
+#
+# This version also installs the machinery and the engine: the Files clone and the layout clone
+# (created only when missing, under the names files-drag uses), the layout's Files block pointed at
+# the clone, and the pinned native PlantUML build downloaded, verified (byte size, then SHA-256) and
+# unpacked into the engine folder. A failed or impossible download only warns: the preview falls
+# back to a plantuml on PATH, and the marked agents-file note is written either way.
 #
 # Usage: install.sh [install|uninstall]
 #   install    (default) Clone the stock Files mod and main layout through Herdr (only when missing),
@@ -156,20 +162,22 @@ Usage: install.sh [install|uninstall]
 
   install    (default) Clone the stock Herdr Files mod and main layout through Herdr (only when
             missing, under the names files-drag uses), point the layout's Files block at the clone,
-            write the plugin's marked block and its two sibling modules into the clone, show the
-            cloned layout, and download the pinned native PlantUML 1.2026.10 engine for the
-            platform (macOS arm64, Linux x86_64, Linux aarch64) into the engine folder
+            write the plugin's hook and its two sibling modules into the clone, show the cloned
+            layout, and download the pinned native PlantUML 1.2026.10 engine for the platform
+            (macOS arm64, Linux x86_64, Linux aarch64) into the engine folder
             <home>/plantuml-preview — verified by byte size and SHA-256 before it is unpacked,
             verified by its version command after. Skipped when the unpacked engine already
             matches the pinned version. A failed download, a failed check or an unsupported
             platform (Intel macOS included) never fails the install: a warning names the reason
             and the fallback — a plantuml on PATH, or re-running install with a network.
             Idempotent: re-running it changes nothing when everything is already in place, and
-            files-drag's patch in the same clone is left untouched. No behavior is switched on
-            yet: .puml files still open as source.
-  uninstall  Remove the marked block, the sibling modules and the note. Beside files-drag the clone
-            and the layout stay. Standalone the Files block returns to the stock mod, the clone is
-            removed, and the engine folder is deleted when present.
+            files-drag's patch in the same clone is left untouched. The preview is switched on:
+            .puml, .plantuml, .pu, .iuml and .wsd files get a Preview / Source toggle; a file
+            still opens as source until Preview is clicked.
+  uninstall  Remove the hook (the import line and the three marked regions), the sibling modules
+            and the note. Beside files-drag the clone and the layout stay. Standalone the Files
+            block returns to the stock mod, the clone is removed, and the engine folder is deleted
+            when present.
 
 Home: $HERDR_APP_HOME or ~/.config/herdr-app
 EOF
@@ -245,6 +253,23 @@ fi
 export ANCHOR_SHOWN='        const text = await readTextFile(under(root, path), { on });'
 export ANCHOR_HEADER='        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))'
 export ANCHOR_CONTENT='      .when(Boolean(this.file), el => el.child(this.code'
+
+# The hook's glue module is a sibling of the clone's main.js and must be imported by it (space-folder
+# patches its stock import the same way). The anchor is the stock Files mod's herdr import line; the
+# insert goes right after it, as its own whole line, and strip removes it exactly.
+export ANCHOR_IMPORT='import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";'
+export MOD_INSERT_IMPORT='import { previewBody, previewForget, previewIsPlantUml, previewShown, previewToggleRow } from "./plantuml-preview.js";'
+
+# The hook's three regions — the lines that go between the marker pairs (the block is a thin hook:
+# every decision it makes is a call into the glue module). Their exact syntax is pinned to the stock
+# 0.1.21 render: region 1 runs in `show`'s spawned task after the read (statement position); region 2
+# continues the outer v_flex chain right after the header row (the header's own chain is closed by
+# the anchor line, so the toggle renders as a right-aligned row directly under it); region 3 rewrites
+# the content ternary's branches (`this.code ? previewShown ? previewBody : this.code ? <stock
+# editor> : <stock else>`) so Source stays literally stock and the preview is a child of the panel.
+export HOOK_SHOWN='        previewForget(this);'
+export HOOK_HEADER='        .when(previewIsPlantUml(this), el => el.child(previewToggleRow(this, t, bare)))'
+export HOOK_CONTENT='        ? previewShown(this) ? previewBody(this, t) : this.code'
 
 # The plugin's marked block: every region is delimited by these two exact lines (the contract
 # files-drag looks for), inserted right after its anchor with the anchor's indentation.
@@ -403,20 +428,23 @@ require_clone_anchor() {
   fi
 }
 
-# patch_mod SRC DST: DST is SRC with the marked block inserted right after each of the three anchors.
+# patch_mod SRC DST: DST is SRC with the hook's import line after the stock herdr import and the
+# marked block — each region's hook line between its marker pair — after each of the three anchors.
 patch_mod() {
   awk '
-    $0 == ENVIRON["ANCHOR_SHOWN"] { print; print ENVIRON["BLOCK8_START"]; print ENVIRON["BLOCK8_END"]; next }
-    $0 == ENVIRON["ANCHOR_HEADER"] { print; print ENVIRON["BLOCK8_START"]; print ENVIRON["BLOCK8_END"]; next }
-    $0 == ENVIRON["ANCHOR_CONTENT"] { print; print ENVIRON["BLOCK6_START"]; print ENVIRON["BLOCK6_END"]; next }
+    $0 == ENVIRON["ANCHOR_IMPORT"] { print; print ENVIRON["MOD_INSERT_IMPORT"]; next }
+    $0 == ENVIRON["ANCHOR_SHOWN"] { print; print ENVIRON["BLOCK8_START"]; print ENVIRON["HOOK_SHOWN"]; print ENVIRON["BLOCK8_END"]; next }
+    $0 == ENVIRON["ANCHOR_HEADER"] { print; print ENVIRON["BLOCK8_START"]; print ENVIRON["HOOK_HEADER"]; print ENVIRON["BLOCK8_END"]; next }
+    $0 == ENVIRON["ANCHOR_CONTENT"] { print; print ENVIRON["BLOCK6_START"]; print ENVIRON["HOOK_CONTENT"]; print ENVIRON["BLOCK6_END"]; next }
     { print }' "$1" > "$2"
 }
 
 # strip_mod SRC DST: DST is SRC without the plugin's marked regions (each from a start line to the
-# next end line, both inclusive, any indentation) — everything else, files-drag's patch included,
-# is kept byte for byte.
+# next end line, both inclusive, any indentation) and without the hook's import line — everything
+# else, files-drag's patch included, is kept byte for byte.
 strip_mod() {
   awk '
+    $0 == ENVIRON["MOD_INSERT_IMPORT"] { next }
     {
       t = $0
       gsub(/^[ \t]+/, "", t)
@@ -448,17 +476,23 @@ unpatch_layout() {
 
 # verify_patched_mod FILE: the computed edit is exactly what was intended.
 verify_patched_mod() {
+  [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$1")" -eq 1 ] || fail "internal error: the hook's import line is not exactly once in the patched mod, nothing was written"
   [ "$(count_lines_with "$BLOCK_START" "$1")" -eq 3 ] || fail "internal error: the marked block does not start 3 times in the patched mod, nothing was written"
   [ "$(count_lines_with "$BLOCK_END" "$1")" -eq 3 ] || fail "internal error: the marked block does not end 3 times in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$HOOK_SHOWN" "$1")" -eq 1 ] || fail "internal error: the show hook line is not exactly once in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$HOOK_HEADER" "$1")" -eq 1 ] || fail "internal error: the header hook line is not exactly once in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$HOOK_CONTENT" "$1")" -eq 1 ] || fail "internal error: the content hook line is not exactly once in the patched mod, nothing was written"
   [ "$(count_whole_lines "$ANCHOR_SHOWN" "$1")" -eq 1 ] || fail "internal error: the show anchor is not unique in the patched mod, nothing was written"
   [ "$(count_whole_lines "$ANCHOR_HEADER" "$1")" -eq 1 ] || fail "internal error: the header anchor is not unique in the patched mod, nothing was written"
   [ "$(count_whole_lines "$ANCHOR_CONTENT" "$1")" -eq 1 ] || fail "internal error: the content anchor is not unique in the patched mod, nothing was written"
 }
 
-# verify_stripped_mod SRC FILE: the computed strip removed every region and changed nothing else.
+# verify_stripped_mod SRC FILE: the computed strip removed every region, the import line, and
+# changed nothing else.
 verify_stripped_mod() {
   [ "$(count_whole_lines "$BLOCK_START" "$2")" -eq 0 ] || fail "internal error: the marked block is still in the stripped mod, nothing was written"
   [ "$(count_whole_lines "$BLOCK_END" "$2")" -eq 0 ] || fail "internal error: the marked block is still in the stripped mod, nothing was written"
+  [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$2")" -eq 0 ] || fail "internal error: the hook's import line is still in the stripped mod, nothing was written"
   [ "$(count_lines_with '.drag_paths(' "$1")" -eq "$(count_lines_with '.drag_paths(' "$2")" ] || fail "internal error: the stripped mod lost a line of another plugin's patch, nothing was written"
 }
 
@@ -489,15 +523,26 @@ write_note() {
     [ -f "$NOTES_FILE" ] && [ -s "$NOTES_FILE" ] && printf '\n'
     cat <<'NOTE' | with_script_dir
 <!-- plantuml-preview start -->
-## Files panel: PlantUML preview machinery (plantuml-preview)
+## Files panel: PlantUML preview (plantuml-preview)
 
-- `mods/my-files` (the shared clone of the stock `files` mod) carries the plugin's marked block:
-  three `// plantuml-preview: start` … `// plantuml-preview: end` regions in `main.js`, right after
-  the file read in `show`, after the header's file-name element, and after the content branch of
-  `render`, plus two sibling modules next to it: `plantuml-preview.js` (the glue: app API, file
-  access, the engine call, image rendering, the watch loop) and `plantuml-preview-logic.js` (the
-  pure decisions). The block and the glue are still placeholders — a later version of the plugin
-  fills them and switches the preview on — and until then `.puml` files still open as source.
+- `mods/my-files` (the shared clone of the stock `files` mod) carries the plugin's hook: an import
+  of `./plantuml-preview.js` right after the stock `herdr` import in `main.js`, and three
+  `// plantuml-preview: start` … `// plantuml-preview: end` regions — right after the file read in
+  `show` (resets the preview state on open), after the header's file-name element (the Preview /
+  Source toggle row), and inside the content branch of `render` (the preview branch; Source stays
+  literally stock). Two sibling modules sit next to `main.js`: `plantuml-preview.js` (the glue:
+  app API, file access, the engine call, image rendering) and `plantuml-preview-logic.js` (the
+  pure decisions, tested with node).
+- A `.puml`, `.plantuml`, `.pu`, `.iuml` or `.wsd` file (any letter case) shows a Preview / Source
+  toggle; every newly opened file starts in Source. Preview renders every diagram of the file into
+  the hidden `.plantuml-preview/` folder at the root of the Herdr home (outside `mods/`; a Herdr
+  reload happens on any save inside a mod folder, and images load only from the home), names each
+  per-render folder by its creation time, deletes the previous folder of the same view copy once
+  the new picture is shown, and sweeps folders older than ten minutes at a copy's first render.
+  Nothing is ever written into the project. A syntax error shows PlantUML's message with its line
+  number; a render over 10 seconds stops with a message; no engine (re-run this install, or put a
+  `plantuml` on PATH) and files on other machines have their own messages; a vanished file shows
+  the stock wording.
 - The native PlantUML 1.2026.10 engine is in `plantuml-preview/` in the Herdr home, outside
   `mods/` (Herdr never scans or reloads it). Install downloaded it for the platform (macOS arm64,
   Linux x86_64 or Linux aarch64) from the pinned GitHub Releases archive, checked its byte size
@@ -514,7 +559,7 @@ write_note() {
   the `plantuml-preview` folder of a clone of `ablinovsibset-spec/herdr-plugins`, or the installed
   plugin directory; after a plugin update or reinstall it may change (`herdr plugin list`).
 - Uninstall: `bash "@@SCRIPT_DIR@@/install.sh" uninstall`, or `herdr plugin action invoke
-  plantuml-preview.uninstall`. It removes this block, the two sibling modules and itself. Beside
+  plantuml-preview.uninstall`. It removes the hook, the two sibling modules and itself. Beside
   files-drag the clone and the layout stay; standalone the Files block returns to the stock `files`
   mod, `mods/my-files` is removed, and the engine folder (`plantuml-preview/` in the Herdr home,
   outside `mods/`, downloaded by install) is deleted when present.
@@ -702,13 +747,14 @@ install_preview() {
 
   if [ -d "$CLONE_MOD_DIR" ]; then
     [ -f "$CLONE_MOD_JS" ] || fail "$CLONE_MOD_JS is missing: mods/my-files is not a working clone. Remove the folder and re-run, or rebuild it from the stock mod"
-    local starts ends
+    local starts ends imports
     starts=$(count_lines_with "$BLOCK_START" "$CLONE_MOD_JS")
     ends=$(count_lines_with "$BLOCK_END" "$CLONE_MOD_JS")
-    if [ "$starts" -eq 3 ] && [ "$ends" -eq 3 ]; then mod_state=patched
-    elif [ "$starts" -eq 0 ] && [ "$ends" -eq 0 ]; then mod_state=unpatched
+    imports=$(count_whole_lines "$MOD_INSERT_IMPORT" "$CLONE_MOD_JS")
+    if [ "$starts" -eq 3 ] && [ "$ends" -eq 3 ] && [ "$imports" -eq 1 ]; then mod_state=patched
+    elif [ "$starts" -eq 0 ] && [ "$ends" -eq 0 ] && [ "$imports" -eq 0 ]; then mod_state=unpatched
     else
-      fail "the marked block in $CLONE_MOD_JS is damaged ($starts start and $ends end lines, expected 3 of each): remove the block by hand or rebuild the clone, then re-run"
+      fail "the marked block in $CLONE_MOD_JS is damaged ($starts start and $ends end lines, and the hook's import line $imports times, expected 3 of each and one import): remove the block by hand or rebuild the clone, then re-run"
     fi
   fi
   if [ -f "$CLONE_LAYOUT" ]; then
@@ -734,6 +780,7 @@ install_preview() {
     fi
     # Validate the anchors on the stock sources before creating anything.
     if [ "$need_mod" = 1 ]; then
+      require_stock_anchor "$ANCHOR_IMPORT" "$STOCK_MOD_JS"
       require_stock_anchor "$ANCHOR_SHOWN" "$STOCK_MOD_JS"
       require_stock_anchor "$ANCHOR_HEADER" "$STOCK_MOD_JS"
       require_stock_anchor "$ANCHOR_CONTENT" "$STOCK_MOD_JS"
@@ -756,6 +803,7 @@ install_preview() {
     # The anchors are validated against the clone that is actually there — never against the stock
     # source alone: a clone made by an older Herdr may lack them.
     if [ "$need_mod" = 1 ]; then
+      require_clone_anchor "$ANCHOR_IMPORT" "$CLONE_MOD_JS"
       require_clone_anchor "$ANCHOR_SHOWN" "$CLONE_MOD_JS"
       require_clone_anchor "$ANCHOR_HEADER" "$CLONE_MOD_JS"
       require_clone_anchor "$ANCHOR_CONTENT" "$CLONE_MOD_JS"
@@ -797,7 +845,7 @@ install_preview() {
       PATCHED_LAYOUT=1
       replace_file "$WORK_DIR/my-layout.json" "$CLONE_LAYOUT" || fail "could not write $CLONE_LAYOUT"
     fi
-    echo "installed: the PlantUML preview machinery is in mods/$CLONE_MOD_NAME and layouts/$CLONE_LAYOUT_NAME.json (no behavior yet: .puml files still open as source)"
+    echo "installed: the PlantUML preview is switched on in mods/$CLONE_MOD_NAME and layouts/$CLONE_LAYOUT_NAME.json (.puml files open as source until Preview is clicked)"
   fi
 
   verify_with_herdr
@@ -821,10 +869,11 @@ uninstall_preview() {
   [ -d "$CLONE_MOD_DIR" ] && [ -f "$CLONE_MOD_JS" ] && clone_exists=1
 
   if [ "$clone_exists" = 1 ]; then
-    local starts ends
+    local starts ends imports
     starts=$(count_lines_with "$BLOCK_START" "$CLONE_MOD_JS")
     ends=$(count_lines_with "$BLOCK_END" "$CLONE_MOD_JS")
-    if [ "$starts" -gt 0 ] || [ "$ends" -gt 0 ]; then
+    imports=$(count_whole_lines "$MOD_INSERT_IMPORT" "$CLONE_MOD_JS")
+    if [ "$starts" -gt 0 ] || [ "$ends" -gt 0 ] || [ "$imports" -gt 0 ]; then
       [ "$starts" -eq "$ends" ] || fail "the marked block in $CLONE_MOD_JS is damaged ($starts start and $ends end lines): remove it by hand, then re-run uninstall"
       remove_block=1
     fi
