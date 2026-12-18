@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 # plantuml-preview (a plugin of ablinovsibset-spec/herdr-plugins): PlantUML previews in the Herdr
-# desktop Files panel. This version installs the machinery only: the Files clone and the layout clone
-# (created only when missing, under the names files-drag uses), the layout's Files block pointed at
-# the clone, the plugin's marked block and its two sibling modules written into the clone — empty of
-# behavior for now, a later version of the plugin fills them — and the marked agents-file note.
+# desktop Files panel. This version installs the machinery and the engine: the Files clone and the
+# layout clone (created only when missing, under the names files-drag uses), the layout's Files
+# block pointed at the clone, the plugin's marked block and its two sibling modules written into
+# the clone (the block is still placeholder comments — a later version switches the preview on),
+# and the pinned native PlantUML build downloaded, verified (byte size, then SHA-256) and unpacked
+# into the engine folder. A failed or impossible download only warns: the preview falls back to a
+# plantuml on PATH, and the marked agents-file note is written either way.
 # Files behavior is unchanged: a .puml file still opens as source.
 #
 # Usage: install.sh [install|uninstall]
 #   install    (default) Clone the stock Files mod and main layout through Herdr (only when missing),
 #              point the layout's Files block at the clone, write the marked block and the sibling
-#              modules into the clone, show the cloned layout (idempotent; files-drag's patch in the
-#              same clone is left untouched)
+#              modules into the clone, show the cloned layout, and download the native PlantUML
+#              engine for the platform into <home>/plantuml-preview — skipped when the unpacked
+#              version already matches the pinned one (idempotent; files-drag's patch in the same
+#              clone is left untouched; a failed download only warns)
 #   uninstall  Remove the marked block, the sibling modules and the note. Beside files-drag the clone
 #              and the layout stay; standalone the Files block returns to the stock mod, the clone is
-#              removed, and the engine folder (a later version's download) is deleted when present
+#              removed, and the engine folder is deleted when present
 #   --help     show this help
 # Works with HERDR_APP_HOME when set, otherwise ~/.config/herdr-app. Bash 3.2 + BSD awk/grep/sed only.
 
@@ -31,6 +36,7 @@ PATCHED_GLUE=0      # this run overwrote it (backup: $WORK_DIR/plantuml-preview.
 CREATED_LOGIC=0     # this run wrote mods/my-files/plantuml-preview-logic.js
 PATCHED_LOGIC=0     # this run overwrote it (backup: $WORK_DIR/plantuml-preview-logic.js.bak)
 TEMP_FILE=""        # a hidden temporary file in the Herdr home on its way onto a target (replace_file)
+HOME_STAGING=""     # engine install: the hidden unpacked engine in the home on its way onto $ENGINE_DIR
 KEEP_WORK_DIR=0     # a rollback could not restore a backup: keep $WORK_DIR (and the backup) for the person
 SHOWN_BEFORE=""     # the layout Herdr showed before this run
 SHOWN_CHANGED=0     # this run switched the shown layout (layout.clone switches too)
@@ -150,13 +156,20 @@ Usage: install.sh [install|uninstall]
 
   install    (default) Clone the stock Herdr Files mod and main layout through Herdr (only when
             missing, under the names files-drag uses), point the layout's Files block at the clone,
-            write the plugin's marked block and its two sibling modules into the clone, and show
-            the cloned layout. Idempotent: re-running it changes nothing when everything is already
-            in place, and files-drag's patch in the same clone is left untouched. No behavior is
-            switched on yet: .puml files still open as source.
+            write the plugin's marked block and its two sibling modules into the clone, show the
+            cloned layout, and download the pinned native PlantUML 1.2026.10 engine for the
+            platform (macOS arm64, Linux x86_64, Linux aarch64) into the engine folder
+            <home>/plantuml-preview — verified by byte size and SHA-256 before it is unpacked,
+            verified by its version command after. Skipped when the unpacked engine already
+            matches the pinned version. A failed download, a failed check or an unsupported
+            platform (Intel macOS included) never fails the install: a warning names the reason
+            and the fallback — a plantuml on PATH, or re-running install with a network.
+            Idempotent: re-running it changes nothing when everything is already in place, and
+            files-drag's patch in the same clone is left untouched. No behavior is switched on
+            yet: .puml files still open as source.
   uninstall  Remove the marked block, the sibling modules and the note. Beside files-drag the clone
             and the layout stay. Standalone the Files block returns to the stock mod, the clone is
-            removed, and the engine folder (downloaded by a later version) is deleted when present.
+            removed, and the engine folder is deleted when present.
 
 Home: $HERDR_APP_HOME or ~/.config/herdr-app
 EOF
@@ -201,12 +214,29 @@ CLONE_MOD_JS="$CLONE_MOD_DIR/main.js"
 CLONE_LAYOUT_NAME=my-layout
 CLONE_LAYOUT="$HERDR_HOME/layouts/$CLONE_LAYOUT_NAME.json"
 NOTES_FILE="$HERDR_HOME/AGENTS.local.md"
-ENGINE_DIR="$HERDR_HOME/plantuml-preview" # the engine a later version downloads here (outside mods/)
+ENGINE_DIR="$HERDR_HOME/plantuml-preview" # the engine this install downloads here (outside mods/)
 PLUGIN_MODULE_DIR="$SCRIPT_DIR/mods/my-files" # the sources of the sibling modules, shipped with the plugin
 GLUE_NAME=plantuml-preview.js
 LOGIC_NAME=plantuml-preview-logic.js
 CLONE_GLUE="$CLONE_MOD_DIR/$GLUE_NAME"
 CLONE_LOGIC="$CLONE_MOD_DIR/$LOGIC_NAME"
+
+# --- The engine (downloaded at install) ---------------------------------------------------------
+# The pinned native PlantUML build (research notes on spec #18, section 4): no Java, no Graphviz,
+# no Homebrew. The version, the byte sizes and the SHA-256 values are pinned — GitHub Releases
+# downloads can arrive truncated, so a mismatch is a failed download, never a corrupt release.
+PLANTUML_VERSION=1.2026.10
+# One record per supported platform: <asset>|<bytes>|<sha256>|<executable inside the archive>.
+PIN_macos_arm64='native-plantuml-macos-arm64-1.2026.10.zip|53860643|2048ee3fcaa99e43db4ff5e242b06ee9c0346c047f4649eec61fcf6f68b72372|plantuml'
+PIN_linux_amd64='native-plantuml-linux-amd64-1.2026.10.zip|51097266|ff48ceb0e2c01d80fa96f09d44c84c00f9b8625f711ccc64cd34de57742ba801|plantuml'
+PIN_linux_arm64='native-plantuml-linux-arm64-1.2026.10.zip|49547067|ea47dd16801b249cf27a641acae507eae9398fcaa1794d94095f2da2c7ffc48a|plantuml'
+# Test seam: the suite builds fixture archives and points PLANTUML_PINS_FILE at a file with the
+# same three assignments (the fixture's real size and SHA-256, computed with the real shasum).
+# Never set it by hand — the shipped values above are the verified ones.
+if [ -n "${PLANTUML_PINS_FILE:-}" ] && [ -f "$PLANTUML_PINS_FILE" ]; then
+  # shellcheck disable=SC1090  # the seam is a test-written file by design
+  . "$PLANTUML_PINS_FILE"
+fi
 
 # The three whole-line anchors of the stock Files mod this plugin patches after (Herdr desktop
 # 0.1.21; none of them is files-drag's anchor, so the two patches do not collide). They are matched
@@ -235,7 +265,7 @@ export NOTE_END='<!-- plantuml-preview end -->'
 
 # Scratch space for Herdr output, patched files and backups: outside the Herdr home, which Herdr watches.
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-plantuml-preview.XXXXXX") || fail "cannot create a temporary directory"
-trap '[ "$KEEP_WORK_DIR" = 1 ] || rm -rf "$WORK_DIR"' EXIT
+trap '[ "$KEEP_WORK_DIR" = 1 ] || rm -rf "$WORK_DIR"; [ -z "$HOME_STAGING" ] || rm -rf "$HOME_STAGING"' EXIT
 # An interrupt (Ctrl-C, SIGTERM, a closed terminal) rolls back like a failure: Herdr keeps the last working version.
 trap 'fail "interrupted, rolling back"' INT TERM HUP
 
@@ -466,8 +496,14 @@ write_note() {
   the file read in `show`, after the header's file-name element, and after the content branch of
   `render`, plus two sibling modules next to it: `plantuml-preview.js` (the glue: app API, file
   access, the engine call, image rendering, the watch loop) and `plantuml-preview-logic.js` (the
-  pure decisions). Both are empty of behavior for now — a later version of the plugin fills them,
-  and until then `.puml` files still open as source.
+  pure decisions). The block and the glue are still placeholders — a later version of the plugin
+  fills them and switches the preview on — and until then `.puml` files still open as source.
+- The native PlantUML 1.2026.10 engine is in `plantuml-preview/` in the Herdr home, outside
+  `mods/` (Herdr never scans or reloads it). Install downloaded it for the platform (macOS arm64,
+  Linux x86_64 or Linux aarch64) from the pinned GitHub Releases archive, checked its byte size
+  and SHA-256 against the pinned values before unpacking, and verified it by its version command.
+  A download that failed or a platform without a native build only printed a warning: the preview
+  falls back to a `plantuml` on PATH, and re-running install retries the download.
 - `layouts/my-layout.json` is a clone of the stock `main` layout whose Files block points at
   `my-files` (`"mod": "my-files"`; the block id stays `files`). The clones are shared with
   files-drag when that plugin is installed; its patch in the same clone stays untouched.
@@ -481,7 +517,7 @@ write_note() {
   plantuml-preview.uninstall`. It removes this block, the two sibling modules and itself. Beside
   files-drag the clone and the layout stay; standalone the Files block returns to the stock `files`
   mod, `mods/my-files` is removed, and the engine folder (`plantuml-preview/` in the Herdr home,
-  outside `mods/`, downloaded by a later version of the plugin) is deleted when present.
+  outside `mods/`, downloaded by install) is deleted when present.
 - If the script says an anchor was not found, the clone is stale (Herdr was updated after it was
   made): a later version's `refresh` re-creates the clone from the current stock mod.
   Do not patch stock files (Herdr rewrites them on every start).
@@ -519,11 +555,144 @@ verify_with_herdr() {
 }
 
 # finish_run: the mode is done and verified. Print Herdr's status; from here on a failure must not
-# undo the work (the changes are forgotten), then the agent note is written.
+# undo the work (the changes are forgotten), then the engine download is attempted (it only warns)
+# and the agent note is written.
 finish_run() {
   show_status
   forget_changes
+  install_engine
   write_note
+}
+
+# --- The engine download -----------------------------------------------------------------------
+# Everything here only warns, never fails the install: the Files patch stays installed and the
+# preview falls back to a plantuml on PATH. A later install retries the download. Runs after
+# forget_changes, so nothing it does is ever rolled back — its staging lives in $WORK_DIR, and the
+# only thing it puts into the home is the verified engine itself.
+
+warn_engine() { printf 'install.sh: warning: %s\n' "$*" >&2; }
+
+# engine_fallback_note: the tail of every engine warning — what the preview uses instead and how
+# the download comes back.
+engine_fallback_note() {
+  local found
+  found=$(command -v plantuml 2>/dev/null) || found=""
+  if [ -n "$found" ]; then
+    printf 'the preview will use the plantuml on PATH (%s); re-running install retries the download' "$found"
+  else
+    printf 'no plantuml was found on PATH to fall back to; re-running install with a network retries the download'
+  fi
+}
+
+# detect_engine_platform: uname decides (the same platforms the manifest declares). Sets
+# ENGINE_PLATFORM ("macos-arm64", "linux-amd64", "linux-arm64", or "" when unsupported) and, when
+# empty, ENGINE_UNSUPPORTED_REASON.
+detect_engine_platform() {
+  local os arch
+  os=$(uname -s 2>/dev/null) || os=""
+  arch=$(uname -m 2>/dev/null) || arch=""
+  case "$os/$arch" in
+    Darwin/arm64) ENGINE_PLATFORM=macos-arm64; return 0 ;;
+    Linux/x86_64) ENGINE_PLATFORM=linux-amd64; return 0 ;;
+    Linux/arm64 | Linux/aarch64) ENGINE_PLATFORM=linux-arm64; return 0 ;;
+    Darwin/*) ENGINE_PLATFORM=""; ENGINE_UNSUPPORTED_REASON="Intel macOS has no native PlantUML build"; return 0 ;;
+    */*) ENGINE_PLATFORM=""; ENGINE_UNSUPPORTED_REASON="Windows and other systems are not supported by this plugin"; return 0 ;;
+    *) ENGINE_PLATFORM=""; ENGINE_UNSUPPORTED_REASON="the platform could not be detected (uname failed)"; return 0 ;;
+  esac
+}
+
+# engine_up_to_date: the engine folder already holds a runnable engine reporting the pinned version
+# — the download can be skipped. Refresh (a later version) reuses this same check: it downloads
+# again only when the pinned version differs from the unpacked one.
+engine_up_to_date() {
+  [ -x "$ENGINE_DIR/$ENGINE_EXEC" ] || return 1
+  "$ENGINE_DIR/$ENGINE_EXEC" -version 2>/dev/null | grep -qF "PlantUML version $PLANTUML_VERSION"
+}
+
+# install_engine: download, verify (byte size, then SHA-256), unpack whole, make runnable, verify
+# by the version command, delete the staged archive. Skipped when the unpacked version already
+# matches the pinned one. The download is staged in $WORK_DIR (outside the watched folders); the
+# unpacked engine moves into the home through a hidden staging folder (a cross-volume move may be
+# a copy, and the EXIT trap cleans a partial one), then renames onto $ENGINE_DIR in one step.
+install_engine() {
+  detect_engine_platform
+  if [ -z "$ENGINE_PLATFORM" ]; then
+    warn_engine "no engine will be downloaded: $ENGINE_UNSUPPORTED_REASON. $(engine_fallback_note)"
+    return 0
+  fi
+  local pin_var="PIN_${ENGINE_PLATFORM//-/_}"
+  ENGINE_PIN="${!pin_var:-}" # the platform's pinned record: <asset>|<bytes>|<sha256>|<executable>
+  if [ -z "$ENGINE_PIN" ]; then
+    warn_engine "no pinned engine record for $ENGINE_PLATFORM. $(engine_fallback_note)"
+    return 0
+  fi
+  IFS='|' read -r ENGINE_ASSET ENGINE_BYTES ENGINE_SHA ENGINE_EXEC <<< "$ENGINE_PIN"
+  if engine_up_to_date; then
+    echo "the PlantUML $PLANTUML_VERSION engine is already unpacked in $ENGINE_DIR, skipping the download"
+    return 0
+  fi
+  local tool
+  for tool in curl shasum unzip; do
+    command -v "$tool" > /dev/null 2>&1 || { warn_engine "$tool is not on PATH, the engine cannot be downloaded. $(engine_fallback_note)"; return 0; }
+  done
+
+  local staged="$WORK_DIR/$ENGINE_ASSET" rc
+  curl -fSL -o "$staged" "https://github.com/plantuml/plantuml/releases/download/v$PLANTUML_VERSION/$ENGINE_ASSET" 2>"$WORK_DIR/curl.err"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    warn_engine "the engine download failed (curl exited $rc: $(oneline "$WORK_DIR/curl.err")). $(engine_fallback_note)"
+    return 0
+  fi
+  if [ ! -f "$staged" ]; then
+    warn_engine "the engine download produced no file. $(engine_fallback_note)"
+    return 0
+  fi
+
+  local bytes
+  bytes=$(wc -c < "$staged") || bytes=0
+  bytes=$((bytes + 0))
+  if [ "$bytes" -ne "$ENGINE_BYTES" ]; then
+    warn_engine "the engine download is incomplete — expected $ENGINE_BYTES bytes, got $bytes (a truncated download). $(engine_fallback_note)"
+    rm -f "$staged"
+    return 0
+  fi
+
+  local sha
+  sha=$(shasum -a 256 < "$staged") || { warn_engine "the engine download could not be hashed (shasum failed). $(engine_fallback_note)"; rm -f "$staged"; return 0; }
+  sha=${sha%% *} # shasum on stdin prints "HASH -"
+  if [ "$sha" != "$ENGINE_SHA" ]; then
+    warn_engine "the engine download failed its SHA-256 check (expected $ENGINE_SHA, got $sha — a truncated or tampered download, never unpacked). $(engine_fallback_note)"
+    rm -f "$staged"
+    return 0
+  fi
+
+  rm -rf "$WORK_DIR/engine"
+  mkdir -p "$WORK_DIR/engine"
+  unzip -q "$staged" -d "$WORK_DIR/engine" 2>"$WORK_DIR/unzip.err"
+  rc=$?
+  rm -f "$staged" # the staged archive goes once it has been unpacked
+  if [ "$rc" -ne 0 ]; then
+    warn_engine "the downloaded engine archive could not be unpacked (unzip exited $rc: $(oneline "$WORK_DIR/unzip.err")). $(engine_fallback_note)"
+    return 0
+  fi
+  if [ ! -f "$WORK_DIR/engine/$ENGINE_EXEC" ]; then
+    warn_engine "the unpacked engine archive does not contain $ENGINE_EXEC. $(engine_fallback_note)"
+    return 0
+  fi
+  chmod +x "$WORK_DIR/engine/$ENGINE_EXEC" || { warn_engine "could not make $ENGINE_EXEC runnable. $(engine_fallback_note)"; return 0; }
+  if ! "$WORK_DIR/engine/$ENGINE_EXEC" -version 2>"$WORK_DIR/version.err" | grep -qF "PlantUML version $PLANTUML_VERSION"; then
+    warn_engine "the unpacked engine did not report PlantUML version $PLANTUML_VERSION ($(oneline "$WORK_DIR/version.err")). $(engine_fallback_note)"
+    return 0
+  fi
+
+  if [ -d "$ENGINE_DIR" ]; then
+    rm -rf "$ENGINE_DIR" || { warn_engine "could not replace the engine folder $ENGINE_DIR. $(engine_fallback_note)"; return 0; }
+  fi
+  HOME_STAGING="$HERDR_HOME/.plantuml-preview.$$.new"
+  mv "$WORK_DIR/engine" "$HOME_STAGING" || { warn_engine "could not move the unpacked engine into $HERDR_HOME. $(engine_fallback_note)"; return 0; }
+  mv "$HOME_STAGING" "$ENGINE_DIR" || { warn_engine "could not put the engine into $ENGINE_DIR. $(engine_fallback_note)"; return 0; }
+  HOME_STAGING=""
+  echo "downloaded and verified the PlantUML $PLANTUML_VERSION engine ($ENGINE_ASSET, byte size and SHA-256 checked) into $ENGINE_DIR"
 }
 
 # --- install -----------------------------------------------------------------------------------

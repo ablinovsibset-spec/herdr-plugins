@@ -214,3 +214,101 @@ assert_nothing_stashed() {
 
 # engine_dir: where the plugin's engine folder lives (downloaded by a later version; uninstall deletes it).
 engine_dir() { printf '%s\n' "$HERDR_APP_HOME/plantuml-preview"; }
+
+# --- The engine fixtures ------------------------------------------------------------------------
+# The suite never downloads (the spec's rule), so a fixture archive cannot carry the real pinned
+# SHA-256 of a 50 MB release archive. The seam is PLANTUML_PINS_FILE (see install.sh): the suite
+# builds a small fixture archive, computes its real size and SHA-256 with the real shasum, and
+# points install.sh's pinned records at those. `shasum` and `unzip` stay real throughout: every
+# check the installer makes against the fixture is the check it makes against the real download.
+
+# The pinned asset and executable names (research notes §4; the Linux executables were read out of
+# the real archives — see .plan-pp20.md).
+ENGINE_ASSET_macos_arm64="native-plantuml-macos-arm64-1.2026.10.zip"
+ENGINE_ASSET_linux_amd64="native-plantuml-linux-amd64-1.2026.10.zip"
+ENGINE_ASSET_linux_arm64="native-plantuml-linux-arm64-1.2026.10.zip"
+ENGINE_EXEC_macos_arm64="plantuml"
+ENGINE_EXEC_linux_amd64="plantuml"
+ENGINE_EXEC_linux_arm64="plantuml"
+
+curl_log() { cat "$HERDR_APP_HOME/.curl-log" 2>/dev/null; }
+
+# engine_url ASSET: the pinned release URL of an archive (the URL install.sh requests).
+engine_url() { printf 'https://github.com/plantuml/plantuml/releases/download/v1.2026.10/%s' "$1"; }
+
+# write_engine_exec DIR NAME [VERSION]: the tiny executable a fixture archive carries — it prints
+# the version line the real native build prints, which is all install.sh verifies it by.
+write_engine_exec() {
+  mkdir -p "$1"
+  {
+    printf '#!/bin/sh\n'
+    printf 'case "${1-}" in\n'
+    printf '  -version) echo "PlantUML version %s"; echo "(GPL source distribution)"; exit 0 ;;\n' "${3:-1.2026.10}"
+    printf 'esac\n'
+    printf 'echo "stub plantuml: $*"\n'
+    printf 'exit 0\n'
+  } > "$1/$2"
+  chmod +x "$1/$2"
+}
+
+# engine_fixture_setup PLATFORM: simulate PLATFORM (a stub uname), build the fixture archive for it
+# (the platform's executable plus one shared library, flat like the real Linux archives), compute
+# its real size and SHA-256, write the matching pins file and point STUB_CURL_FILE at the fixture.
+# FIXTURE_SIZE and FIXTURE_SHA record the values for the case's own assertions.
+engine_fixture_setup() {
+  local platform="$1" exec_name
+  case "$platform" in
+    macos-arm64) exec_name=$ENGINE_EXEC_macos_arm64; export STUB_UNAME_S="Darwin" STUB_UNAME_M="arm64" ;;
+    linux-amd64) exec_name=$ENGINE_EXEC_linux_amd64; export STUB_UNAME_S="Linux" STUB_UNAME_M="x86_64" ;;
+    linux-arm64) exec_name=$ENGINE_EXEC_linux_arm64; export STUB_UNAME_S="Linux" STUB_UNAME_M="aarch64" ;;
+    *) fail "engine_fixture_setup: unknown platform $platform" ;;
+  esac
+  local src="$TEST_ROOT/engine-src"
+  rm -rf "$src" "$TEST_ROOT/engine-fixture.zip"
+  write_engine_exec "$src" "$exec_name"
+  printf 'stub shared library\n' > "$src/libjvm.so"
+  command -v zip > /dev/null 2>&1 || fail "the suite needs zip to build the fixture archive"
+  (cd "$src" && zip -q -X "$TEST_ROOT/engine-fixture.zip" "$exec_name" libjvm.so) \
+    || fail "could not build the fixture archive"
+  FIXTURE_SIZE=$(wc -c < "$TEST_ROOT/engine-fixture.zip")
+  FIXTURE_SIZE=$((FIXTURE_SIZE + 0)) # strip the leading spaces BSD wc can print
+  FIXTURE_SHA=$(shasum -a 256 < "$TEST_ROOT/engine-fixture.zip")
+  FIXTURE_SHA=${FIXTURE_SHA%% *}
+  # The pins file: the real asset and executable names, the fixture's real size and SHA-256 —
+  # each record one quoted word so the pipes inside it are the record's field separators.
+  {
+    printf 'PIN_macos_arm64=%s\n' "\"$ENGINE_ASSET_macos_arm64|$FIXTURE_SIZE|$FIXTURE_SHA|$ENGINE_EXEC_macos_arm64\""
+    printf 'PIN_linux_amd64=%s\n' "\"$ENGINE_ASSET_linux_amd64|$FIXTURE_SIZE|$FIXTURE_SHA|$ENGINE_EXEC_linux_amd64\""
+    printf 'PIN_linux_arm64=%s\n' "\"$ENGINE_ASSET_linux_arm64|$FIXTURE_SIZE|$FIXTURE_SHA|$ENGINE_EXEC_linux_arm64\""
+  } > "$TEST_ROOT/engine-pins.sh"
+  export PLANTUML_PINS_FILE="$TEST_ROOT/engine-pins.sh"
+  export STUB_CURL_FILE="$TEST_ROOT/engine-fixture.zip"
+}
+
+# engine_fixture_wrong_hash: the fixture with one byte flipped in the middle — the same size, so
+# the byte-size check passes and the SHA-256 check is what rejects it.
+engine_fixture_wrong_hash() {
+  cp "$STUB_CURL_FILE" "$TEST_ROOT/engine-wrong-hash.zip"
+  printf '\377' | dd of="$TEST_ROOT/engine-wrong-hash.zip" bs=1 seek=$((FIXTURE_SIZE / 2)) conv=notrunc 2>/dev/null
+  STUB_CURL_FILE="$TEST_ROOT/engine-wrong-hash.zip"
+}
+
+# engine_fixture_truncated: the first half of the fixture — rejected by the byte-size check.
+engine_fixture_truncated() {
+  head -c $((FIXTURE_SIZE / 2)) "$STUB_CURL_FILE" > "$TEST_ROOT/engine-truncated.zip"
+  STUB_CURL_FILE="$TEST_ROOT/engine-truncated.zip"
+}
+
+# assert_no_staged_engine: no staged archive and no hidden staging folder is left anywhere in the
+# Herdr home (the engine folder itself, when the download succeeded, is not staged).
+assert_no_staged_engine() {
+  local found
+  found=$(find "$HERDR_APP_HOME" \( -name '*.zip' -o -name '.plantuml-preview*' \) 2>/dev/null)
+  [ -z "$found" ] || fail "expected no staged engine file in the Herdr home, found: $found"
+}
+
+# assert_no_engine_leftovers: after a failed download, no engine folder and no staged file at all.
+assert_no_engine_leftovers() {
+  assert_missing "$(engine_dir)"
+  assert_no_staged_engine
+}

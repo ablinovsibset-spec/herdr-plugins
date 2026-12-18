@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Test double for curl. Copied first into PATH by tests/run.sh for EVERY test, so a test can never
+# touch the network: with no fixture configured the stub refuses with curl's "cannot resolve host"
+# error, which install.sh treats as a failed download (a warning, never a failed install).
+# A test sets ONE of these to lay its fixture where install.sh stages the download:
+#   STUB_CURL_FILE=<path>  copy that file to the -o destination (the fixture archive)
+#   STUB_CURL_ABSENT=1     exit 0 without writing anything (the download produced no file)
+#   STUB_CURL_ERROR=1      exit 6 with curl's "could not resolve host" error (no network)
+# Every invocation appends the requested URL and the destination to $HERDR_APP_HOME/.curl-log.
+set -u
+
+# From the arguments: -o takes the next argument as the destination, the last non-flag argument is
+# the URL. Sets CURL_URL and CURL_DEST.
+curl_args() {
+  CURL_DEST="" CURL_URL="" CURL_NEXT_IS_DEST=0
+  local arg
+  for arg in "$@"; do
+    if [ "$CURL_NEXT_IS_DEST" = 1 ]; then CURL_DEST=$arg; CURL_NEXT_IS_DEST=0
+    elif [ "$arg" = "-o" ] || [ "$arg" = "--output" ]; then CURL_NEXT_IS_DEST=1
+    elif [ "${arg#-}" = "$arg" ]; then CURL_URL=$arg
+    fi
+  done
+}
+
+curl_args "$@"
+printf 'url=%s dest=%s\n' "$CURL_URL" "$CURL_DEST" >> "${HERDR_APP_HOME:-/nonexistent}/.curl-log" 2>/dev/null
+
+if [ -n "${STUB_CURL_ERROR:-}" ]; then
+  echo "curl: (6) Could not resolve host: github.com (stub)" >&2
+  exit 6
+fi
+if [ -n "${STUB_CURL_ABSENT:-}" ]; then
+  exit 0
+fi
+if [ -n "${STUB_CURL_FILE:-}" ]; then
+  if [ -f "$STUB_CURL_FILE" ] && [ -n "$CURL_DEST" ]; then
+    cp "$STUB_CURL_FILE" "$CURL_DEST" || exit 1
+    exit 0
+  fi
+  echo "curl stub: cannot lay the fixture $STUB_CURL_FILE (missing file, or no -o destination)" >&2
+  exit 6
+fi
+echo "curl stub: no fixture configured (set STUB_CURL_FILE, STUB_CURL_ABSENT or STUB_CURL_ERROR)" >&2
+exit 6
