@@ -53,3 +53,40 @@ test_install_rolls_back_when_interrupted_beside_files_drag() {
   assert_drag_intact
   assert_no_leftover_temp_files
 }
+
+# assert_uninstall_rolls_back_when_interrupted_at SIGNAL_ON: an installed home with the engine
+# folder in place, `uninstall` interrupted by SIGTERM at a Herdr status call — the only command
+# uninstall runs, twice: SIGNAL_ON "status" is the pre-flight, "status@2" the final verification,
+# after every write. The home is exactly as before the run, and nothing is left set aside.
+assert_uninstall_rolls_back_when_interrupted_at() {
+  new_home
+  run_install install
+  assert_status 0
+  mkdir -p "$(engine_dir)/engine" # the engine folder install downloaded
+  stub_log_clear # the status calls are counted per run: the pre-flight is the first, the verification the second
+  local before
+  before=$(snapshot)
+  STUB_SIGNAL_ON="$1" run_install uninstall
+  assert_nonzero
+  assert_out "interrupted"
+  [ "$(snapshot)" = "$before" ] || fail "expected the home to be exactly as before the run"
+  assert_exists "$(clone_dir)/main.js"
+  assert_exists "$(engine_dir)/engine"
+  assert_line_count "$(layout_file)" '"mod": "my-files"' 1 # the Files block points at the clone again
+  assert_note_once
+  assert_no_aside
+  assert_no_engine_aside
+  assert_nothing_stashed
+  assert_no_leftover_temp_files
+}
+
+test_uninstall_rolls_back_when_interrupted_at_the_pre_flight_status() {
+  # Nothing is written before the pre-flight; the interrupt still ends the run as a failure.
+  assert_uninstall_rolls_back_when_interrupted_at status
+}
+
+test_uninstall_rolls_back_when_interrupted_at_the_final_status() {
+  # After every write — the Files block reverted, the clone and the engine folder set aside, the
+  # note removed — the interrupt puts each of them back.
+  assert_uninstall_rolls_back_when_interrupted_at 'status@2'
+}
