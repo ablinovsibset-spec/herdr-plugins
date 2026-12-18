@@ -39,26 +39,23 @@ set -u
 # --- Rollback state ----------------------------------------------------------------------------
 # What this run has changed in the Herdr home so far. Set right BEFORE each change, so a failure in
 # the middle of a change still restores a sane state. Herdr keeps working on the last working version.
-CREATED_MOD=0       # this run cloned mods/my-files
-CREATED_LAYOUT=0    # this run cloned layouts/my-layout.json
-PATCHED_MOD=0       # this run replaced mods/my-files/main.js (backup: $WORK_DIR/mod-main.js.bak)
-PATCHED_LAYOUT=0    # this run replaced layouts/my-layout.json (backup: $WORK_DIR/my-layout.json.bak)
-CREATED_GLUE=0      # this run wrote mods/my-files/plantuml-preview.js
-PATCHED_GLUE=0      # this run overwrote it (backup: $WORK_DIR/plantuml-preview.js.bak)
-CREATED_LOGIC=0     # this run wrote mods/my-files/plantuml-preview-logic.js
-PATCHED_LOGIC=0     # this run overwrote it (backup: $WORK_DIR/plantuml-preview-logic.js.bak)
-TEMP_FILE=""        # a hidden temporary file in the Herdr home on its way onto a target (replace_file)
-HOME_STAGING=""     # engine install: the hidden unpacked engine in the home on its way onto $ENGINE_DIR
-KEEP_WORK_DIR=0     # a rollback could not restore a backup: keep $WORK_DIR (and the backup) for the person
-SHOWN_BEFORE=""     # the layout Herdr showed before this run
-SHOWN_CHANGED=0     # this run switched the shown layout (layout.clone switches too)
-CLONE_ASIDE=""      # uninstall: the clone folder moved to mods/.my-files.$$.old (deleted for real on success)
-ENGINE_ASIDE=""     # uninstall: the engine folder moved aside (deleted for real on success)
-REFRESH_STASH=""    # refresh: the stale clone moved to mods-old/ (rollback moves it back; kept on success)
-REMOVED_GLUE=0      # uninstall: this run deleted the glue module (kept at $WORK_DIR/plantuml-preview.js.removed)
-REMOVED_LOGIC=0     # uninstall: this run deleted the logic module (kept likewise)
+CREATED_MOD=0        # this run cloned mods/my-files
+CREATED_LAYOUT=0     # this run cloned layouts/my-layout.json
+PATCHED_MOD=0        # this run replaced mods/my-files/main.js (backup: $WORK_DIR/mod-main.js.bak)
+PATCHED_LAYOUT=0     # this run replaced layouts/my-layout.json (backup: $WORK_DIR/my-layout.json.bak)
+CREATED_MODULES=""   # the sibling modules this run wrote into the clone — their names, space separated
+PATCHED_MODULES=""   # the sibling modules this run overwrote (the rollback puts back $WORK_DIR/<name>.bak)
+TEMP_FILE=""         # a hidden temporary file in the Herdr home on its way onto a target (replace_file)
+HOME_STAGING=""      # engine install: the hidden unpacked engine in the home on its way onto $ENGINE_DIR
+KEEP_WORK_DIR=0      # a rollback could not restore a backup: keep $WORK_DIR (and the backup) for the person
+SHOWN_BEFORE=""      # the layout Herdr showed before this run
+SHOWN_CHANGED=0      # this run switched the shown layout (layout.clone switches too)
+CLONE_ASIDE=""       # uninstall: the clone folder moved to mods/.my-files.$$.old (deleted for real on success)
+ENGINE_ASIDE=""      # uninstall: the engine folder moved aside (deleted for real on success)
+REFRESH_STASH=""     # refresh: the stale clone moved to mods-old/ (rollback moves it back; kept on success)
+REMOVED_MODULES=""   # uninstall: the sibling modules this run deleted (copies at $WORK_DIR/<name>.removed)
 REMOVED_LAYOUT_REF=0 # uninstall: this run returned the Files block to the stock mod (backup as PATCHED_LAYOUT)
-NOTE_CHANGED=0      # this run appended the note to AGENTS.local.md, or uninstall removed the block
+NOTE_CHANGED=0       # this run appended the note to AGENTS.local.md, or uninstall removed the block
 
 # replace_file SRC DST: put SRC (computed and verified in $WORK_DIR) at DST without ever showing Herdr
 # a half-written DST: SRC is moved to a hidden temporary file next to DST (Herdr ignores hidden files; a
@@ -72,9 +69,10 @@ replace_file() {
 
 # rollback: best-effort restore of everything this run changed; never fails itself.
 rollback() {
-  # 13 change flags above, one zero each; the list-shaped flags join as their emptiness below.
-  [ "$CREATED_MOD$CREATED_LAYOUT$PATCHED_MOD$PATCHED_LAYOUT$CREATED_GLUE$PATCHED_GLUE$CREATED_LOGIC$PATCHED_LOGIC$SHOWN_CHANGED$REMOVED_GLUE$REMOVED_LOGIC$REMOVED_LAYOUT_REF$NOTE_CHANGED" = "0000000000000" ] \
-    && [ -z "$CLONE_ASIDE$ENGINE_ASIDE$REFRESH_STASH$TEMP_FILE" ] && return 0
+  local name
+  # The change flags above, one zero each; the list-shaped ones count as their emptiness below.
+  [ "$CREATED_MOD$CREATED_LAYOUT$PATCHED_MOD$PATCHED_LAYOUT$SHOWN_CHANGED$REMOVED_LAYOUT_REF$NOTE_CHANGED" = "0000000" ] \
+    && [ -z "$CREATED_MODULES$PATCHED_MODULES$REMOVED_MODULES$CLONE_ASIDE$ENGINE_ASIDE$REFRESH_STASH$TEMP_FILE" ] && return 0
   echo "rolling back: restoring $HERDR_HOME to the state before this run" >&2
   if [ "$SHOWN_CHANGED" = 1 ]; then
     if [ -z "$SHOWN_BEFORE" ]; then
@@ -109,32 +107,19 @@ rollback() {
       echo "rollback: could not restore $CLONE_MOD_JS, the backup is kept at $WORK_DIR/mod-main.js.bak" >&2
     fi
   fi
-  if [ "$CREATED_GLUE" = 1 ]; then
-    rm -f "$CLONE_GLUE"
-  elif [ "$PATCHED_GLUE" = 1 ]; then
-    replace_file "$WORK_DIR/$GLUE_NAME.bak" "$CLONE_GLUE" || {
+  for name in $CREATED_MODULES; do rm -f "$CLONE_MOD_DIR/$name"; done
+  for name in $PATCHED_MODULES; do
+    replace_file "$WORK_DIR/$name.bak" "$CLONE_MOD_DIR/$name" || {
       KEEP_WORK_DIR=1
-      echo "rollback: could not restore $CLONE_GLUE, the backup is kept at $WORK_DIR/$GLUE_NAME.bak" >&2
+      echo "rollback: could not restore $CLONE_MOD_DIR/$name, the backup is kept at $WORK_DIR/$name.bak" >&2
     }
-  elif [ "$REMOVED_GLUE" = 1 ]; then
-    cp "$WORK_DIR/$GLUE_NAME.removed" "$CLONE_GLUE" || {
+  done
+  for name in $REMOVED_MODULES; do
+    cp "$WORK_DIR/$name.removed" "$CLONE_MOD_DIR/$name" || {
       KEEP_WORK_DIR=1
-      echo "rollback: could not restore $CLONE_GLUE, the copy is kept at $WORK_DIR/$GLUE_NAME.removed" >&2
+      echo "rollback: could not restore $CLONE_MOD_DIR/$name, the copy is kept at $WORK_DIR/$name.removed" >&2
     }
-  fi
-  if [ "$CREATED_LOGIC" = 1 ]; then
-    rm -f "$CLONE_LOGIC"
-  elif [ "$PATCHED_LOGIC" = 1 ]; then
-    replace_file "$WORK_DIR/$LOGIC_NAME.bak" "$CLONE_LOGIC" || {
-      KEEP_WORK_DIR=1
-      echo "rollback: could not restore $CLONE_LOGIC, the backup is kept at $WORK_DIR/$LOGIC_NAME.bak" >&2
-    }
-  elif [ "$REMOVED_LOGIC" = 1 ]; then
-    cp "$WORK_DIR/$LOGIC_NAME.removed" "$CLONE_LOGIC" || {
-      KEEP_WORK_DIR=1
-      echo "rollback: could not restore $CLONE_LOGIC, the copy is kept at $WORK_DIR/$LOGIC_NAME.removed" >&2
-    }
-  fi
+  done
   if [ "$NOTE_CHANGED" = 1 ]; then
     if ! replace_file "$WORK_DIR/AGENTS.local.md.bak" "$NOTES_FILE"; then
       KEEP_WORK_DIR=1
@@ -150,8 +135,8 @@ rollback() {
 # stash under mods-old/ stays (the person's previous clone, outside the folders Herdr scans).
 forget_changes() {
   CREATED_MOD=0 CREATED_LAYOUT=0 PATCHED_MOD=0 PATCHED_LAYOUT=0 TEMP_FILE="" SHOWN_CHANGED=0
-  CREATED_GLUE=0 PATCHED_GLUE=0 CREATED_LOGIC=0 PATCHED_LOGIC=0
-  REMOVED_GLUE=0 REMOVED_LOGIC=0 REMOVED_LAYOUT_REF=0 NOTE_CHANGED=0
+  CREATED_MODULES="" PATCHED_MODULES="" REMOVED_MODULES=""
+  REMOVED_LAYOUT_REF=0 NOTE_CHANGED=0
   [ -z "$CLONE_ASIDE" ] || rm -rf "$CLONE_ASIDE"
   [ -z "$ENGINE_ASIDE" ] || rm -rf "$ENGINE_ASIDE"
   CLONE_ASIDE="" ENGINE_ASIDE="" REFRESH_STASH=""
@@ -242,10 +227,8 @@ CLONE_LAYOUT="$HERDR_HOME/layouts/$CLONE_LAYOUT_NAME.json"
 NOTES_FILE="$HERDR_HOME/AGENTS.local.md"
 ENGINE_DIR="$HERDR_HOME/plantuml-preview" # the engine this install downloads here (outside mods/)
 PLUGIN_MODULE_DIR="$SCRIPT_DIR/mods/my-files" # the sources of the sibling modules, shipped with the plugin
-GLUE_NAME=plantuml-preview.js
+GLUE_NAME=plantuml-preview.js       # the two sibling modules, written into the clone next to its main.js
 LOGIC_NAME=plantuml-preview-logic.js
-CLONE_GLUE="$CLONE_MOD_DIR/$GLUE_NAME"
-CLONE_LOGIC="$CLONE_MOD_DIR/$LOGIC_NAME"
 
 # --- The engine (downloaded at install) ---------------------------------------------------------
 # The pinned native PlantUML build (research notes on spec #18, section 4): no Java, no Graphviz,
@@ -571,6 +554,24 @@ require_plugin_modules() {
   done
 }
 
+# stage_modules NAME...: copy the plugin's sibling modules into $WORK_DIR, ready to be written.
+stage_modules() {
+  local name
+  for name in "$@"; do
+    cp "$PLUGIN_MODULE_DIR/$name" "$WORK_DIR/$name" || fail "could not stage $name"
+  done
+}
+
+# write_modules NAME...: put the staged sibling modules into the clone. Each is recorded as created
+# or overwritten BEFORE its write, so a rollback also undoes a write that failed half way.
+write_modules() {
+  local name
+  for name in "$@"; do
+    if [ -f "$CLONE_MOD_DIR/$name" ]; then PATCHED_MODULES="$PATCHED_MODULES $name"; else CREATED_MODULES="$CREATED_MODULES $name"; fi
+    replace_file "$WORK_DIR/$name" "$CLONE_MOD_DIR/$name" || fail "could not write $CLONE_MOD_DIR/$name"
+  done
+}
+
 # --- The agent note ----------------------------------------------------------------------------
 
 # with_script_dir: copy stdin to stdout with every @@SCRIPT_DIR@@ replaced by the script's own directory.
@@ -809,7 +810,8 @@ install_engine() {
 # --- install -----------------------------------------------------------------------------------
 
 install_preview() {
-  local mod_state=missing layout_state=missing need_mod=0 need_layout=0 need_glue=0 need_logic=0 need_note=0
+  local mod_state=missing layout_state=missing need_mod=0 need_layout=0 need_note=0
+  local missing_modules="" name # the sibling modules the clone lacks — their names, space separated
 
   if [ -d "$CLONE_MOD_DIR" ]; then
     [ -f "$CLONE_MOD_JS" ] || fail "$CLONE_MOD_JS is missing: mods/my-files is not a working clone. Remove the folder and re-run, or rebuild it from the stock mod"
@@ -823,13 +825,12 @@ install_preview() {
   if [ -f "$CLONE_LAYOUT" ]; then
     if [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$CLONE_LAYOUT")" -gt 0 ]; then layout_state=patched; else layout_state=unpatched; fi
   fi
-  [ -f "$CLONE_GLUE" ] || need_glue=1
-  [ -f "$CLONE_LOGIC" ] || need_logic=1
+  for name in "$GLUE_NAME" "$LOGIC_NAME"; do [ -f "$CLONE_MOD_DIR/$name" ] || missing_modules="$missing_modules $name"; done
   if ! { [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; }; then need_note=1; fi
   [ "$mod_state" = patched ] || need_mod=1
   [ "$layout_state" = patched ] || need_layout=1
 
-  if [ "$need_mod" = 0 ] && [ "$need_layout" = 0 ] && [ "$need_glue" = 0 ] && [ "$need_logic" = 0 ] && [ "$need_note" = 0 ]; then
+  if [ "$need_mod" = 0 ] && [ "$need_layout" = 0 ] && [ -z "$missing_modules" ] && [ "$need_note" = 0 ]; then
     # Everything is in place: change nothing, switch nothing.
     echo "already installed: the marked block, the sibling modules, layouts/$CLONE_LAYOUT_NAME.json and the note are in place, nothing to do"
   else
@@ -879,26 +880,14 @@ install_preview() {
       verify_patched_layout "$WORK_DIR/my-layout.json"
       [ "$CREATED_LAYOUT" = 1 ] || cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
     fi
-    if [ "$need_glue" = 1 ]; then
-      cp "$PLUGIN_MODULE_DIR/$GLUE_NAME" "$WORK_DIR/$GLUE_NAME" || fail "could not stage $GLUE_NAME"
-    fi
-    if [ "$need_logic" = 1 ]; then
-      cp "$PLUGIN_MODULE_DIR/$LOGIC_NAME" "$WORK_DIR/$LOGIC_NAME" || fail "could not stage $LOGIC_NAME"
-    fi
+    stage_modules $missing_modules
 
-    # Write. The mod first (the block and the modules belong together), then the layout.
+    # Write. The mod first (the block and the modules belong together), then the modules, then the layout.
     if [ "$need_mod" = 1 ]; then
       PATCHED_MOD=1
       replace_file "$WORK_DIR/mod-main.js" "$CLONE_MOD_JS" || fail "could not write $CLONE_MOD_JS"
     fi
-    if [ "$need_glue" = 1 ]; then
-      if [ -f "$CLONE_GLUE" ]; then PATCHED_GLUE=1; else CREATED_GLUE=1; fi
-      replace_file "$WORK_DIR/$GLUE_NAME" "$CLONE_GLUE" || fail "could not write $CLONE_GLUE"
-    fi
-    if [ "$need_logic" = 1 ]; then
-      if [ -f "$CLONE_LOGIC" ]; then PATCHED_LOGIC=1; else CREATED_LOGIC=1; fi
-      replace_file "$WORK_DIR/$LOGIC_NAME" "$CLONE_LOGIC" || fail "could not write $CLONE_LOGIC"
-    fi
+    write_modules $missing_modules
     if [ "$need_layout" = 1 ]; then
       PATCHED_LAYOUT=1
       replace_file "$WORK_DIR/my-layout.json" "$CLONE_LAYOUT" || fail "could not write $CLONE_LAYOUT"
@@ -924,7 +913,8 @@ install_preview() {
 uninstall_preview() {
   local did_work=0 done="" drag_present=0
   local clone_exists=0 remove_block=0
-  local need_glue=0 need_logic=0 need_note=0 revert_layout=0 remove_clone=0 remove_engine=0
+  local doomed_modules="" need_note=0 revert_layout=0 remove_clone=0 remove_engine=0
+  local name # the sibling modules this run removes: their names, space separated
 
   [ -d "$CLONE_MOD_DIR" ] && [ -f "$CLONE_MOD_JS" ] && clone_exists=1
 
@@ -934,8 +924,7 @@ uninstall_preview() {
       [ "$BLOCK_STARTS" -eq "$BLOCK_ENDS" ] || fail "the marked block in $CLONE_MOD_JS is damaged ($BLOCK_STARTS start and $BLOCK_ENDS end lines): remove it by hand, then re-run uninstall"
       remove_block=1
     fi
-    [ -f "$CLONE_GLUE" ] && need_glue=1
-    [ -f "$CLONE_LOGIC" ] && need_logic=1
+    for name in "$GLUE_NAME" "$LOGIC_NAME"; do [ -f "$CLONE_MOD_DIR/$name" ] && doomed_modules="$doomed_modules $name"; done
   fi
   if [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; then need_note=1; fi
   if [ -f "$CLONE_LAYOUT" ] && [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$CLONE_LAYOUT")" -gt 0 ]; then revert_layout=1; fi
@@ -948,11 +937,11 @@ uninstall_preview() {
   if [ "$clone_exists" = 1 ] && [ "$(count_lines_with "$DRAG_MARKER" "$CLONE_MOD_JS")" -gt 0 ]; then
     drag_present=1
   fi
-  [ "$remove_block$need_glue$need_logic$need_note$remove_engine" = "00000" ] || did_work=1
+  [ "$remove_block$need_note$remove_engine" = "000" ] && [ -z "$doomed_modules" ] || did_work=1
   if [ "$did_work" = 1 ]; then
     if [ "$clone_exists" = 1 ] && [ "$drag_present" = 0 ]; then
       remove_clone=1
-      need_glue=0 need_logic=0 # the modules are inside the clone and go with it
+      doomed_modules="" # the modules are inside the clone and go with it
     else
       revert_layout=0
       remove_clone=0
@@ -977,12 +966,9 @@ uninstall_preview() {
       verify_stripped_mod "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js"
       cp "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js.bak" || fail "could not back up $CLONE_MOD_JS"
     fi
-    if [ "$need_glue" = 1 ]; then
-      cp "$CLONE_GLUE" "$WORK_DIR/$GLUE_NAME.removed" || fail "could not copy $CLONE_GLUE aside"
-    fi
-    if [ "$need_logic" = 1 ]; then
-      cp "$CLONE_LOGIC" "$WORK_DIR/$LOGIC_NAME.removed" || fail "could not copy $CLONE_LOGIC aside"
-    fi
+    for name in $doomed_modules; do
+      cp "$CLONE_MOD_DIR/$name" "$WORK_DIR/$name.removed" || fail "could not copy $CLONE_MOD_DIR/$name aside"
+    done
     if [ "$need_note" = 1 ]; then
       if [ "$(count_lines_with "$NOTE_START" "$NOTES_FILE")" -eq 1 ] && [ "$(count_lines_with "$NOTE_END" "$NOTES_FILE")" -eq 1 ] \
          && remove_note "$NOTES_FILE" "$WORK_DIR/AGENTS.local.md"; then
@@ -1016,16 +1002,11 @@ uninstall_preview() {
       mv "$ENGINE_DIR" "$ENGINE_ASIDE" || { ENGINE_ASIDE=""; fail "could not remove $ENGINE_DIR"; }
       done="$done the engine folder is deleted,"
     fi
-    if [ "$need_glue" = 1 ]; then
-      REMOVED_GLUE=1
-      rm "$CLONE_GLUE" || { REMOVED_GLUE=0; fail "could not remove $CLONE_GLUE"; }
-      done="$done $GLUE_NAME is removed,"
-    fi
-    if [ "$need_logic" = 1 ]; then
-      REMOVED_LOGIC=1
-      rm "$CLONE_LOGIC" || { REMOVED_LOGIC=0; fail "could not remove $CLONE_LOGIC"; }
-      done="$done $LOGIC_NAME is removed,"
-    fi
+    for name in $doomed_modules; do
+      rm "$CLONE_MOD_DIR/$name" || fail "could not remove $CLONE_MOD_DIR/$name"
+      REMOVED_MODULES="$REMOVED_MODULES $name" # after the rm: a module that would not go is still there, and needs no restoring
+      done="$done $name is removed,"
+    done
     if [ "$need_note" = 1 ]; then
       NOTE_CHANGED=1
       replace_file "$WORK_DIR/AGENTS.local.md" "$NOTES_FILE" || fail "could not write $NOTES_FILE"
@@ -1100,17 +1081,12 @@ refresh_preview() {
   patch_mod "$WORK_DIR/refresh-base.js" "$WORK_DIR/mod-main.js" || fail "could not compute the patched mod"
   verify_patched_mod "$WORK_DIR/mod-main.js"
   cp "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js.bak" || fail "could not back up $CLONE_MOD_JS"
-
-  cp "$PLUGIN_MODULE_DIR/$GLUE_NAME" "$WORK_DIR/$GLUE_NAME" || fail "could not stage $GLUE_NAME"
-  cp "$PLUGIN_MODULE_DIR/$LOGIC_NAME" "$WORK_DIR/$LOGIC_NAME" || fail "could not stage $LOGIC_NAME"
+  stage_modules "$GLUE_NAME" "$LOGIC_NAME"
 
   # Write. The mod first (the block and the modules belong together), then the modules.
   PATCHED_MOD=1
   replace_file "$WORK_DIR/mod-main.js" "$CLONE_MOD_JS" || fail "could not write $CLONE_MOD_JS"
-  if [ -f "$CLONE_GLUE" ]; then PATCHED_GLUE=1; else CREATED_GLUE=1; fi
-  replace_file "$WORK_DIR/$GLUE_NAME" "$CLONE_GLUE" || fail "could not write $CLONE_GLUE"
-  if [ -f "$CLONE_LOGIC" ]; then PATCHED_LOGIC=1; else CREATED_LOGIC=1; fi
-  replace_file "$WORK_DIR/$LOGIC_NAME" "$CLONE_LOGIC" || fail "could not write $CLONE_LOGIC"
+  write_modules "$GLUE_NAME" "$LOGIC_NAME"
 
   check_mod
   finish_run
