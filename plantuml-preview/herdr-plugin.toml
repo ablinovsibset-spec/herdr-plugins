@@ -2,20 +2,26 @@
 #
 # A thin wrapper over install.sh: Herdr desktop knows nothing about plugins, the script works on its
 # own (`bash install.sh`). The actions run with the plugin root as cwd, argv-style, no shell.
-# Nothing here runs at TUI start, nothing is built. The refresh action arrives with its own ticket.
+# Nothing here runs at TUI start, nothing is built.
 
 id = "plantuml-preview"
 name = "plantuml-preview"
 version = "0.1.0"
-description = "PlantUML previews in the Herdr desktop Files panel: a Files clone and a layout clone carrying the plugin's marked block and its two sibling modules, installed by install.sh. The rendering engine and the preview behavior arrive in later versions."
+description = "PlantUML previews in the Herdr desktop Files panel: a Files clone and a layout clone carrying the plugin's marked block and its two sibling modules, installed by install.sh."
 min_herdr_version = "0.9.0"
 platforms = ["macos", "linux"]
 
 [[actions]]
 id = "install"
 title = "PlantUML preview: install"
-description = "Clone the stock Files mod and main layout through Herdr (only when missing), point the layout's Files block at the clone, write the marked block and the sibling modules into the clone, and show the cloned layout. Idempotent; leaves files-drag's patch alone. No preview behavior yet."
+description = "Clone the stock Files mod and main layout through Herdr (only when missing), point the layout's Files block at the clone, write the marked block and the sibling modules into the clone, show the cloned layout, and download the native PlantUML engine for the platform (skipped when the unpacked version already matches the pinned one). Idempotent; leaves files-drag's patch alone."
 command = ["bash", "install.sh", "install"]
+
+[[actions]]
+id = "refresh"
+title = "PlantUML preview: refresh"
+description = "Re-apply the marked block and the sibling modules onto the current Files clone after validating the anchors; files-drag's patch in it is left untouched. A stale standalone clone is re-created from the current stock Files mod. The engine is downloaded again only when the pinned version differs."
+command = ["bash", "install.sh", "refresh"]
 
 [[actions]]
 id = "uninstall"
