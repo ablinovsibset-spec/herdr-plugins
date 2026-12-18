@@ -30,7 +30,9 @@
 #              and the layout stay; standalone the Files block returns to the stock mod, the clone is
 #              removed, and the engine folder is deleted when present
 #   --help     show this help
-# Works with HERDR_APP_HOME when set, otherwise ~/.config/herdr-app. Bash 3.2 + BSD awk/grep/sed only.
+# Works with HERDR_APP_HOME when set, otherwise ~/.config/herdr-app. Bash 3.2 + BSD awk/grep/sed only;
+# the engine step additionally needs curl, shasum and unzip (a missing one only skips the download,
+# with a warning).
 
 set -u
 
@@ -224,7 +226,7 @@ case "$HERDR_HOME" in
   *) HERDR_HOME=$(cd "$HERDR_HOME" 2>/dev/null && pwd) || HERDR_HOME="$PWD/$HERDR_HOME" ;;
 esac
 
-command -v herdr-app > /dev/null 2>&1 || fail "herdr-app is not on PATH: install Herdr desktop (0.1.16 or newer) or add it to PATH"
+command -v herdr-app > /dev/null 2>&1 || fail "herdr-app is not on PATH: install Herdr desktop (0.1.21 or newer — the version whose Files mod carries the anchors this script patches) or add it to PATH"
 [ -d "$HERDR_HOME" ] || fail "Herdr home $HERDR_HOME does not exist (HERDR_APP_HOME): start Herdr desktop once, or point HERDR_APP_HOME at its home"
 
 # --- What gets patched -------------------------------------------------------------------------
