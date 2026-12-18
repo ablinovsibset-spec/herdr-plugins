@@ -289,13 +289,15 @@ export HOOK_PREVIEW='        .when(previewShown(this), el => el.child(previewBod
 export HOOK_CONTENT='        && !previewShown(this)'
 
 # The plugin's marked block: every region is delimited by these two exact lines (the contract
-# files-drag looks for), inserted right after its anchor with the anchor's indentation.
+# files-drag looks for), inserted right after its anchor with the anchor's indentation. The
+# INDENT8 pair goes after the statement-position anchors (8 spaces), INDENT6 after the content
+# branch's continuation anchor (6 spaces).
 export BLOCK_START='// plantuml-preview: start'
 export BLOCK_END='// plantuml-preview: end'
-export BLOCK8_START='        // plantuml-preview: start'
-export BLOCK8_END='        // plantuml-preview: end'
-export BLOCK6_START='      // plantuml-preview: start'
-export BLOCK6_END='      // plantuml-preview: end'
+export BLOCK_INDENT8_START='        // plantuml-preview: start'
+export BLOCK_INDENT8_END='        // plantuml-preview: end'
+export BLOCK_INDENT6_START='      // plantuml-preview: start'
+export BLOCK_INDENT6_END='      // plantuml-preview: end'
 
 # The Files block of the stock main layout keeps its id ("files") and only points at the mod clone.
 export LAYOUT_ANCHOR='"mod": "files"'
@@ -451,9 +453,9 @@ require_clone_anchor() {
 patch_mod() {
   awk '
     $0 == ENVIRON["ANCHOR_IMPORT"] { print; print ENVIRON["MOD_INSERT_IMPORT"]; next }
-    $0 == ENVIRON["ANCHOR_SHOWN"] { print; print ENVIRON["BLOCK8_START"]; print ENVIRON["HOOK_SHOWN"]; print ENVIRON["BLOCK8_END"]; next }
-    $0 == ENVIRON["ANCHOR_HEADER"] { print; print ENVIRON["BLOCK8_START"]; print ENVIRON["HOOK_HEADER"]; print ENVIRON["HOOK_PREVIEW"]; print ENVIRON["BLOCK8_END"]; next }
-    $0 == ENVIRON["ANCHOR_CONTENT"] { print; print ENVIRON["BLOCK6_START"]; print ENVIRON["HOOK_CONTENT"]; print ENVIRON["BLOCK6_END"]; next }
+    $0 == ENVIRON["ANCHOR_SHOWN"] { print; print ENVIRON["BLOCK_INDENT8_START"]; print ENVIRON["HOOK_SHOWN"]; print ENVIRON["BLOCK_INDENT8_END"]; next }
+    $0 == ENVIRON["ANCHOR_HEADER"] { print; print ENVIRON["BLOCK_INDENT8_START"]; print ENVIRON["HOOK_HEADER"]; print ENVIRON["HOOK_PREVIEW"]; print ENVIRON["BLOCK_INDENT8_END"]; next }
+    $0 == ENVIRON["ANCHOR_CONTENT"] { print; print ENVIRON["BLOCK_INDENT6_START"]; print ENVIRON["HOOK_CONTENT"]; print ENVIRON["BLOCK_INDENT6_END"]; next }
     { print }' "$1" > "$2"
 }
 
