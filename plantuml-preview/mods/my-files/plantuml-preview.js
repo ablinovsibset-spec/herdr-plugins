@@ -14,7 +14,8 @@ import { v_flex, h_flex } from "gpui-base";
 import { appHome, checking, exec, readTextFile, settings } from "herdr";
 import {
   engineArgs, engineLookup, isPlantUmlFile, isStaleRenderFolder, diagramOrder,
-  renderErrorMessage, renderFolderName, RENDER_ERROR_MAX_CHARS, RENDER_TIMEOUT_MESSAGE,
+  renderErrorMessage, renderFolderName, svgNaturalSize, RENDER_ERROR_MAX_CHARS,
+  RENDER_TIMEOUT_MESSAGE,
 } from "./plantuml-preview-logic.js";
 
 // The messages of the preview (English interface strings, as elsewhere in Herdr).
@@ -74,12 +75,23 @@ export function previewToggleRow(view, t, bare) {
 }
 
 // previewBody(VIEW, THEME): the preview branch of the content area — the stacked diagrams at their
-// natural size, or the message of the moment (Rendering…, an engine error, a remote machine).
+// natural size, or the message of the moment (Rendering…, an engine error, a remote machine). The
+// element is built fresh on every render (a gpui element is consumed by the render that shows it);
+// what persists on the view copy is the render's data, never an element.
 export function previewBody(view, t) {
   const pp = view.pp;
   if (!pp || pp.path !== view.file) return div();
   if (pp.error !== null) return div().id("puml-preview").flex_1().min_h(0).p(12).text_color(t.dim).child(pp.error);
-  if (pp.body !== null) return pp.body;
+  if (pp.diagrams !== null) {
+    const items = [];
+    for (const diagram of pp.diagrams) {
+      let el = image(`${RENDER_ROOT}/${pp.folderName}/${diagram.name}`);
+      if (diagram.width !== null) el = el.w(diagram.width).h(diagram.height);
+      items.push(el);
+    }
+    return v_flex().id("puml-preview-diagrams").flex_1().min_h(0).overflow_scrollbar()
+      .p(12).gap(12).items_start().children(items);
+  }
   return div().id("puml-preview").flex_1().min_h(0).p(12).text_color(t.dim).child(RENDERING_LABEL);
 }
 
@@ -93,7 +105,7 @@ export function previewToggle(view, cx) {
     pp.on = false;
     pp.busy = false;
   } else if (view.file) {
-    view.pp = { path: view.file, on: true, body: null, error: null, busy: true, folder: null, seq: 0 };
+    view.pp = { path: view.file, on: true, diagrams: null, folderName: null, error: null, busy: true, folder: null, seq: 0 };
     cx.spawn(async taskCx => {
       await renderNow(view);
       taskCx.notify();
@@ -183,23 +195,21 @@ async function renderNow(view) {
       pp.error = renderErrorMessage(result.code, result.stderr);
       return;
     }
-    // The diagrams, from the output folder in file order.
+    // The diagrams, from the output folder in file order — their data, not elements (the element
+    // is built fresh on every render).
     const names = diagramOrder((await fs.readdir(folder)).filter(name => name.endsWith(".svg")));
     if (names.length === 0) { pp.error = NO_OUTPUT_MESSAGE; return; }
-    const items = [];
+    const diagrams = [];
     for (const name of names) {
       const header = await readTextFile(`${folder}/${name}`, { on: null });
-      let el = image(`${RENDER_ROOT}/${folder.split("/").pop()}/${name}`);
       const size = svgNaturalSize(header ?? "");
-      if (size) el = el.w(size.width).h(size.height);
-      items.push(el);
+      diagrams.push({ name, width: size === null ? null : size.width, height: size === null ? null : size.height });
     }
-    const body = v_flex().id("puml-preview-diagrams").flex_1().min_h(0).overflow_scrollbar()
-      .p(12).gap(12).items_start().children(items);
     // Shown: only now does the previous render folder of this copy go.
     const previous = pp.folder;
     pp.folder = folder;
-    pp.body = body;
+    pp.folderName = folder.split("/").pop();
+    pp.diagrams = diagrams;
     pp.error = null;
     pp.busy = false;
     pp.seq += 1;

@@ -532,10 +532,12 @@ write_note() {
   of `./plantuml-preview.js` right after the stock `herdr` import in `main.js`, and three
   `// plantuml-preview: start` … `// plantuml-preview: end` regions — right after the file read in
   `show` (resets the preview state on open), after the header's file-name element (the Preview /
-  Source toggle row), and inside the content branch of `render` (the preview branch; Source stays
-  literally stock). Two sibling modules sit next to `main.js`: `plantuml-preview.js` (the glue:
-  app API, file access, the engine call, image rendering) and `plantuml-preview-logic.js` (the
-  pure decisions, tested with node).
+  Source toggle row and the preview branch of the content area — the header's own builder chain is
+  closed by that line, so the toggle is a row of the panel directly under the header), and inside
+  the content branch of `render` (a guard on the stock condition: the editor renders only while
+  Source is shown, so the stock lines are untouched). Two sibling modules sit next to `main.js`:
+  `plantuml-preview.js` (the glue: app API, file access, the engine call, image rendering) and
+  `plantuml-preview-logic.js` (the pure decisions, tested with node).
 - A `.puml`, `.plantuml`, `.pu`, `.iuml` or `.wsd` file (any letter case) shows a Preview / Source
   toggle; every newly opened file starts in Source. Preview renders every diagram of the file into
   the hidden `.plantuml-preview/` folder at the root of the Herdr home (outside `mods/`; a Herdr
