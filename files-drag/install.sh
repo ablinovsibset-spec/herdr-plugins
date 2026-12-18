@@ -147,6 +147,8 @@ export LAYOUT_REPLACEMENT='"mod": "my-files"'
 # plantuml-preview lives in the same Files clone; this line opens its block there. refresh drops
 # that block (only the drag patch is re-applied), so the note below names how to re-run its install.
 NEIGHBOR_PREVIEW_MARKER='// plantuml-preview: start'
+# The command the neighbor note names (the slug appears once, here).
+NEIGHBOR_REINSTALL_CMD='herdr plugin install ablinovsibset-spec/herdr-plugins/plantuml-preview'
 
 # Scratch space for Herdr output, patched files and backups: outside the Herdr home, which Herdr watches.
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-files-drag.XXXXXX") || fail "cannot create a temporary directory"
@@ -496,7 +498,7 @@ refresh_mod() {
   # The neighbor rule (US45): the preview never vanishes silently. This only names the command;
   # this installer never runs another installer.
   if [ "$neighbor_preview" = 1 ]; then
-    echo "note: the previous clone carried a plantuml-preview block; this refresh dropped it, re-run plantuml-preview's install to restore it: herdr plugin install ablinovsibset-spec/herdr-plugins/plantuml-preview"
+    echo "note: the previous clone carried a plantuml-preview block; this refresh dropped it, re-run plantuml-preview's install to restore it: $NEIGHBOR_REINSTALL_CMD"
   fi
 }
 
