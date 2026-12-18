@@ -24,7 +24,11 @@ run_test() {
   TEST_ROOT="$tmp"
   TEST_HOME="$tmp/home"
   mkdir -p "$TEST_HOME" "$tmp/bin"
+  # The stubs are first on PATH for every test: herdr-app (the Herdr CLI double), curl (a fixture
+  # copier that never touches the network) and uname (a passthrough a test can pin to any platform).
   cp "$TESTS_DIR/stub/herdr-app" "$tmp/bin/herdr-app" && chmod +x "$tmp/bin/herdr-app"
+  cp "$TESTS_DIR/stub/curl" "$tmp/bin/curl" && chmod +x "$tmp/bin/curl"
+  cp "$TESTS_DIR/stub/uname" "$tmp/bin/uname" && chmod +x "$tmp/bin/uname"
   export PATH="$tmp/bin:$PATH"
   export HERDR_APP_HOME="$TEST_HOME"
   (cd "$tmp" && "$name")
