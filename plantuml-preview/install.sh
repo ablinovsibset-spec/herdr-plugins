@@ -289,13 +289,15 @@ export HOOK_PREVIEW='        .when(previewShown(this), el => el.child(previewBod
 export HOOK_CONTENT='        && !previewShown(this)'
 
 # The plugin's marked block: every region is delimited by these two exact lines (the contract
-# files-drag looks for), inserted right after its anchor with the anchor's indentation.
+# files-drag looks for), inserted right after its anchor with the anchor's indentation. The
+# INDENT8 pair goes after the statement-position anchors (8 spaces), INDENT6 after the content
+# branch's continuation anchor (6 spaces).
 export BLOCK_START='// plantuml-preview: start'
 export BLOCK_END='// plantuml-preview: end'
-export BLOCK8_START='        // plantuml-preview: start'
-export BLOCK8_END='        // plantuml-preview: end'
-export BLOCK6_START='      // plantuml-preview: start'
-export BLOCK6_END='      // plantuml-preview: end'
+export BLOCK_INDENT8_START='        // plantuml-preview: start'
+export BLOCK_INDENT8_END='        // plantuml-preview: end'
+export BLOCK_INDENT6_START='      // plantuml-preview: start'
+export BLOCK_INDENT6_END='      // plantuml-preview: end'
 
 # The Files block of the stock main layout keeps its id ("files") and only points at the mod clone.
 export LAYOUT_ANCHOR='"mod": "files"'
@@ -451,9 +453,9 @@ require_clone_anchor() {
 patch_mod() {
   awk '
     $0 == ENVIRON["ANCHOR_IMPORT"] { print; print ENVIRON["MOD_INSERT_IMPORT"]; next }
-    $0 == ENVIRON["ANCHOR_SHOWN"] { print; print ENVIRON["BLOCK8_START"]; print ENVIRON["HOOK_SHOWN"]; print ENVIRON["BLOCK8_END"]; next }
-    $0 == ENVIRON["ANCHOR_HEADER"] { print; print ENVIRON["BLOCK8_START"]; print ENVIRON["HOOK_HEADER"]; print ENVIRON["HOOK_PREVIEW"]; print ENVIRON["BLOCK8_END"]; next }
-    $0 == ENVIRON["ANCHOR_CONTENT"] { print; print ENVIRON["BLOCK6_START"]; print ENVIRON["HOOK_CONTENT"]; print ENVIRON["BLOCK6_END"]; next }
+    $0 == ENVIRON["ANCHOR_SHOWN"] { print; print ENVIRON["BLOCK_INDENT8_START"]; print ENVIRON["HOOK_SHOWN"]; print ENVIRON["BLOCK_INDENT8_END"]; next }
+    $0 == ENVIRON["ANCHOR_HEADER"] { print; print ENVIRON["BLOCK_INDENT8_START"]; print ENVIRON["HOOK_HEADER"]; print ENVIRON["HOOK_PREVIEW"]; print ENVIRON["BLOCK_INDENT8_END"]; next }
+    $0 == ENVIRON["ANCHOR_CONTENT"] { print; print ENVIRON["BLOCK_INDENT6_START"]; print ENVIRON["HOOK_CONTENT"]; print ENVIRON["BLOCK_INDENT6_END"]; next }
     { print }' "$1" > "$2"
 }
 
@@ -879,11 +881,13 @@ install_preview() {
 }
 
 # --- uninstall ---------------------------------------------------------------------------------
-# Return what install changed, nothing else: the marked block, the sibling modules and the note go.
-# While the clone still carries another plugin's block (files-drag's), the clone and the layout are
-# left untouched. Otherwise the layout's Files block points back at the stock Files mod, the clone is
-# set aside (hidden inside mods/, which ignores hidden entries) and deleted once the run is verified,
-# the layout clone stays (other plugins may use it), and the engine folder is deleted when present.
+# Return what install changed, nothing else: the marked block, the sibling modules, the note and
+# the engine folder go — the engine folder (this plugin's download) is deleted whenever it exists,
+# beside files-drag included; a later install retries the download by design. While the clone still
+# carries another plugin's block (files-drag's), the clone and the layout are left untouched.
+# Otherwise the layout's Files block points back at the stock Files mod, and the clone is set aside
+# (hidden inside mods/, which ignores hidden entries) and deleted once the run is verified; the
+# layout clone stays (other plugins may use it).
 
 uninstall_preview() {
   local did_work=0 done="" drag_present=0
@@ -910,24 +914,22 @@ uninstall_preview() {
   # Without any trace of this plugin there is nothing to uninstall — the clone and the layout stay
   # whatever they point at (a Files block pointed at my-files is no proof this plugin put it there).
   # With traces: another plugin's patch in the same clone (files-drag's drag source) keeps the clone
-  # and the layout in place, and the engine folder with them (per the ticket); otherwise the clone
-  # is this plugin's to remove — the layout goes back to the stock mod and the engine folder goes.
+  # and the layout in place; otherwise the clone is this plugin's to remove — the layout goes back
+  # to the stock mod. The engine folder goes in every case where it exists.
   if [ "$clone_exists" = 1 ] && [ "$(count_lines_with '.drag_paths(' "$CLONE_MOD_JS")" -gt 0 ]; then
     drag_present=1
   fi
-  [ "$remove_block$need_glue$need_logic$need_note" = "0000" ] || did_work=1
+  [ "$remove_block$need_glue$need_logic$need_note$remove_engine" = "00000" ] || did_work=1
   if [ "$did_work" = 1 ]; then
     if [ "$clone_exists" = 1 ] && [ "$drag_present" = 0 ]; then
       remove_clone=1
       need_glue=0 need_logic=0 # the modules are inside the clone and go with it
     else
       revert_layout=0
-      remove_engine=0
       remove_clone=0
     fi
   else
     revert_layout=0
-    remove_engine=0
     remove_clone=0
   fi
 

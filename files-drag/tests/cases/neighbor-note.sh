@@ -2,7 +2,8 @@
 # old clone, so refresh names the command that re-runs plantuml-preview's install. Neither
 # installer ever runs the other: the note is printed, nothing is invoked.
 
-NEIGHBOR_NOTE="note: the previous clone carried a plantuml-preview block; this refresh dropped it, re-run plantuml-preview's install to restore it: herdr plugin install ablinovsibset-spec/herdr-plugins/plantuml-preview"
+NEIGHBOR_REINSTALL_CMD='herdr plugin install ablinovsibset-spec/herdr-plugins/plantuml-preview'
+NEIGHBOR_NOTE="note: the previous clone carried a plantuml-preview block; this refresh dropped it, re-run plantuml-preview's install to restore it: $NEIGHBOR_REINSTALL_CMD"
 
 test_refresh_of_a_clone_carrying_the_neighbor_marker_prints_the_install_note() {
   new_home

@@ -1,7 +1,7 @@
 # Tests of `install.sh uninstall`: it returns what install changed, nothing else. Beside files-drag
-# the clone and the layout stay (only this plugin's traces go); standalone the Files block returns
-# to the stock mod, the clone is set aside and gone, the layout clone stays, and the engine folder
-# (a later version's download) is deleted when present.
+# the clone and the layout stay (only this plugin's traces go, the engine folder among them);
+# standalone the Files block returns to the stock mod, the clone is set aside and gone, the layout
+# clone stays, and the engine folder is deleted whenever it exists.
 
 # assert_no_aside: no clone is left set aside inside mods/ (the hidden place uninstall uses before
 # it deletes for real; the run's $$ suffix makes the name vary).
@@ -55,7 +55,7 @@ test_uninstall_beside_files_drag_removes_only_this_plugin_traces() {
   assert_stdout '"errors": []'
 }
 
-test_uninstall_beside_files_drag_keeps_the_engine_folder() {
+test_uninstall_beside_files_drag_deletes_the_engine_folder() {
   new_home
   with_files_drag_patch
   run_install install
@@ -63,7 +63,51 @@ test_uninstall_beside_files_drag_keeps_the_engine_folder() {
   mkdir -p "$(engine_dir)/engine" # the folder a later version downloads into
   run_install uninstall
   assert_status 0
-  assert_exists "$(engine_dir)" # per the ticket, the engine stays beside files-drag
+  assert_stdout "the engine folder is deleted" # the engine is this plugin's trace too
+  assert_missing "$(engine_dir)"
+  assert_no_engine_aside # the aside is the deletion's rollback copy, cleaned with the run
+}
+
+# assert_no_engine_aside: no engine folder is left set aside in the Herdr home (the hidden place
+# uninstall uses before it deletes for real; the run's $$ suffix makes the name vary).
+assert_no_engine_aside() {
+  local found
+  found=$(ls -d "$HERDR_APP_HOME"/.plantuml-preview.*.old 2>/dev/null)
+  [ -z "$found" ] || fail "expected no engine set aside in the Herdr home, found: $found"
+}
+
+test_uninstall_with_only_the_note_and_the_engine_deletes_the_engine() {
+  # The clone is gone by hand (a wiped clone); the note and the engine folder remain: both are
+  # this plugin's traces and go, and the run says so.
+  installed_home
+  rm -rf "$(clone_dir)"
+  mkdir -p "$(engine_dir)/engine"
+  run_install uninstall
+  assert_status 0
+  assert_stdout "uninstalled"
+  assert_stdout "the engine folder is deleted"
+  assert_missing "$(engine_dir)"
+  assert_no_note
+  assert_no_aside
+  assert_no_engine_aside
+  assert_nothing_stashed
+  assert_no_leftover_temp_files
+  assert_stdout '"errors": []'
+}
+
+test_uninstall_with_only_the_engine_folder_deletes_it() {
+  # A bare engine folder (the download survived everything else) is still this plugin's trace:
+  # uninstall removes it and says so, instead of reporting nothing to do.
+  new_home
+  mkdir -p "$(engine_dir)/engine"
+  run_install uninstall
+  assert_status 0
+  assert_stdout "uninstalled: the engine folder is deleted"
+  assert_missing "$(engine_dir)"
+  assert_no_engine_aside
+  assert_nothing_stashed
+  assert_no_leftover_temp_files
+  assert_stdout '"errors": []'
 }
 
 test_uninstall_standalone_returns_the_files_block_and_removes_the_clone() {
