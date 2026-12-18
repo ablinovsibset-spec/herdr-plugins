@@ -572,6 +572,17 @@ write_modules() {
   done
 }
 
+# backup_modules NAME...: copy the modules the clone already has to $WORK_DIR/<name>.bak, from where
+# the rollback of an overwritten module (PATCHED_MODULES) puts them back. Called before anything is
+# replaced, like every other backup of a run: a module write_modules overwrites must be backed up.
+backup_modules() {
+  local name
+  for name in "$@"; do
+    [ -f "$CLONE_MOD_DIR/$name" ] || continue
+    cp "$CLONE_MOD_DIR/$name" "$WORK_DIR/$name.bak" || fail "could not back up $CLONE_MOD_DIR/$name"
+  done
+}
+
 # --- The agent note ----------------------------------------------------------------------------
 
 # with_script_dir: copy stdin to stdout with every @@SCRIPT_DIR@@ replaced by the script's own directory.
@@ -1083,6 +1094,7 @@ refresh_preview() {
   patch_mod "$WORK_DIR/refresh-base.js" "$WORK_DIR/mod-main.js" || fail "could not compute the patched mod"
   verify_patched_mod "$WORK_DIR/mod-main.js"
   cp "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js.bak" || fail "could not back up $CLONE_MOD_JS"
+  backup_modules "$GLUE_NAME" "$LOGIC_NAME" # refresh overwrites the modules; install only writes missing ones
   stage_modules "$GLUE_NAME" "$LOGIC_NAME"
 
   # Write. The mod first (the block and the modules belong together), then the modules.

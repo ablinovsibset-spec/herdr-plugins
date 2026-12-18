@@ -312,6 +312,45 @@ test_refresh_rolls_back_when_interrupted_at_the_check() {
   assert_no_leftover_temp_files
 }
 
+# home_with_older_modules: an installed home whose clone carries other sibling modules than the
+# plugin's — what an earlier version of the plugin shipped (the plugin was updated since). A refresh
+# overwrites them; a refresh that fails afterwards must put these back.
+home_with_older_modules() {
+  new_home
+  run_install install
+  assert_status 0
+  printf 'the glue an earlier version of the plugin shipped\n' > "$(clone_dir)/plantuml-preview.js"
+  printf 'the logic an earlier version of the plugin shipped\n' > "$(clone_dir)/plantuml-preview-logic.js"
+  stub_log_clear # the status calls are counted per run
+}
+
+test_refresh_rolls_back_to_the_installed_modules_when_the_check_fails() {
+  home_with_older_modules
+  local before
+  before=$(snapshot)
+
+  STUB_FAIL_CHECK=1 run_install refresh
+  assert_nonzero
+  assert_out "rolling back"
+  [ "$(snapshot)" = "$before" ] || fail "expected the home to be exactly as before the run"
+  assert_no_out "could not restore" # the rollback had a backup for everything it had overwritten
+  assert_no_leftover_temp_files
+}
+
+test_refresh_rolls_back_to_the_installed_modules_when_interrupted_at_the_final_status() {
+  # The final Herdr command of a refresh is its status, after the check: every write is done by then.
+  home_with_older_modules
+  local before
+  before=$(snapshot)
+
+  STUB_SIGNAL_ON='status@2' run_install refresh
+  assert_nonzero
+  assert_out "interrupted"
+  [ "$(snapshot)" = "$before" ] || fail "expected the home to be exactly as before the run"
+  assert_no_out "could not restore"
+  assert_no_leftover_temp_files
+}
+
 test_refresh_reapplies_the_note() {
   new_home
   run_install install
