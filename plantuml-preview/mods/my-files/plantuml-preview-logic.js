@@ -11,7 +11,8 @@
 // The PlantUML release the installer downloads. The asset names, byte sizes and SHA-256 values are
 // pinned: GitHub Releases downloads can arrive truncated, so a mismatch is a failed download, never
 // a corrupt release. Upstream publishes no checksum files — the hashes were computed from the
-// release archives once (research notes §4).
+// release archives once (research notes §4). install.sh carries the same records in bash and
+// verifies the download against them; tests/logic/pins.test.mjs fails when the two copies differ.
 export const ENGINE_VERSION = "1.2026.10";
 
 // One pinned record per supported platform. `executable` is the name of the engine file inside the

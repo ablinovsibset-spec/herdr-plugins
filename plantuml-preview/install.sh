@@ -249,6 +249,8 @@ CLONE_LOGIC="$CLONE_MOD_DIR/$LOGIC_NAME"
 # The pinned native PlantUML build (research notes on spec #18, section 4): no Java, no Graphviz,
 # no Homebrew. The version, the byte sizes and the SHA-256 values are pinned — GitHub Releases
 # downloads can arrive truncated, so a mismatch is a failed download, never a corrupt release.
+# The logic module (mods/my-files/plantuml-preview-logic.js) carries the same records for its node
+# tests; tests/logic/pins.test.mjs fails when the two copies differ — a version bump changes both.
 PLANTUML_VERSION=1.2026.10
 # One record per supported platform: <asset>|<bytes>|<sha256>|<executable inside the archive>.
 PIN_macos_arm64='native-plantuml-macos-arm64-1.2026.10.zip|53860643|2048ee3fcaa99e43db4ff5e242b06ee9c0346c047f4649eec61fcf6f68b72372|plantuml'
