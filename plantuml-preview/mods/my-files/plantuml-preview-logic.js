@@ -111,6 +111,92 @@ export function engineArgs({ file, outDir, dark }) {
   return { argv, cwd, timeoutMs: RENDER_TIMEOUT_MS };
 }
 
+// --- The zoom ladder -----------------------------------------------------------------------------
+
+// The ladder the −/+ buttons walk, smallest first. Fit is not on the ladder: it is whatever
+// factor (≤ 100 %) makes the widest diagram fit the panel, and the buttons walk from it too.
+export const ZOOM_LADDER = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+
+// The smallest factor the preview ever shows a diagram at — the ladder's smallest step. A panel
+// too narrow for even that (padding alone wider than the panel) clamps here.
+export const ZOOM_MIN = ZOOM_LADDER[0];
+
+// The padding around the picture area, both sides together (the preview body is `.p(12)`).
+// Fit fits a diagram into the panel width minus this.
+export const PREVIEW_PADDING_PX = 24;
+
+// Factors this close to a ladder step count as at the step: a fit factor can land a float hair
+// beside a step (available/natural rarely divides exactly), and that is "at" it, not "between".
+const ZOOM_STEP_EPSILON = 1e-9;
+
+// zoomStep(FACTOR, DIRECTION): the next ladder step above (+1) or below (−1) the FACTOR, clamped
+// at the ends (+ from 4 stays at 4, − from 0.25 stays at 0.25). At a step (a hair beside one
+// counts) the strictly next step is taken; between steps the nearest step beyond the factor is.
+// A factor that is not a finite number is read as 100 %.
+export function zoomStep(factor, direction) {
+  if (!Number.isFinite(factor)) factor = 1;
+  const at = ZOOM_LADDER.findIndex(step => Math.abs(step - factor) <= ZOOM_STEP_EPSILON);
+  if (at !== -1) {
+    const next = at + (direction > 0 ? 1 : -1);
+    return ZOOM_LADDER[Math.min(ZOOM_LADDER.length - 1, Math.max(0, next))];
+  }
+  if (direction > 0) {
+    for (const step of ZOOM_LADDER) if (step > factor) return step;
+    return ZOOM_LADDER[ZOOM_LADDER.length - 1];
+  }
+  for (let i = ZOOM_LADDER.length - 1; i >= 0; i--) if (ZOOM_LADDER[i] < factor) return ZOOM_LADDER[i];
+  return ZOOM_LADDER[0];
+}
+
+// fitFactor(NATURAL_WIDTH, PANEL_WIDTH): the factor Fit shows a diagram of that natural width at —
+// the largest factor up to 100 % at which it fits the panel width minus the padding. A diagram
+// narrower than the panel fits at exactly 100 % (small diagrams are never blown up); the factor
+// is not quantized to the ladder, but a panel too narrow for even ZOOM_MIN clamps there.
+// Degenerate inputs (nothing known to fit, no room to fit in) read as 100 %.
+export function fitFactor(naturalWidth, panelWidth) {
+  if (!Number.isFinite(naturalWidth) || naturalWidth <= 0) return 1;
+  if (!Number.isFinite(panelWidth) || panelWidth <= 0) return 1;
+  const available = panelWidth - PREVIEW_PADDING_PX;
+  if (available <= 0) return ZOOM_MIN;
+  const fit = available / naturalWidth;
+  if (fit >= 1) return 1;
+  return Math.max(ZOOM_MIN, fit);
+}
+
+// widestDiagramWidth(SIZES): the widest natural width among the file's diagrams — Fit scales every
+// diagram of the file by one factor, so the widest one decides it. Diagrams whose natural size the
+// SVG header did not state have nothing to fit and are skipped; when no diagram's size is known
+// the fit cannot be computed and null comes back (the glue shows such diagrams unsized).
+export function widestDiagramWidth(sizes) {
+  let widest = null;
+  for (const size of Array.isArray(sizes) ? sizes : []) {
+    const width = size?.width;
+    if (Number.isFinite(width) && width > 0 && (widest === null || width > widest)) widest = width;
+  }
+  return widest;
+}
+
+// scaledSize(SIZE, FACTOR): the element size a diagram of that natural size is shown at — both
+// dimensions scaled by the factor, so the aspect ratio is kept exactly (a sized image scales the
+// whole picture). A diagram without a known natural size, or a factor that is not a positive
+// finite number, scales nothing: null, and the glue leaves the image unsized.
+export function scaledSize(size, factor) {
+  if (!size) return null;
+  if (!Number.isFinite(size.width) || !Number.isFinite(size.height)) return null;
+  if (!Number.isFinite(factor) || factor <= 0) return null;
+  return { width: size.width * factor, height: size.height * factor };
+}
+
+// --- The live refresh -----------------------------------------------------------------------------
+
+// A file change is rendered this long after the last event of its burst: the watch reports edits
+// in batches, and a save is often several of them.
+export const RENDER_DEBOUNCE_MS = 500;
+
+// The preview re-renders when Herdr switches between light and dark; the app reports no
+// settings-change callback, so the glue polls the appearance this often while a preview is shown.
+export const APPEARANCE_POLL_MS = 1000;
+
 // --- The render folders -------------------------------------------------------------------------
 // Every render writes into its own folder inside the hidden root (<appHome>/.plantuml-preview, set
 // up by the glue): Herdr reloads a mod whenever a file in it is saved and loads images only from its
