@@ -87,9 +87,8 @@ describe("fitFactor", () => {
   });
 
   test("the padding is the panel's, subtracted before dividing", () => {
-    // A 500-wide diagram in a 524 panel fits without the padding but not with it: only the
-    // remaining 500 − 24 = 476 … no — available = 524 − 24 = 500, so it still fits at exactly
-    // 100 %; a wider one scales down by the padded width.
+    // A 500-wide diagram in a 524 px panel: 524 − 24 = 500 available, so it fits at exactly
+    // 100 %; a 600-wide one in the same panel scales down by the padded width, 500 / 600.
     assert.equal(fitFactor(500, 524), 1);
     assert.ok(Math.abs(fitFactor(600, 524) - 500 / 600) < 1e-12, "available = panel − padding");
     assert.ok(Math.abs(fitFactor(1000, 324) - 300 / 1000) < 1e-12, "324 − 24 = 300 available");

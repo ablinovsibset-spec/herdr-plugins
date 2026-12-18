@@ -3,15 +3,18 @@
 // (plantuml-preview/tests/logic/). The Files hook's marked block and the glue module
 // (plantuml-preview.js, next to this file) consult these functions; neither changes a decision here.
 //
-// Filled in over several plugin versions: the extension decision, the engine decisions (this
-// version's engine download and lookup, ticket #20), the zoom, palette and error decisions later.
+// In file order: the engine download (the pinned records) and the lookup at render time, the
+// engine call and its palette, the zoom ladder and fit, the live-refresh timings, the render
+// folders, the order and the natural size of the diagrams, the engine's error message, and the
+// file extension.
 
 // --- The engine download (pinned; research notes on spec #18, section 4) ------------------------
 
 // The PlantUML release the installer downloads. The asset names, byte sizes and SHA-256 values are
 // pinned: GitHub Releases downloads can arrive truncated, so a mismatch is a failed download, never
 // a corrupt release. Upstream publishes no checksum files — the hashes were computed from the
-// release archives once (research notes §4).
+// release archives once (research notes §4). install.sh carries the same records in bash and
+// verifies the download against them; tests/logic/pins.test.mjs fails when the two copies differ.
 export const ENGINE_VERSION = "1.2026.10";
 
 // One pinned record per supported platform. `executable` is the name of the engine file inside the
@@ -121,8 +124,9 @@ export const ZOOM_LADDER = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 // too narrow for even that (padding alone wider than the panel) clamps here.
 export const ZOOM_MIN = ZOOM_LADDER[0];
 
-// The padding around the picture area, both sides together (the preview body is `.p(12)`).
-// Fit fits a diagram into the panel width minus this.
+// The padding around the picture area, both sides together. The glue pads the preview's boxes with
+// half of it (`.p(PREVIEW_PADDING_PX / 2)`) and Fit fits a diagram into the panel width minus all
+// of it — one number for both, so they cannot drift apart.
 export const PREVIEW_PADDING_PX = 24;
 
 // Factors this close to a ladder step count as at the step: a fit factor can land a float hair
@@ -231,6 +235,17 @@ export function isStaleRenderFolder(name, now) {
   return age !== null && age > RENDER_TTL_MS;
 }
 
+// renderFolderToDrop(CURRENT, PREVIOUS, SHOWN): the folder a finished render deletes. CURRENT is
+// the folder the render wrote into (null when it never got one), PREVIOUS the folder of the same
+// view copy that was on show until now. A render whose picture is now on show (SHOWN) deletes the
+// previous one — the old picture goes exactly when the new one is there; a failed or abandoned one
+// deletes its own, so the cache never keeps a folder nobody shows. The folder on show is never
+// the one deleted.
+export function renderFolderToDrop(current, previous, shown) {
+  if (!shown) return current ?? null;
+  return previous && previous !== current ? previous : null;
+}
+
 // --- The diagrams of one render ------------------------------------------------------------------
 
 // diagramOrder(NAMES): the SVG files a render produced, in the order they are shown. The engine
@@ -280,9 +295,9 @@ export function svgNaturalSize(text) {
 export const RENDER_ERROR_MAX_CHARS = 300;
 
 // The message for a render the app's exec stopped at the timeout (the runaway-diagram guard,
-// RENDER_TIMEOUT_MS).
+// RENDER_TIMEOUT_MS). Built from the constant, so the message cannot name another number.
 export const RENDER_TIMEOUT_MESSAGE =
-  "The diagram took longer than 10 seconds to render and was stopped.";
+  `The diagram took longer than ${RENDER_TIMEOUT_MS / 1000} seconds to render and was stopped.`;
 
 // cleanErrorText(TEXT): the engine's wording with control characters (line breaks included) folded
 // to single spaces, and trimmed — shown to the user as a single line.

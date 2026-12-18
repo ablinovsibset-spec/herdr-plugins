@@ -1,38 +1,48 @@
 #!/usr/bin/env bash
 # Test double for the Herdr desktop CLI (`herdr-app`). Copied first into PATH by tests/run.sh.
 # Implements ONLY what install.sh uses, against the same $HERDR_APP_HOME:
-#   --version                       → "herdr-app <version>"
 #   status                          → JSON with "layout": "<shown>" and "errors": []  (needs the window)
 #   check <folder>                  → "check passed: <path>" + a WARN line on stderr, exit 0
 #   do mod.clone <json>             → copies the stock mod, rewrites its own mods/<name>/ asset paths,
 #                                     records cloned_from in mod.json, refuses an existing name
 #   do layout.clone <json>          → copies the stock layout, records cloned_from, shows the clone
 #   do layout.switch <json>         → shows a layout
-# "Window" = the socket file $HERDR_APP_HOME/herdr-app.sock exists. The shown layout lives in
-# $HERDR_APP_HOME/.stub-state; every invocation is appended to $HERDR_APP_HOME/.stub-log.
-# Failure injection: STUB_NO_WINDOW=1, STUB_FAIL_CLONE=1|mod|layout, STUB_FAIL_CHECK=<exit>, STUB_FAIL_SWITCH=1,
-# STUB_FAIL_STATUS=<exit>, STUB_FAIL_STATUS_ON_CALL=<n> (only the n-th status call fails — the count
-# is kept in $HERDR_APP_HOME/.stub-status-count), STUB_FAIL_VERSION=1; version via STUB_HERDR_VERSION (default 0.1.18).
-# Interrupt injection: STUB_SIGNAL_ON=<subcommand> (--version, status, check, mod.clone, layout.clone,
+# "Window" = the socket file $HERDR_APP_HOME/herdr-app.sock exists (a test removes it for "no
+# window"). The shown layout lives in $HERDR_APP_HOME/.stub-state; every invocation is appended to
+# $HERDR_APP_HOME/.stub-log.
+# Failure injection: STUB_FAIL_CLONE=1|mod|layout, STUB_FAIL_CHECK=<exit>, STUB_FAIL_SWITCH=1,
+# STUB_FAIL_STATUS_ON_CALL=<n> (only the n-th status call fails — the count is kept in
+# $HERDR_APP_HOME/.stub-status-count).
+# Interrupt injection: STUB_SIGNAL_ON=<subcommand> (status, check, mod.clone, layout.clone,
 # layout.switch) → once that subcommand is handled, the stub sends SIGTERM to its parent (install.sh),
-# as a Ctrl-C in another terminal or a kill would.
+# as a Ctrl-C in another terminal or a kill would. "<subcommand>@<n>" signals only on the n-th call
+# of that subcommand (the status count above).
 set -u
 
 home="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 sock="$home/herdr-app.sock"
 state="$home/.stub-state"
 log="$home/.stub-log"
-version="${STUB_HERDR_VERSION:-0.1.18}"
+version="${STUB_HERDR_VERSION:-0.1.18}" # what a clone's cloned_from record says
 
 printf '%s\n' "$*" >> "$log" 2>/dev/null
 
 refuse() { printf '{ "error": "%s" }\n' "$1"; exit 1; }
 
-# signal_parent SUBCOMMAND: the interrupt injection point, called right before a successful exit.
-signal_parent() { [ "${STUB_SIGNAL_ON:-}" = "$1" ] && kill -TERM "$PPID" 2>/dev/null; return 0; }
+# signal_parent SUBCOMMAND [CALL]: the interrupt injection point, called right before a successful
+# exit (CALL: which call of the subcommand this is, for the "@<n>" form).
+signal_parent() {
+  local on="${STUB_SIGNAL_ON:-}"
+  [ "${on%@*}" = "$1" ] || return 0
+  case "$on" in
+    *@*) [ "${on#*@}" = "${2:-}" ] || return 0 ;;
+  esac
+  kill -TERM "$PPID" 2>/dev/null
+  return 0
+}
 
 need_window() {
-  if [ "${STUB_NO_WINDOW:-0}" = "1" ] || [ ! -e "$sock" ]; then
+  if [ ! -e "$sock" ]; then
     printf 'herdr-app: no Herdr window at %s: No such file or directory (os error 2)\n' "$sock" >&2
     exit 2
   fi
@@ -45,29 +55,17 @@ show_layout() { printf 'layout=%s\n' "$1" > "$state"; }
 json_get() { printf '%s' "$1" | sed -n 's/.*"'"$2"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1; }
 
 case "${1:-}" in
-  --version)
-    if [ "${STUB_FAIL_VERSION:-0}" = "1" ]; then
-      echo "herdr-app: cannot determine the version (stub failure)" >&2
-      exit 1
-    fi
-    echo "herdr-app $version"
-    signal_parent --version
-    exit 0 ;;
   status)
     need_window
     n=1
     [ -f "$home/.stub-status-count" ] && n=$(( $(cat "$home/.stub-status-count") + 1 ))
     printf '%s\n' "$n" > "$home/.stub-status-count"
-    if [ -n "${STUB_FAIL_STATUS:-}" ]; then
-      echo '{ "error": "status failed (stub failure)" }' >&2
-      exit "$STUB_FAIL_STATUS"
-    fi
     if [ "$n" = "${STUB_FAIL_STATUS_ON_CALL:-0}" ]; then
       echo '{ "error": "status failed (stub failure)" }' >&2
       exit 1
     fi
     printf '{\n  "layout": "%s",\n  "errors": [],\n  "space": "stub-space",\n  "floats": {}\n}\n' "$(shown)"
-    signal_parent status
+    signal_parent status "$n"
     exit 0 ;;
   check)
     folder="${2:-}"
@@ -135,6 +133,6 @@ case "${1:-}" in
       *) refuse "unknown command \"$cmd\"" ;;
     esac ;;
   *)
-    echo "usage: herdr-app (stub) --version | status | check <mod> | do <command> <json>" >&2
+    echo "usage: herdr-app (stub) status | check <mod> | do <command> <json>" >&2
     exit 2 ;;
 esac

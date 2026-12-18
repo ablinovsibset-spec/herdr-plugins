@@ -6,10 +6,18 @@
 # re-applied. Refresh never touches the layout clone and never runs files-drag's installer.
 # shellcheck disable=SC2154  # the ENGINE_ASSET_*/ENGINE_EXEC_* names are lib.sh's pinned constants
 
-test_refresh_reapplies_the_block_beside_files_drag() {  new_home
+test_refresh_reapplies_the_block_beside_files_drag() {
+  new_home
   with_files_drag_patch
-  local drag_main
+  local drag_main drag_anchor_before drag_insert_before
   drag_main=$(cksum "$(clone_dir)/main.js")
+  # files-drag's two lines as they are BEFORE the refresh: the refresh must hand them back byte
+  # for byte. Captured here, not after the run (a line compared with itself always matches), and
+  # as the whole line the clone holds — the anchor is indented in the clone, so an exact match of
+  # the bare constant finds nothing before or after and compares two empties.
+  drag_anchor_before=$(grep -F -- "$DRAG_ANCHOR" "$(clone_dir)/main.js")
+  drag_insert_before=$(grep -xF -- "$DRAG_INSERT" "$(clone_dir)/main.js")
+  [ -n "$drag_anchor_before" ] && [ -n "$drag_insert_before" ] || fail "expected files-drag's two lines in the clone before the refresh"
 
   run_install refresh
   assert_status 0
@@ -20,19 +28,16 @@ test_refresh_reapplies_the_block_beside_files_drag() {  new_home
   assert_note_once
   assert_shown my-layout
 
-  # files-drag's patch survived byte for byte, and no clone was re-created for it.
+  # files-drag's two lines are the same bytes as before the refresh (its whole patch), and no
+  # clone was re-created for it.
+  [ "$(grep -F -- "$DRAG_ANCHOR" "$(clone_dir)/main.js")" = "$drag_anchor_before" ] || fail "expected files-drag's anchor line to be byte-identical to the line before the refresh"
+  [ "$(grep -xF -- "$DRAG_INSERT" "$(clone_dir)/main.js")" = "$drag_insert_before" ] || fail "expected files-drag's insert line to be byte-identical to the line before the refresh"
   assert_drag_intact
-  local drag_anchor_before drag_insert_before
-  drag_anchor_before=$(grep -xF -- "$DRAG_ANCHOR" "$(clone_dir)/main.js")
-  drag_insert_before=$(grep -xF -- "$DRAG_INSERT" "$(clone_dir)/main.js")
   assert_stub_calls 'do mod.clone' 0
   assert_stub_calls 'do layout.clone' 0
 
   # The mod was written (the clone changed), Herdr checked it.
   [ "$(cksum "$(clone_dir)/main.js")" != "$drag_main" ] || fail "expected the clone to be patched"
-  # drag's two lines are the same bytes as before the refresh.
-  [ "$(grep -xF -- "$DRAG_ANCHOR" "$(clone_dir)/main.js")" = "$drag_anchor_before" ] || fail "expected files-drag's anchor line to be byte-identical"
-  [ "$(grep -xF -- "$DRAG_INSERT" "$(clone_dir)/main.js")" = "$drag_insert_before" ] || fail "expected files-drag's insert line to be byte-identical"
   assert_stub_calls 'check' 1
   assert_nothing_stashed
   assert_no_leftover_temp_files
@@ -63,10 +68,10 @@ test_refresh_repairs_a_hand_edited_region_and_rewrites_the_modules() {
   new_home
   run_install install
   assert_status 0
-  # A balanced region missing one hook line: install would report "already installed" (the counts
+  # A balanced region missing its hook line: install would report "already installed" (the counts
   # all match), but the panel would be broken — refresh re-applies the block as install writes it.
   local line
-  line=$(grep -nF -- "$HOOK_PREVIEW" "$(clone_dir)/main.js" | cut -d: -f1)
+  line=$(grep -nF -- "$HOOK_SHOW" "$(clone_dir)/main.js" | cut -d: -f1)
   sed "${line}d" "$(clone_dir)/main.js" > "$TEST_ROOT/main.js" && mv "$TEST_ROOT/main.js" "$(clone_dir)/main.js"
   printf 'not the glue module\n' > "$(clone_dir)/plantuml-preview.js"
   stub_log_clear

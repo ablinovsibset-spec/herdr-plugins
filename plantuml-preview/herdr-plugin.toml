@@ -26,5 +26,5 @@ command = ["bash", "install.sh", "refresh"]
 [[actions]]
 id = "uninstall"
 title = "PlantUML preview: uninstall"
-description = "Remove the marked block, the sibling modules and the note. Beside files-drag the clone and the layout stay; standalone the Files block returns to the stock mod and the clone is removed."
+description = "Remove the marked block, the sibling modules and the note, and delete the engine folder when present. Beside files-drag the clone and the layout stay; standalone the Files block returns to the stock mod and the clone is removed."
 command = ["bash", "install.sh", "uninstall"]

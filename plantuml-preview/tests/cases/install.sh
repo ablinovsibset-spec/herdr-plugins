@@ -13,18 +13,13 @@ test_install_standalone_creates_and_patches_everything() {
   # The clones were created by Herdr itself (the stub records the commands), the layout is shown.
   assert_stub_calls 'do mod.clone' 1
   assert_stub_calls 'do layout.clone' 1
+  # The hook calls the glue (the import and the hook lines), and the glue in the clone is the
+  # plugin's own module byte for byte (assert_modules) — whatever its private names are.
   assert_patched_mod
   assert_modules
   assert_patched_layout
   assert_note_once
   assert_shown my-layout
-
-  # The hook is the real one: the clone's main.js calls the glue (the import and the three hook
-  # lines are asserted by assert_patched_mod), and the glue module in the clone is the plugin's own
-  # render pipeline, not a placeholder.
-  grep -qF 'renderNow' "$(clone_dir)/plantuml-preview.js" || fail "expected the clone's glue module to carry the render pipeline"
-  grep -qF 'previewToggle' "$(clone_dir)/plantuml-preview.js" || fail "expected the clone's glue module to carry the toggle"
-  grep -qF 'RENDER_ROOT' "$(clone_dir)/plantuml-preview.js" || fail "expected the clone's glue module to carry the render-folder root"
 
   # The stock sources are untouched (Herdr rewrites them on every start).
   [ "$(cksum "$HERDR_APP_HOME/mods/files/main.js")" = "$stock_mod" ] || fail "expected the stock mod to be untouched"

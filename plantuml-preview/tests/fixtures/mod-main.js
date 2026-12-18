@@ -1,9 +1,11 @@
 // Excerpt of the stock Herdr desktop Files mod (~/.config/herdr-app/mods/files/main.js, 0.1.21).
-// Test fixture for install.sh: the stock imports (the herdr import is the line the hook's glue
-// import anchors after), the show method with its file reading (the line plantuml-preview anchors
-// on), the render header with its file-name element (the second anchor), the content branch of
-// render (the third anchor), and the tree row builder with its click handler — the line
-// files-drag patches, a different line, so the two patches do not collide.
+// Test fixture for install.sh — text for its anchors and edits, never executed: the stock imports
+// (the herdr import is the line the hook's glue import anchors after), the opening line of show
+// (the first anchor: the hook resets the preview state there), the render header with its
+// file-name element (the second anchor), the content branch of render with its stock ternary (the
+// third anchor, and the lines that must stay byte for byte after the hook's region), and the tree
+// row builder with its click handler — the line files-drag patches, a different line, so the two
+// patches do not collide.
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
@@ -23,7 +25,8 @@ import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, setting
         .child(div().flex_1())
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
       .when(Boolean(this.file), el => el.child(this.code
-        .fg(t.foreground)))
+        ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
+        : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
       .when(!this.file && this.fileError, el => el.child(div().text_color(t.dim).child(this.fileError)))
       .children(this.rows("", 0, [], t));
   }

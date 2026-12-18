@@ -60,7 +60,7 @@ test_uninstall_beside_files_drag_deletes_the_engine_folder() {
   with_files_drag_patch
   run_install install
   assert_status 0
-  mkdir -p "$(engine_dir)/engine" # the folder a later version downloads into
+  mkdir -p "$(engine_dir)/engine" # the engine folder install downloads
   run_install uninstall
   assert_status 0
   assert_stdout "the engine folder is deleted" # the engine is this plugin's trace too
@@ -112,7 +112,7 @@ test_uninstall_with_only_the_engine_folder_deletes_it() {
 
 test_uninstall_standalone_returns_the_files_block_and_removes_the_clone() {
   installed_home
-  mkdir -p "$(engine_dir)/engine" # the engine folder a later version would have downloaded
+  mkdir -p "$(engine_dir)/engine" # the engine folder install downloaded
   run_install uninstall
   assert_status 0
   assert_stdout "uninstalled"

@@ -30,33 +30,32 @@
 #              and the layout stay; standalone the Files block returns to the stock mod, the clone is
 #              removed, and the engine folder is deleted when present
 #   --help     show this help
-# Works with HERDR_APP_HOME when set, otherwise ~/.config/herdr-app. Bash 3.2 + BSD awk/grep/sed only.
+# Works with HERDR_APP_HOME when set, otherwise ~/.config/herdr-app. Bash 3.2 + BSD awk/grep/sed only;
+# the engine step additionally needs curl, shasum and unzip (a missing one only skips the download,
+# with a warning).
 
 set -u
 
 # --- Rollback state ----------------------------------------------------------------------------
 # What this run has changed in the Herdr home so far. Set right BEFORE each change, so a failure in
 # the middle of a change still restores a sane state. Herdr keeps working on the last working version.
-CREATED_MOD=0       # this run cloned mods/my-files
-CREATED_LAYOUT=0    # this run cloned layouts/my-layout.json
-PATCHED_MOD=0       # this run replaced mods/my-files/main.js (backup: $WORK_DIR/mod-main.js.bak)
-PATCHED_LAYOUT=0    # this run replaced layouts/my-layout.json (backup: $WORK_DIR/my-layout.json.bak)
-CREATED_GLUE=0      # this run wrote mods/my-files/plantuml-preview.js
-PATCHED_GLUE=0      # this run overwrote it (backup: $WORK_DIR/plantuml-preview.js.bak)
-CREATED_LOGIC=0     # this run wrote mods/my-files/plantuml-preview-logic.js
-PATCHED_LOGIC=0     # this run overwrote it (backup: $WORK_DIR/plantuml-preview-logic.js.bak)
-TEMP_FILE=""        # a hidden temporary file in the Herdr home on its way onto a target (replace_file)
-HOME_STAGING=""     # engine install: the hidden unpacked engine in the home on its way onto $ENGINE_DIR
-KEEP_WORK_DIR=0     # a rollback could not restore a backup: keep $WORK_DIR (and the backup) for the person
-SHOWN_BEFORE=""     # the layout Herdr showed before this run
-SHOWN_CHANGED=0     # this run switched the shown layout (layout.clone switches too)
-CLONE_ASIDE=""      # uninstall: the clone folder moved to mods/.my-files.$$.old (deleted for real on success)
-ENGINE_ASIDE=""     # uninstall: the engine folder moved aside (deleted for real on success)
-REFRESH_STASH=""    # refresh: the stale clone moved to mods-old/ (rollback moves it back; kept on success)
-REMOVED_GLUE=0      # uninstall: this run deleted the glue module (kept at $WORK_DIR/plantuml-preview.js.removed)
-REMOVED_LOGIC=0     # uninstall: this run deleted the logic module (kept likewise)
+CREATED_MOD=0        # this run cloned mods/my-files
+CREATED_LAYOUT=0     # this run cloned layouts/my-layout.json
+PATCHED_MOD=0        # this run replaced mods/my-files/main.js (backup: $WORK_DIR/mod-main.js.bak)
+PATCHED_LAYOUT=0     # this run replaced layouts/my-layout.json (backup: $WORK_DIR/my-layout.json.bak)
+CREATED_MODULES=""   # the sibling modules this run wrote into the clone — their names, space separated
+PATCHED_MODULES=""   # the sibling modules this run overwrote (the rollback puts back $WORK_DIR/<name>.bak)
+TEMP_FILE=""         # a hidden temporary file in the Herdr home on its way onto a target (replace_file)
+HOME_STAGING=""      # engine install: the hidden unpacked engine in the home on its way onto $ENGINE_DIR
+KEEP_WORK_DIR=0      # a rollback could not restore a backup: keep $WORK_DIR (and the backup) for the person
+SHOWN_BEFORE=""      # the layout Herdr showed before this run
+SHOWN_CHANGED=0      # this run switched the shown layout (layout.clone switches too)
+CLONE_ASIDE=""       # uninstall: the clone folder moved to mods/.my-files.$$.old (deleted for real on success)
+ENGINE_ASIDE=""      # uninstall: the engine folder moved aside (deleted for real on success)
+REFRESH_STASH=""     # refresh: the stale clone moved to mods-old/ (rollback moves it back; kept on success)
+REMOVED_MODULES=""   # uninstall: the sibling modules this run deleted (copies at $WORK_DIR/<name>.removed)
 REMOVED_LAYOUT_REF=0 # uninstall: this run returned the Files block to the stock mod (backup as PATCHED_LAYOUT)
-NOTE_CHANGED=0      # this run appended the note to AGENTS.local.md, or uninstall removed the block
+NOTE_CHANGED=0       # this run appended the note to AGENTS.local.md, or uninstall removed the block
 
 # replace_file SRC DST: put SRC (computed and verified in $WORK_DIR) at DST without ever showing Herdr
 # a half-written DST: SRC is moved to a hidden temporary file next to DST (Herdr ignores hidden files; a
@@ -70,9 +69,10 @@ replace_file() {
 
 # rollback: best-effort restore of everything this run changed; never fails itself.
 rollback() {
-  # 13 change flags above, one zero each; the list-shaped flags join as their emptiness below.
-  [ "$CREATED_MOD$CREATED_LAYOUT$PATCHED_MOD$PATCHED_LAYOUT$CREATED_GLUE$PATCHED_GLUE$CREATED_LOGIC$PATCHED_LOGIC$SHOWN_CHANGED$REMOVED_GLUE$REMOVED_LOGIC$REMOVED_LAYOUT_REF$NOTE_CHANGED" = "0000000000000" ] \
-    && [ -z "$CLONE_ASIDE$ENGINE_ASIDE$REFRESH_STASH$TEMP_FILE" ] && return 0
+  local name
+  # The change flags above, one zero each; the list-shaped ones count as their emptiness below.
+  [ "$CREATED_MOD$CREATED_LAYOUT$PATCHED_MOD$PATCHED_LAYOUT$SHOWN_CHANGED$REMOVED_LAYOUT_REF$NOTE_CHANGED" = "0000000" ] \
+    && [ -z "$CREATED_MODULES$PATCHED_MODULES$REMOVED_MODULES$CLONE_ASIDE$ENGINE_ASIDE$REFRESH_STASH$TEMP_FILE" ] && return 0
   echo "rolling back: restoring $HERDR_HOME to the state before this run" >&2
   if [ "$SHOWN_CHANGED" = 1 ]; then
     if [ -z "$SHOWN_BEFORE" ]; then
@@ -107,32 +107,19 @@ rollback() {
       echo "rollback: could not restore $CLONE_MOD_JS, the backup is kept at $WORK_DIR/mod-main.js.bak" >&2
     fi
   fi
-  if [ "$CREATED_GLUE" = 1 ]; then
-    rm -f "$CLONE_GLUE"
-  elif [ "$PATCHED_GLUE" = 1 ]; then
-    replace_file "$WORK_DIR/$GLUE_NAME.bak" "$CLONE_GLUE" || {
+  for name in $CREATED_MODULES; do rm -f "$CLONE_MOD_DIR/$name"; done
+  for name in $PATCHED_MODULES; do
+    replace_file "$WORK_DIR/$name.bak" "$CLONE_MOD_DIR/$name" || {
       KEEP_WORK_DIR=1
-      echo "rollback: could not restore $CLONE_GLUE, the backup is kept at $WORK_DIR/$GLUE_NAME.bak" >&2
+      echo "rollback: could not restore $CLONE_MOD_DIR/$name, the backup is kept at $WORK_DIR/$name.bak" >&2
     }
-  elif [ "$REMOVED_GLUE" = 1 ]; then
-    cp "$WORK_DIR/$GLUE_NAME.removed" "$CLONE_GLUE" || {
+  done
+  for name in $REMOVED_MODULES; do
+    cp "$WORK_DIR/$name.removed" "$CLONE_MOD_DIR/$name" || {
       KEEP_WORK_DIR=1
-      echo "rollback: could not restore $CLONE_GLUE, the copy is kept at $WORK_DIR/$GLUE_NAME.removed" >&2
+      echo "rollback: could not restore $CLONE_MOD_DIR/$name, the copy is kept at $WORK_DIR/$name.removed" >&2
     }
-  fi
-  if [ "$CREATED_LOGIC" = 1 ]; then
-    rm -f "$CLONE_LOGIC"
-  elif [ "$PATCHED_LOGIC" = 1 ]; then
-    replace_file "$WORK_DIR/$LOGIC_NAME.bak" "$CLONE_LOGIC" || {
-      KEEP_WORK_DIR=1
-      echo "rollback: could not restore $CLONE_LOGIC, the backup is kept at $WORK_DIR/$LOGIC_NAME.bak" >&2
-    }
-  elif [ "$REMOVED_LOGIC" = 1 ]; then
-    cp "$WORK_DIR/$LOGIC_NAME.removed" "$CLONE_LOGIC" || {
-      KEEP_WORK_DIR=1
-      echo "rollback: could not restore $CLONE_LOGIC, the copy is kept at $WORK_DIR/$LOGIC_NAME.removed" >&2
-    }
-  fi
+  done
   if [ "$NOTE_CHANGED" = 1 ]; then
     if ! replace_file "$WORK_DIR/AGENTS.local.md.bak" "$NOTES_FILE"; then
       KEEP_WORK_DIR=1
@@ -148,8 +135,8 @@ rollback() {
 # stash under mods-old/ stays (the person's previous clone, outside the folders Herdr scans).
 forget_changes() {
   CREATED_MOD=0 CREATED_LAYOUT=0 PATCHED_MOD=0 PATCHED_LAYOUT=0 TEMP_FILE="" SHOWN_CHANGED=0
-  CREATED_GLUE=0 PATCHED_GLUE=0 CREATED_LOGIC=0 PATCHED_LOGIC=0
-  REMOVED_GLUE=0 REMOVED_LOGIC=0 REMOVED_LAYOUT_REF=0 NOTE_CHANGED=0
+  CREATED_MODULES="" PATCHED_MODULES="" REMOVED_MODULES=""
+  REMOVED_LAYOUT_REF=0 NOTE_CHANGED=0
   [ -z "$CLONE_ASIDE" ] || rm -rf "$CLONE_ASIDE"
   [ -z "$ENGINE_ASIDE" ] || rm -rf "$ENGINE_ASIDE"
   CLONE_ASIDE="" ENGINE_ASIDE="" REFRESH_STASH=""
@@ -224,7 +211,7 @@ case "$HERDR_HOME" in
   *) HERDR_HOME=$(cd "$HERDR_HOME" 2>/dev/null && pwd) || HERDR_HOME="$PWD/$HERDR_HOME" ;;
 esac
 
-command -v herdr-app > /dev/null 2>&1 || fail "herdr-app is not on PATH: install Herdr desktop (0.1.16 or newer) or add it to PATH"
+command -v herdr-app > /dev/null 2>&1 || fail "herdr-app is not on PATH: install Herdr desktop (0.1.21 or newer — the version whose Files mod carries the anchors this script patches) or add it to PATH"
 [ -d "$HERDR_HOME" ] || fail "Herdr home $HERDR_HOME does not exist (HERDR_APP_HOME): start Herdr desktop once, or point HERDR_APP_HOME at its home"
 
 # --- What gets patched -------------------------------------------------------------------------
@@ -240,15 +227,15 @@ CLONE_LAYOUT="$HERDR_HOME/layouts/$CLONE_LAYOUT_NAME.json"
 NOTES_FILE="$HERDR_HOME/AGENTS.local.md"
 ENGINE_DIR="$HERDR_HOME/plantuml-preview" # the engine this install downloads here (outside mods/)
 PLUGIN_MODULE_DIR="$SCRIPT_DIR/mods/my-files" # the sources of the sibling modules, shipped with the plugin
-GLUE_NAME=plantuml-preview.js
+GLUE_NAME=plantuml-preview.js       # the two sibling modules, written into the clone next to its main.js
 LOGIC_NAME=plantuml-preview-logic.js
-CLONE_GLUE="$CLONE_MOD_DIR/$GLUE_NAME"
-CLONE_LOGIC="$CLONE_MOD_DIR/$LOGIC_NAME"
 
 # --- The engine (downloaded at install) ---------------------------------------------------------
 # The pinned native PlantUML build (research notes on spec #18, section 4): no Java, no Graphviz,
 # no Homebrew. The version, the byte sizes and the SHA-256 values are pinned — GitHub Releases
 # downloads can arrive truncated, so a mismatch is a failed download, never a corrupt release.
+# The logic module (mods/my-files/plantuml-preview-logic.js) carries the same records for its node
+# tests; tests/logic/pins.test.mjs fails when the two copies differ — a version bump changes both.
 PLANTUML_VERSION=1.2026.10
 # One record per supported platform: <asset>|<bytes>|<sha256>|<executable inside the archive>.
 PIN_macos_arm64='native-plantuml-macos-arm64-1.2026.10.zip|53860643|2048ee3fcaa99e43db4ff5e242b06ee9c0346c047f4649eec61fcf6f68b72372|plantuml'
@@ -266,7 +253,7 @@ fi
 # 0.1.21; none of them is files-drag's anchor, so the two patches do not collide). They are matched
 # as whole lines against the clone that is actually there — never against the stock source alone —
 # before anything is written.
-export ANCHOR_SHOWN='        const text = await readTextFile(under(root, path), { on });'
+export ANCHOR_SHOW='  show(path, cx) {'
 export ANCHOR_HEADER='        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))'
 export ANCHOR_CONTENT='      .when(Boolean(this.file), el => el.child(this.code'
 
@@ -276,24 +263,35 @@ export ANCHOR_CONTENT='      .when(Boolean(this.file), el => el.child(this.code'
 export ANCHOR_IMPORT='import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";'
 export MOD_INSERT_IMPORT='import { previewBody, previewForget, previewIsPlantUml, previewShown, previewToggleRow } from "./plantuml-preview.js";'
 
-# The hook's four lines — the content that goes between the marker pairs (the block is a thin hook:
+# How files-drag's patch shows in the clone: the line its installer inserts. This installer never
+# runs another one, but it reads the clone to tell its neighbor's patch from its own — while the
+# clone carries files-drag's line, uninstall and a stale refresh leave the clone alone. The other
+# direction of this contract is files-drag's NEIGHBOR_PREVIEW_MARKER, our BLOCK_START.
+DRAG_MARKER='.drag_paths('
+
+# The hook's three lines — the content that goes between the marker pairs (the block is a thin hook:
 # every decision it makes is a call into the glue module). Their exact syntax is pinned to the stock
-# 0.1.21 render: region 1 runs in `show`'s spawned task after the read (statement position); the
-# header region continues the outer v_flex chain right after the header row — the header's own chain
-# is closed by the anchor line, so the toggle renders as a right-aligned row directly under it, and
-# the preview body is the panel's own flex_1 branch when a preview is shown (the stock content branch
-# below stays for Source only: region 3 just extends its condition).
-export HOOK_SHOWN='        previewForget(this);'
+# 0.1.21 mod. The show hook is the first statement of the method body, so it runs on every call —
+# another file, the tree (`show(null)`), a context switch — before anything is read: the preview
+# state resets with the file, and a read that completes late cannot reset a preview started after it.
+# The header hook continues the outer v_flex chain right after the header row: the header's own chain
+# is closed by the anchor line, so the toggle renders as a right-aligned row directly under it. The
+# content hook stands between the stock condition and the stock ternary's question mark: it discards
+# that condition (`&& 0 ||` — a comma would split the arguments of `child`, which takes one child),
+# shows the preview body while a preview is shown, and otherwise hands the stock condition back, so
+# the stock ternary that follows runs literally in Source and never in Preview.
+export HOOK_SHOW='    previewForget(this);'
 export HOOK_HEADER='        .when(previewIsPlantUml(this), el => el.child(previewToggleRow(this, t, bare)))'
-export HOOK_PREVIEW='        .when(previewShown(this), el => el.child(previewBody(this, t)))'
-export HOOK_CONTENT='        && !previewShown(this)'
+export HOOK_CONTENT='        && 0 || previewShown(this) ? previewBody(this, t) : this.code'
 
 # The plugin's marked block: every region is delimited by these two exact lines (the contract
-# files-drag looks for), inserted right after its anchor with the anchor's indentation. The
-# INDENT8 pair goes after the statement-position anchors (8 spaces), INDENT6 after the content
-# branch's continuation anchor (6 spaces).
+# files-drag looks for), right after its anchor and indented like the hook line it wraps — INDENT4
+# for the statement that opens show's body (its anchor line is indented two), INDENT8 for the
+# header's continuation line, INDENT6 for the content branch's continuation anchor.
 export BLOCK_START='// plantuml-preview: start'
 export BLOCK_END='// plantuml-preview: end'
+export BLOCK_INDENT4_START='    // plantuml-preview: start'
+export BLOCK_INDENT4_END='    // plantuml-preview: end'
 export BLOCK_INDENT8_START='        // plantuml-preview: start'
 export BLOCK_INDENT8_END='        // plantuml-preview: end'
 export BLOCK_INDENT6_START='      // plantuml-preview: start'
@@ -407,54 +405,64 @@ count_whole_lines() {
   printf '%s\n' "${n:-0}"
 }
 
-# require_stock_anchor TEXT FILE: TEXT must be on exactly one line of the stock FILE, or the script
-# refuses before creating anything.
-require_stock_anchor() {
+# refuse_ambiguous_anchor N FILE TEXT NOTHING: an anchor counted N times on more than one line of
+# FILE is refused — the edit would not be unique, "Nothing was <NOTHING>". (Called where the count
+# is already in hand, never inside a command substitution: a fail there cannot exit this script.)
+refuse_ambiguous_anchor() {
+  [ "$1" -le 1 ] || fail "anchor found $1 times in $2 ($3): refusing to patch, the edit would not be unique. $4"
+}
+
+# require_anchor COUNT_FN FILE TEXT MISSING: the anchor TEXT must be on exactly one line of FILE,
+# counted by COUNT_FN — count_whole_lines for a mod (the anchors are whole-line anchors),
+# count_lines_with for the stock layout, which is pretty-printed and matched as a substring. None →
+# MISSING, the caller's message: what a missing anchor means for that file and the way out; more
+# than one → refused. Always before anything is written.
+require_anchor() {
   local n
+  n=$("$1" "$3" "$2")
+  refuse_ambiguous_anchor "$n" "$2" "$3" "Nothing was patched"
+  [ "$n" -eq 1 ] || fail "$4"
+}
+
+# stock_anchor_missing FILE TEXT / clone_anchor_missing FILE TEXT: the messages of a missing anchor.
+# In a stock file it means Herdr changed under this script; in a clone that the clone is stale —
+# made by an older Herdr — and refresh rebuilds it.
+stock_anchor_missing() {
+  printf "anchor not found in %s (%s): Herdr's stock file changed, this script needs a new anchor. Nothing was patched" "$1" "$2"
+}
+clone_anchor_missing() {
+  printf 'anchor not found in %s (%s): the clone is stale — Herdr was updated after mods/%s was made. To rebuild the clone from the current stock Files mod and re-apply this patch: bash "%s" refresh. Nothing was patched' "$1" "$2" "$CLONE_MOD_NAME" "$SCRIPT_DIR/install.sh"
+}
+
+# require_stock_anchor TEXT FILE: TEXT on exactly one whole line of the stock FILE (a mod), or the
+# script refuses before creating anything.
+require_stock_anchor() {
   [ -f "$2" ] || fail "$2 not found: it is the stock file this script patches a clone of"
-  n=$(count_whole_lines "$1" "$2")
-  if [ "$n" -eq 0 ]; then
-    fail "anchor not found in $2 ($1): Herdr's stock file changed, this script needs a new anchor. Nothing was patched"
-  elif [ "$n" -ne 1 ]; then
-    fail "anchor found $n times in $2 ($1): refusing to patch, the edit would not be unique. Nothing was patched"
-  fi
+  require_anchor count_whole_lines "$2" "$1" "$(stock_anchor_missing "$2" "$1")"
 }
 
 # require_stock_layout_anchor TEXT FILE: the layout anchor is matched as a substring (the stock
 # layout is pretty-printed; the anchor line is indented), on exactly one line.
 require_stock_layout_anchor() {
-  local n
   [ -f "$2" ] || fail "$2 not found: it is the stock file this script patches a clone of"
-  n=$(count_lines_with "$1" "$2")
-  if [ "$n" -eq 0 ]; then
-    fail "anchor not found in $2 ($1): Herdr's stock file changed, this script needs a new anchor. Nothing was patched"
-  elif [ "$n" -ne 1 ]; then
-    fail "anchor found $n times in $2 ($1): refusing to patch, the edit would not be unique. Nothing was patched"
-  fi
+  require_anchor count_lines_with "$2" "$1" "$(stock_anchor_missing "$2" "$1")"
 }
 
-# require_clone_anchor TEXT FILE NAME: the anchor must be on exactly one line of the CLONE FILE.
-# A clone without the anchors it was cloned from is stale (Herdr was updated since it was made):
-# the message names the command that rebuilds it, and nothing is written.
+# require_clone_anchor TEXT FILE: TEXT on exactly one line of the CLONE FILE. A clone without the
+# anchors it was cloned from is stale (Herdr was updated since it was made): the message names the
+# command that rebuilds it, and nothing is written.
 require_clone_anchor() {
-  local n
   [ -f "$2" ] || fail "$2 not found: it is the clone this script patches"
-  n=$(count_whole_lines "$1" "$2")
-  if [ "$n" -eq 0 ]; then
-    fail "anchor not found in $2 ($1): the clone is stale — Herdr was updated after mods/$CLONE_MOD_NAME was made. To rebuild the clone from the current stock Files mod and re-apply this patch: bash \"$SCRIPT_DIR/install.sh\" refresh. Nothing was patched"
-  elif [ "$n" -ne 1 ]; then
-    fail "anchor found $n times in $2 ($1): refusing to patch, the edit would not be unique. Nothing was patched"
-  fi
+  require_anchor count_whole_lines "$2" "$1" "$(clone_anchor_missing "$2" "$1")"
 }
 
 # patch_mod SRC DST: DST is SRC with the hook's import line after the stock herdr import and the
-# marked block — the header region's two hook lines between its marker pair, one line for each of
-# the other two regions — after each of the three anchors.
+# marked block — one hook line between its marker pair — after each of the three anchors.
 patch_mod() {
   awk '
     $0 == ENVIRON["ANCHOR_IMPORT"] { print; print ENVIRON["MOD_INSERT_IMPORT"]; next }
-    $0 == ENVIRON["ANCHOR_SHOWN"] { print; print ENVIRON["BLOCK_INDENT8_START"]; print ENVIRON["HOOK_SHOWN"]; print ENVIRON["BLOCK_INDENT8_END"]; next }
-    $0 == ENVIRON["ANCHOR_HEADER"] { print; print ENVIRON["BLOCK_INDENT8_START"]; print ENVIRON["HOOK_HEADER"]; print ENVIRON["HOOK_PREVIEW"]; print ENVIRON["BLOCK_INDENT8_END"]; next }
+    $0 == ENVIRON["ANCHOR_SHOW"] { print; print ENVIRON["BLOCK_INDENT4_START"]; print ENVIRON["HOOK_SHOW"]; print ENVIRON["BLOCK_INDENT4_END"]; next }
+    $0 == ENVIRON["ANCHOR_HEADER"] { print; print ENVIRON["BLOCK_INDENT8_START"]; print ENVIRON["HOOK_HEADER"]; print ENVIRON["BLOCK_INDENT8_END"]; next }
     $0 == ENVIRON["ANCHOR_CONTENT"] { print; print ENVIRON["BLOCK_INDENT6_START"]; print ENVIRON["HOOK_CONTENT"]; print ENVIRON["BLOCK_INDENT6_END"]; next }
     { print }' "$1" > "$2"
 }
@@ -499,11 +507,10 @@ verify_patched_mod() {
   [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$1")" -eq 1 ] || fail "internal error: the hook's import line is not exactly once in the patched mod, nothing was written"
   [ "$(count_lines_with "$BLOCK_START" "$1")" -eq 3 ] || fail "internal error: the marked block does not start 3 times in the patched mod, nothing was written"
   [ "$(count_lines_with "$BLOCK_END" "$1")" -eq 3 ] || fail "internal error: the marked block does not end 3 times in the patched mod, nothing was written"
-  [ "$(count_whole_lines "$HOOK_SHOWN" "$1")" -eq 1 ] || fail "internal error: the show hook line is not exactly once in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$HOOK_SHOW" "$1")" -eq 1 ] || fail "internal error: the show hook line is not exactly once in the patched mod, nothing was written"
   [ "$(count_whole_lines "$HOOK_HEADER" "$1")" -eq 1 ] || fail "internal error: the header hook line is not exactly once in the patched mod, nothing was written"
-  [ "$(count_whole_lines "$HOOK_PREVIEW" "$1")" -eq 1 ] || fail "internal error: the preview hook line is not exactly once in the patched mod, nothing was written"
   [ "$(count_whole_lines "$HOOK_CONTENT" "$1")" -eq 1 ] || fail "internal error: the content hook line is not exactly once in the patched mod, nothing was written"
-  [ "$(count_whole_lines "$ANCHOR_SHOWN" "$1")" -eq 1 ] || fail "internal error: the show anchor is not unique in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$ANCHOR_SHOW" "$1")" -eq 1 ] || fail "internal error: the show anchor is not unique in the patched mod, nothing was written"
   [ "$(count_whole_lines "$ANCHOR_HEADER" "$1")" -eq 1 ] || fail "internal error: the header anchor is not unique in the patched mod, nothing was written"
   [ "$(count_whole_lines "$ANCHOR_CONTENT" "$1")" -eq 1 ] || fail "internal error: the content anchor is not unique in the patched mod, nothing was written"
 }
@@ -514,7 +521,7 @@ verify_stripped_mod() {
   [ "$(count_whole_lines "$BLOCK_START" "$2")" -eq 0 ] || fail "internal error: the marked block is still in the stripped mod, nothing was written"
   [ "$(count_whole_lines "$BLOCK_END" "$2")" -eq 0 ] || fail "internal error: the marked block is still in the stripped mod, nothing was written"
   [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$2")" -eq 0 ] || fail "internal error: the hook's import line is still in the stripped mod, nothing was written"
-  [ "$(count_lines_with '.drag_paths(' "$1")" -eq "$(count_lines_with '.drag_paths(' "$2")" ] || fail "internal error: the stripped mod lost a line of another plugin's patch, nothing was written"
+  [ "$(count_lines_with "$DRAG_MARKER" "$1")" -eq "$(count_lines_with "$DRAG_MARKER" "$2")" ] || fail "internal error: the stripped mod lost a line of another plugin's patch, nothing was written"
 }
 
 verify_patched_layout() {
@@ -527,6 +534,44 @@ verify_unpatched_layout() {
   [ "$(count_lines_with "$LAYOUT_ANCHOR" "$1")" -eq 1 ] || fail "internal error: the stock mod reference is not unique in the reverted layout, nothing was written"
 }
 
+# block_state FILE: the plugin's traces in the clone FILE, counted — BLOCK_STARTS, BLOCK_ENDS and
+# BLOCK_IMPORTS (the marker lines and the hook's import line). 3, 3 and 1 when the block is whole,
+# all 0 when the clone carries none of it, anything else a hand edit.
+block_state() {
+  BLOCK_STARTS=$(count_lines_with "$BLOCK_START" "$1")
+  BLOCK_ENDS=$(count_lines_with "$BLOCK_END" "$1")
+  BLOCK_IMPORTS=$(count_whole_lines "$MOD_INSERT_IMPORT" "$1")
+}
+
+# require_plugin_modules MODE: the plugin must be complete — both sibling modules in its folder —
+# before anything is written into the Herdr home (MODE names the run in the message).
+require_plugin_modules() {
+  local name role
+  for name in "$GLUE_NAME" "$LOGIC_NAME"; do
+    [ -f "$PLUGIN_MODULE_DIR/$name" ] && continue
+    [ "$name" = "$GLUE_NAME" ] && role=glue || role=logic
+    fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$name is missing (the $role module this $1 writes into the clone)"
+  done
+}
+
+# stage_modules NAME...: copy the plugin's sibling modules into $WORK_DIR, ready to be written.
+stage_modules() {
+  local name
+  for name in "$@"; do
+    cp "$PLUGIN_MODULE_DIR/$name" "$WORK_DIR/$name" || fail "could not stage $name"
+  done
+}
+
+# write_modules NAME...: put the staged sibling modules into the clone. Each is recorded as created
+# or overwritten BEFORE its write, so a rollback also undoes a write that failed half way.
+write_modules() {
+  local name
+  for name in "$@"; do
+    if [ -f "$CLONE_MOD_DIR/$name" ]; then PATCHED_MODULES="$PATCHED_MODULES $name"; else CREATED_MODULES="$CREATED_MODULES $name"; fi
+    replace_file "$WORK_DIR/$name" "$CLONE_MOD_DIR/$name" || fail "could not write $CLONE_MOD_DIR/$name"
+  done
+}
+
 # --- The agent note ----------------------------------------------------------------------------
 
 # with_script_dir: copy stdin to stdout with every @@SCRIPT_DIR@@ replaced by the script's own directory.
@@ -537,7 +582,7 @@ with_script_dir() {
 
 # write_note: append the marked block to the agent's notes once; never rewrite the file.
 write_note() {
-  if [ -f "$NOTES_FILE" ] && grep -qF '<!-- plantuml-preview start -->' "$NOTES_FILE"; then
+  if [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; then
     return 0
   fi
   {
@@ -548,12 +593,13 @@ write_note() {
 
 - `mods/my-files` (the shared clone of the stock `files` mod) carries the plugin's hook: an import
   of `./plantuml-preview.js` right after the stock `herdr` import in `main.js`, and three
-  `// plantuml-preview: start` … `// plantuml-preview: end` regions — right after the file read in
-  `show` (resets the preview state on open), after the header's file-name element (the Preview /
-  Source toggle row and the preview branch of the content area — the header's own builder chain is
-  closed by that line, so the toggle is a row of the panel directly under the header), and inside
-  the content branch of `render` (a guard on the stock condition: the editor renders only while
-  Source is shown, so the stock lines are untouched). Two sibling modules sit next to `main.js`:
+  `// plantuml-preview: start` … `// plantuml-preview: end` regions — the first statement of `show`
+  (resets the preview state on every call: another file, the tree, a context switch), right after
+  the header's file-name element (the Preview / Source toggle row — the header's own builder chain
+  is closed by that line, so the toggle is a row of the panel directly under the header), and inside
+  the content branch of `render` (the preview branch: while a preview is shown the content area is
+  the preview alone; in Source the stock editor branch runs as it is, so the stock lines are
+  untouched). Two sibling modules sit next to `main.js`:
   `plantuml-preview.js` (the glue: app API, file access, the engine call, image rendering) and
   `plantuml-preview-logic.js` (the pure decisions, tested with node).
 - A `.puml`, `.plantuml`, `.pu`, `.iuml` or `.wsd` file (any letter case) shows a Preview / Source
@@ -620,14 +666,9 @@ remove_note() {
 
 # --- How install ends --------------------------------------------------------------------------
 
-# verify_with_herdr: the clones are in place; Herdr's own check of the mod clone.
-verify_with_herdr() {
-  check_mod
-}
-
-# finish_run: the mode is done and verified. Print Herdr's status; from here on a failure must not
-# undo the work (the changes are forgotten), then the engine download is attempted (it only warns)
-# and the agent note is written.
+# finish_run: the mode is done and verified (Herdr's own check of the clone ran, check_mod). Print
+# Herdr's status; from here on a failure must not undo the work (the changes are forgotten), then
+# the engine download is attempted (it only warns) and the agent note is written.
 finish_run() {
   show_status
   forget_changes
@@ -673,8 +714,8 @@ detect_engine_platform() {
 }
 
 # engine_up_to_date: the engine folder already holds a runnable engine reporting the pinned version
-# — the download can be skipped. Refresh (a later version) reuses this same check: it downloads
-# again only when the pinned version differs from the unpacked one.
+# — the download can be skipped. Refresh reuses this same check: it downloads again only when the
+# pinned version differs from the unpacked one.
 engine_up_to_date() {
   [ -x "$ENGINE_DIR/$ENGINE_EXEC" ] || return 1
   "$ENGINE_DIR/$ENGINE_EXEC" -version 2>/dev/null | grep -qF "PlantUML version $PLANTUML_VERSION"
@@ -769,45 +810,37 @@ install_engine() {
 # --- install -----------------------------------------------------------------------------------
 
 install_preview() {
-  local mod_state=missing layout_state=missing need_mod=0 need_layout=0 need_glue=0 need_logic=0 need_note=0
+  local mod_state=missing layout_state=missing need_mod=0 need_layout=0 need_note=0
+  local missing_modules="" name # the sibling modules the clone lacks — their names, space separated
 
   if [ -d "$CLONE_MOD_DIR" ]; then
     [ -f "$CLONE_MOD_JS" ] || fail "$CLONE_MOD_JS is missing: mods/my-files is not a working clone. Remove the folder and re-run, or rebuild it from the stock mod"
-    local starts ends imports
-    starts=$(count_lines_with "$BLOCK_START" "$CLONE_MOD_JS")
-    ends=$(count_lines_with "$BLOCK_END" "$CLONE_MOD_JS")
-    imports=$(count_whole_lines "$MOD_INSERT_IMPORT" "$CLONE_MOD_JS")
-    if [ "$starts" -eq 3 ] && [ "$ends" -eq 3 ] && [ "$imports" -eq 1 ]; then mod_state=patched
-    elif [ "$starts" -eq 0 ] && [ "$ends" -eq 0 ] && [ "$imports" -eq 0 ]; then mod_state=unpatched
+    block_state "$CLONE_MOD_JS"
+    if [ "$BLOCK_STARTS" -eq 3 ] && [ "$BLOCK_ENDS" -eq 3 ] && [ "$BLOCK_IMPORTS" -eq 1 ]; then mod_state=patched
+    elif [ "$BLOCK_STARTS" -eq 0 ] && [ "$BLOCK_ENDS" -eq 0 ] && [ "$BLOCK_IMPORTS" -eq 0 ]; then mod_state=unpatched
     else
-      fail "the marked block in $CLONE_MOD_JS is damaged ($starts start and $ends end lines, and the hook's import line $imports times, expected 3 of each and one import): remove the block by hand or rebuild the clone, then re-run"
+      fail "the marked block in $CLONE_MOD_JS is damaged ($BLOCK_STARTS start and $BLOCK_ENDS end lines, and the hook's import line $BLOCK_IMPORTS times, expected 3 of each and one import): remove the block by hand or rebuild the clone, then re-run"
     fi
   fi
   if [ -f "$CLONE_LAYOUT" ]; then
     if [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$CLONE_LAYOUT")" -gt 0 ]; then layout_state=patched; else layout_state=unpatched; fi
   fi
-  [ -f "$CLONE_GLUE" ] || need_glue=1
-  [ -f "$CLONE_LOGIC" ] || need_logic=1
-  if ! { [ -f "$NOTES_FILE" ] && grep -qF '<!-- plantuml-preview start -->' "$NOTES_FILE"; }; then need_note=1; fi
+  for name in "$GLUE_NAME" "$LOGIC_NAME"; do [ -f "$CLONE_MOD_DIR/$name" ] || missing_modules="$missing_modules $name"; done
+  if ! { [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; }; then need_note=1; fi
   [ "$mod_state" = patched ] || need_mod=1
   [ "$layout_state" = patched ] || need_layout=1
 
-  if [ "$need_mod" = 0 ] && [ "$need_layout" = 0 ] && [ "$need_glue" = 0 ] && [ "$need_logic" = 0 ] && [ "$need_note" = 0 ]; then
+  if [ "$need_mod" = 0 ] && [ "$need_layout" = 0 ] && [ -z "$missing_modules" ] && [ "$need_note" = 0 ]; then
     # Everything is in place: change nothing, switch nothing.
     echo "already installed: the marked block, the sibling modules, layouts/$CLONE_LAYOUT_NAME.json and the note are in place, nothing to do"
   else
     pre_flight
     # The plugin must be complete before anything is written into the Herdr home.
-    if [ "$need_glue" = 1 ] && [ ! -f "$PLUGIN_MODULE_DIR/$GLUE_NAME" ]; then
-      fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$GLUE_NAME is missing (the glue module this install writes into the clone)"
-    fi
-    if [ "$need_logic" = 1 ] && [ ! -f "$PLUGIN_MODULE_DIR/$LOGIC_NAME" ]; then
-      fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$LOGIC_NAME is missing (the logic module this install writes into the clone)"
-    fi
+    require_plugin_modules install
     # Validate the anchors on the stock sources before creating anything.
     if [ "$need_mod" = 1 ]; then
       require_stock_anchor "$ANCHOR_IMPORT" "$STOCK_MOD_JS"
-      require_stock_anchor "$ANCHOR_SHOWN" "$STOCK_MOD_JS"
+      require_stock_anchor "$ANCHOR_SHOW" "$STOCK_MOD_JS"
       require_stock_anchor "$ANCHOR_HEADER" "$STOCK_MOD_JS"
       require_stock_anchor "$ANCHOR_CONTENT" "$STOCK_MOD_JS"
     fi
@@ -830,7 +863,7 @@ install_preview() {
     # source alone: a clone made by an older Herdr may lack them.
     if [ "$need_mod" = 1 ]; then
       require_clone_anchor "$ANCHOR_IMPORT" "$CLONE_MOD_JS"
-      require_clone_anchor "$ANCHOR_SHOWN" "$CLONE_MOD_JS"
+      require_clone_anchor "$ANCHOR_SHOW" "$CLONE_MOD_JS"
       require_clone_anchor "$ANCHOR_HEADER" "$CLONE_MOD_JS"
       require_clone_anchor "$ANCHOR_CONTENT" "$CLONE_MOD_JS"
       patch_mod "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js" || fail "could not compute the patched mod"
@@ -847,26 +880,16 @@ install_preview() {
       verify_patched_layout "$WORK_DIR/my-layout.json"
       [ "$CREATED_LAYOUT" = 1 ] || cp "$CLONE_LAYOUT" "$WORK_DIR/my-layout.json.bak" || fail "could not back up $CLONE_LAYOUT"
     fi
-    if [ "$need_glue" = 1 ]; then
-      cp "$PLUGIN_MODULE_DIR/$GLUE_NAME" "$WORK_DIR/$GLUE_NAME" || fail "could not stage $GLUE_NAME"
-    fi
-    if [ "$need_logic" = 1 ]; then
-      cp "$PLUGIN_MODULE_DIR/$LOGIC_NAME" "$WORK_DIR/$LOGIC_NAME" || fail "could not stage $LOGIC_NAME"
-    fi
+    # shellcheck disable=SC2086  # the list is split into module names by design (they carry no spaces)
+    stage_modules $missing_modules
 
-    # Write. The mod first (the block and the modules belong together), then the layout.
+    # Write. The mod first (the block and the modules belong together), then the modules, then the layout.
     if [ "$need_mod" = 1 ]; then
       PATCHED_MOD=1
       replace_file "$WORK_DIR/mod-main.js" "$CLONE_MOD_JS" || fail "could not write $CLONE_MOD_JS"
     fi
-    if [ "$need_glue" = 1 ]; then
-      if [ -f "$CLONE_GLUE" ]; then PATCHED_GLUE=1; else CREATED_GLUE=1; fi
-      replace_file "$WORK_DIR/$GLUE_NAME" "$CLONE_GLUE" || fail "could not write $CLONE_GLUE"
-    fi
-    if [ "$need_logic" = 1 ]; then
-      if [ -f "$CLONE_LOGIC" ]; then PATCHED_LOGIC=1; else CREATED_LOGIC=1; fi
-      replace_file "$WORK_DIR/$LOGIC_NAME" "$CLONE_LOGIC" || fail "could not write $CLONE_LOGIC"
-    fi
+    # shellcheck disable=SC2086  # as above
+    write_modules $missing_modules
     if [ "$need_layout" = 1 ]; then
       PATCHED_LAYOUT=1
       replace_file "$WORK_DIR/my-layout.json" "$CLONE_LAYOUT" || fail "could not write $CLONE_LAYOUT"
@@ -874,7 +897,7 @@ install_preview() {
     echo "installed: the PlantUML preview is switched on in mods/$CLONE_MOD_NAME and layouts/$CLONE_LAYOUT_NAME.json (.puml files open as source until Preview is clicked)"
   fi
 
-  verify_with_herdr
+  check_mod
   # This run did some work: the user must end on the clone, even when only the mod was repaired.
   if [ "$need_mod" = 1 ] || [ "$need_layout" = 1 ]; then ensure_layout_shown; fi
   finish_run
@@ -892,21 +915,18 @@ install_preview() {
 uninstall_preview() {
   local did_work=0 done="" drag_present=0
   local clone_exists=0 remove_block=0
-  local need_glue=0 need_logic=0 need_note=0 revert_layout=0 remove_clone=0 remove_engine=0
+  local doomed_modules="" need_note=0 revert_layout=0 remove_clone=0 remove_engine=0
+  local name # the sibling modules this run removes: their names, space separated
 
   [ -d "$CLONE_MOD_DIR" ] && [ -f "$CLONE_MOD_JS" ] && clone_exists=1
 
   if [ "$clone_exists" = 1 ]; then
-    local starts ends imports
-    starts=$(count_lines_with "$BLOCK_START" "$CLONE_MOD_JS")
-    ends=$(count_lines_with "$BLOCK_END" "$CLONE_MOD_JS")
-    imports=$(count_whole_lines "$MOD_INSERT_IMPORT" "$CLONE_MOD_JS")
-    if [ "$starts" -gt 0 ] || [ "$ends" -gt 0 ] || [ "$imports" -gt 0 ]; then
-      [ "$starts" -eq "$ends" ] || fail "the marked block in $CLONE_MOD_JS is damaged ($starts start and $ends end lines): remove it by hand, then re-run uninstall"
+    block_state "$CLONE_MOD_JS"
+    if [ "$BLOCK_STARTS" -gt 0 ] || [ "$BLOCK_ENDS" -gt 0 ] || [ "$BLOCK_IMPORTS" -gt 0 ]; then
+      [ "$BLOCK_STARTS" -eq "$BLOCK_ENDS" ] || fail "the marked block in $CLONE_MOD_JS is damaged ($BLOCK_STARTS start and $BLOCK_ENDS end lines): remove it by hand, then re-run uninstall"
       remove_block=1
     fi
-    [ -f "$CLONE_GLUE" ] && need_glue=1
-    [ -f "$CLONE_LOGIC" ] && need_logic=1
+    for name in "$GLUE_NAME" "$LOGIC_NAME"; do [ -f "$CLONE_MOD_DIR/$name" ] && doomed_modules="$doomed_modules $name"; done
   fi
   if [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; then need_note=1; fi
   if [ -f "$CLONE_LAYOUT" ] && [ "$(count_lines_with "$LAYOUT_REPLACEMENT" "$CLONE_LAYOUT")" -gt 0 ]; then revert_layout=1; fi
@@ -916,14 +936,14 @@ uninstall_preview() {
   # With traces: another plugin's patch in the same clone (files-drag's drag source) keeps the clone
   # and the layout in place; otherwise the clone is this plugin's to remove — the layout goes back
   # to the stock mod. The engine folder goes in every case where it exists.
-  if [ "$clone_exists" = 1 ] && [ "$(count_lines_with '.drag_paths(' "$CLONE_MOD_JS")" -gt 0 ]; then
+  if [ "$clone_exists" = 1 ] && [ "$(count_lines_with "$DRAG_MARKER" "$CLONE_MOD_JS")" -gt 0 ]; then
     drag_present=1
   fi
-  [ "$remove_block$need_glue$need_logic$need_note$remove_engine" = "00000" ] || did_work=1
+  [ "$remove_block$need_note$remove_engine" = "000" ] && [ -z "$doomed_modules" ] || did_work=1
   if [ "$did_work" = 1 ]; then
     if [ "$clone_exists" = 1 ] && [ "$drag_present" = 0 ]; then
       remove_clone=1
-      need_glue=0 need_logic=0 # the modules are inside the clone and go with it
+      doomed_modules="" # the modules are inside the clone and go with it
     else
       revert_layout=0
       remove_clone=0
@@ -948,12 +968,9 @@ uninstall_preview() {
       verify_stripped_mod "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js"
       cp "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js.bak" || fail "could not back up $CLONE_MOD_JS"
     fi
-    if [ "$need_glue" = 1 ]; then
-      cp "$CLONE_GLUE" "$WORK_DIR/$GLUE_NAME.removed" || fail "could not copy $CLONE_GLUE aside"
-    fi
-    if [ "$need_logic" = 1 ]; then
-      cp "$CLONE_LOGIC" "$WORK_DIR/$LOGIC_NAME.removed" || fail "could not copy $CLONE_LOGIC aside"
-    fi
+    for name in $doomed_modules; do
+      cp "$CLONE_MOD_DIR/$name" "$WORK_DIR/$name.removed" || fail "could not copy $CLONE_MOD_DIR/$name aside"
+    done
     if [ "$need_note" = 1 ]; then
       if [ "$(count_lines_with "$NOTE_START" "$NOTES_FILE")" -eq 1 ] && [ "$(count_lines_with "$NOTE_END" "$NOTES_FILE")" -eq 1 ] \
          && remove_note "$NOTES_FILE" "$WORK_DIR/AGENTS.local.md"; then
@@ -987,16 +1004,11 @@ uninstall_preview() {
       mv "$ENGINE_DIR" "$ENGINE_ASIDE" || { ENGINE_ASIDE=""; fail "could not remove $ENGINE_DIR"; }
       done="$done the engine folder is deleted,"
     fi
-    if [ "$need_glue" = 1 ]; then
-      REMOVED_GLUE=1
-      rm "$CLONE_GLUE" || { REMOVED_GLUE=0; fail "could not remove $CLONE_GLUE"; }
-      done="$done $GLUE_NAME is removed,"
-    fi
-    if [ "$need_logic" = 1 ]; then
-      REMOVED_LOGIC=1
-      rm "$CLONE_LOGIC" || { REMOVED_LOGIC=0; fail "could not remove $CLONE_LOGIC"; }
-      done="$done $LOGIC_NAME is removed,"
-    fi
+    for name in $doomed_modules; do
+      rm "$CLONE_MOD_DIR/$name" || fail "could not remove $CLONE_MOD_DIR/$name"
+      REMOVED_MODULES="$REMOVED_MODULES $name" # after the rm: a module that would not go is still there, and needs no restoring
+      done="$done $name is removed,"
+    done
     if [ "$need_note" = 1 ]; then
       NOTE_CHANGED=1
       replace_file "$WORK_DIR/AGENTS.local.md" "$NOTES_FILE" || fail "could not write $NOTES_FILE"
@@ -1020,18 +1032,11 @@ uninstall_preview() {
 refresh_preview() {
   [ -d "$CLONE_MOD_DIR" ] || fail "nothing to refresh, run install first: $CLONE_MOD_DIR does not exist"
   [ -f "$CLONE_MOD_JS" ] || fail "$CLONE_MOD_JS is missing: mods/my-files is not a working clone. Remove the folder and re-run, or rebuild it from the stock mod"
-  if [ ! -f "$PLUGIN_MODULE_DIR/$GLUE_NAME" ]; then
-    fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$GLUE_NAME is missing (the glue module this refresh writes into the clone)"
-  fi
-  if [ ! -f "$PLUGIN_MODULE_DIR/$LOGIC_NAME" ]; then
-    fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$LOGIC_NAME is missing (the logic module this refresh writes into the clone)"
-  fi
+  require_plugin_modules refresh
   pre_flight
 
-  local starts ends
-  starts=$(count_lines_with "$BLOCK_START" "$CLONE_MOD_JS")
-  ends=$(count_lines_with "$BLOCK_END" "$CLONE_MOD_JS")
-  [ "$starts" -eq "$ends" ] || fail "the marked block in $CLONE_MOD_JS is damaged ($starts start and $ends end lines): remove it by hand, then re-run refresh"
+  block_state "$CLONE_MOD_JS"
+  [ "$BLOCK_STARTS" -eq "$BLOCK_ENDS" ] || fail "the marked block in $CLONE_MOD_JS is damaged ($BLOCK_STARTS start and $BLOCK_ENDS end lines): remove it by hand, then re-run refresh"
 
   # This plugin's traces out, everything else (files-drag's patch included) kept byte for byte.
   strip_mod "$CLONE_MOD_JS" "$WORK_DIR/refresh-base.js" || fail "could not compute the stripped clone"
@@ -1043,19 +1048,17 @@ refresh_preview() {
   # under mods-old/), while a clone that also carries files-drag's patch is refused — rebuilding it
   # would drop that block. An anchor that is not unique is a hand edit: refused.
   local stale=0 recreated=0 anchor n
-  for anchor in "$ANCHOR_IMPORT" "$ANCHOR_SHOWN" "$ANCHOR_HEADER" "$ANCHOR_CONTENT"; do
+  for anchor in "$ANCHOR_IMPORT" "$ANCHOR_SHOW" "$ANCHOR_HEADER" "$ANCHOR_CONTENT"; do
     n=$(count_whole_lines "$anchor" "$WORK_DIR/refresh-base.js")
-    if [ "$n" -eq 0 ]; then stale=1
-    elif [ "$n" -ne 1 ]; then
-      fail "anchor found $n times in $WORK_DIR/refresh-base.js ($anchor): refusing to patch, the edit would not be unique. Nothing was written"
-    fi
+    refuse_ambiguous_anchor "$n" "$WORK_DIR/refresh-base.js" "$anchor" "Nothing was written"
+    if [ "$n" -eq 0 ]; then stale=1; fi
   done
   if [ "$stale" = 1 ]; then
-    if [ "$(count_lines_with '.drag_paths(' "$WORK_DIR/refresh-base.js")" -gt 0 ]; then
+    if [ "$(count_lines_with "$DRAG_MARKER" "$WORK_DIR/refresh-base.js")" -gt 0 ]; then
       fail "the clone is stale — Herdr was updated after mods/$CLONE_MOD_NAME was made — and it carries files-drag's patch, which rebuilding the clone from stock would drop. Rebuild the clone with files-drag's refresh first, then re-run this refresh: bash \"$SCRIPT_DIR/install.sh\" refresh. Nothing was written"
     fi
     require_stock_anchor "$ANCHOR_IMPORT" "$STOCK_MOD_JS"
-    require_stock_anchor "$ANCHOR_SHOWN" "$STOCK_MOD_JS"
+    require_stock_anchor "$ANCHOR_SHOW" "$STOCK_MOD_JS"
     require_stock_anchor "$ANCHOR_HEADER" "$STOCK_MOD_JS"
     require_stock_anchor "$ANCHOR_CONTENT" "$STOCK_MOD_JS"
     local stamp stash
@@ -1072,7 +1075,7 @@ refresh_preview() {
     herdr_clone mod files "$CLONE_MOD_NAME"
     [ -f "$CLONE_MOD_JS" ] || fail "Herdr did not create $CLONE_MOD_JS"
     strip_mod "$CLONE_MOD_JS" "$WORK_DIR/refresh-base.js" || fail "could not compute the stripped clone"
-    for anchor in "$ANCHOR_IMPORT" "$ANCHOR_SHOWN" "$ANCHOR_HEADER" "$ANCHOR_CONTENT"; do
+    for anchor in "$ANCHOR_IMPORT" "$ANCHOR_SHOW" "$ANCHOR_HEADER" "$ANCHOR_CONTENT"; do
       require_clone_anchor "$anchor" "$WORK_DIR/refresh-base.js"
     done
   fi
@@ -1080,23 +1083,15 @@ refresh_preview() {
   patch_mod "$WORK_DIR/refresh-base.js" "$WORK_DIR/mod-main.js" || fail "could not compute the patched mod"
   verify_patched_mod "$WORK_DIR/mod-main.js"
   cp "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js.bak" || fail "could not back up $CLONE_MOD_JS"
-
-  cp "$PLUGIN_MODULE_DIR/$GLUE_NAME" "$WORK_DIR/$GLUE_NAME" || fail "could not stage $GLUE_NAME"
-  cp "$PLUGIN_MODULE_DIR/$LOGIC_NAME" "$WORK_DIR/$LOGIC_NAME" || fail "could not stage $LOGIC_NAME"
+  stage_modules "$GLUE_NAME" "$LOGIC_NAME"
 
   # Write. The mod first (the block and the modules belong together), then the modules.
   PATCHED_MOD=1
   replace_file "$WORK_DIR/mod-main.js" "$CLONE_MOD_JS" || fail "could not write $CLONE_MOD_JS"
-  if [ -f "$CLONE_GLUE" ]; then PATCHED_GLUE=1; else CREATED_GLUE=1; fi
-  replace_file "$WORK_DIR/$GLUE_NAME" "$CLONE_GLUE" || fail "could not write $CLONE_GLUE"
-  if [ -f "$CLONE_LOGIC" ]; then PATCHED_LOGIC=1; else CREATED_LOGIC=1; fi
-  replace_file "$WORK_DIR/$LOGIC_NAME" "$CLONE_LOGIC" || fail "could not write $CLONE_LOGIC"
+  write_modules "$GLUE_NAME" "$LOGIC_NAME"
 
-  verify_with_herdr
-  show_status
-  forget_changes
-  install_engine
-  write_note
+  check_mod
+  finish_run
   if [ "$recreated" = 1 ]; then
     echo "refreshed: mods/$CLONE_MOD_NAME was re-created from the current stock Files mod and patched"
   else

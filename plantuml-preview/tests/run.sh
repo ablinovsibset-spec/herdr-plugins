@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Test runner for install.sh. Pure bash, no dependencies; works on macOS /bin/bash 3.2.
+# Test runner for install.sh. Pure bash; works on macOS /bin/bash 3.2. Beyond bash the suite needs
+# only three system tools, the stock `shasum`, `unzip` and `zip` (the last builds the engine fixture).
 # Usage: bash tests/run.sh [name-filter]   (from the plugin's folder; any other cwd works too)
 # Prints one line per test; exits non-zero if any test fails (the temp dir of a failed test is kept).
 set -u
