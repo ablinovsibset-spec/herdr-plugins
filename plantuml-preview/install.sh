@@ -260,16 +260,17 @@ export ANCHOR_CONTENT='      .when(Boolean(this.file), el => el.child(this.code'
 export ANCHOR_IMPORT='import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";'
 export MOD_INSERT_IMPORT='import { previewBody, previewForget, previewIsPlantUml, previewShown, previewToggleRow } from "./plantuml-preview.js";'
 
-# The hook's three regions — the lines that go between the marker pairs (the block is a thin hook:
+# The hook's four lines — the content that goes between the marker pairs (the block is a thin hook:
 # every decision it makes is a call into the glue module). Their exact syntax is pinned to the stock
-# 0.1.21 render: region 1 runs in `show`'s spawned task after the read (statement position); region 2
-# continues the outer v_flex chain right after the header row (the header's own chain is closed by
-# the anchor line, so the toggle renders as a right-aligned row directly under it); region 3 rewrites
-# the content ternary's branches (`this.code ? previewShown ? previewBody : this.code ? <stock
-# editor> : <stock else>`) so Source stays literally stock and the preview is a child of the panel.
+# 0.1.21 render: region 1 runs in `show`'s spawned task after the read (statement position); the
+# header region continues the outer v_flex chain right after the header row — the header's own chain
+# is closed by the anchor line, so the toggle renders as a right-aligned row directly under it, and
+# the preview body is the panel's own flex_1 branch when a preview is shown (the stock content branch
+# below stays for Source only: region 3 just extends its condition).
 export HOOK_SHOWN='        previewForget(this);'
 export HOOK_HEADER='        .when(previewIsPlantUml(this), el => el.child(previewToggleRow(this, t, bare)))'
-export HOOK_CONTENT='        ? previewShown(this) ? previewBody(this, t) : this.code'
+export HOOK_PREVIEW='        .when(previewShown(this), el => el.child(previewBody(this, t)))'
+export HOOK_CONTENT='        && !previewShown(this)'
 
 # The plugin's marked block: every region is delimited by these two exact lines (the contract
 # files-drag looks for), inserted right after its anchor with the anchor's indentation.
@@ -429,12 +430,13 @@ require_clone_anchor() {
 }
 
 # patch_mod SRC DST: DST is SRC with the hook's import line after the stock herdr import and the
-# marked block — each region's hook line between its marker pair — after each of the three anchors.
+# marked block — the header region's two hook lines between its marker pair, one line for each of
+# the other two regions — after each of the three anchors.
 patch_mod() {
   awk '
     $0 == ENVIRON["ANCHOR_IMPORT"] { print; print ENVIRON["MOD_INSERT_IMPORT"]; next }
     $0 == ENVIRON["ANCHOR_SHOWN"] { print; print ENVIRON["BLOCK8_START"]; print ENVIRON["HOOK_SHOWN"]; print ENVIRON["BLOCK8_END"]; next }
-    $0 == ENVIRON["ANCHOR_HEADER"] { print; print ENVIRON["BLOCK8_START"]; print ENVIRON["HOOK_HEADER"]; print ENVIRON["BLOCK8_END"]; next }
+    $0 == ENVIRON["ANCHOR_HEADER"] { print; print ENVIRON["BLOCK8_START"]; print ENVIRON["HOOK_HEADER"]; print ENVIRON["HOOK_PREVIEW"]; print ENVIRON["BLOCK8_END"]; next }
     $0 == ENVIRON["ANCHOR_CONTENT"] { print; print ENVIRON["BLOCK6_START"]; print ENVIRON["HOOK_CONTENT"]; print ENVIRON["BLOCK6_END"]; next }
     { print }' "$1" > "$2"
 }
@@ -481,6 +483,7 @@ verify_patched_mod() {
   [ "$(count_lines_with "$BLOCK_END" "$1")" -eq 3 ] || fail "internal error: the marked block does not end 3 times in the patched mod, nothing was written"
   [ "$(count_whole_lines "$HOOK_SHOWN" "$1")" -eq 1 ] || fail "internal error: the show hook line is not exactly once in the patched mod, nothing was written"
   [ "$(count_whole_lines "$HOOK_HEADER" "$1")" -eq 1 ] || fail "internal error: the header hook line is not exactly once in the patched mod, nothing was written"
+  [ "$(count_whole_lines "$HOOK_PREVIEW" "$1")" -eq 1 ] || fail "internal error: the preview hook line is not exactly once in the patched mod, nothing was written"
   [ "$(count_whole_lines "$HOOK_CONTENT" "$1")" -eq 1 ] || fail "internal error: the content hook line is not exactly once in the patched mod, nothing was written"
   [ "$(count_whole_lines "$ANCHOR_SHOWN" "$1")" -eq 1 ] || fail "internal error: the show anchor is not unique in the patched mod, nothing was written"
   [ "$(count_whole_lines "$ANCHOR_HEADER" "$1")" -eq 1 ] || fail "internal error: the header anchor is not unique in the patched mod, nothing was written"
