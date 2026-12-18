@@ -22,6 +22,14 @@ clone_without_anchor() {
   esac
 }
 
+# assert_one_refusal: the run refused with exactly one `install.sh: error:` line — a refusal is one
+# message, never a second one printed by the way out.
+assert_one_refusal() {
+  local n
+  n=$(grep -c '^install.sh: error: ' "$ERR") || true
+  [ "$n" -eq 1 ] || fail "expected exactly one error line, got $n: $(cat "$ERR")"
+}
+
 # assert_stale_clone_refused: the run fails before anything is written, naming the refresh command.
 assert_stale_clone_refused() {
   local before
@@ -32,6 +40,7 @@ assert_stale_clone_refused() {
   assert_out "clone is stale"
   assert_out "bash \"$PLUGIN_DIR/install.sh\" refresh"
   assert_out "Nothing was patched"
+  assert_one_refusal
   [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
 }
 
@@ -100,6 +109,7 @@ test_install_refuses_a_clone_whose_anchor_is_not_unique() {
   assert_nonzero
   assert_out "anchor found 2 times"
   assert_out "Nothing was patched"
+  assert_one_refusal
   [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
 }
 
@@ -126,6 +136,7 @@ test_install_refuses_when_a_stock_mod_anchor_is_missing() {
   assert_out "$file"
   assert_out "anchor not found"
   assert_out "needs a new anchor"
+  assert_one_refusal
   [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
   assert_missing "$(clone_dir)"
   assert_missing "$(layout_file)"
@@ -144,6 +155,7 @@ test_install_refuses_when_the_stock_herdr_import_anchor_is_missing() {
   assert_nonzero
   assert_out "anchor not found in"
   assert_out "needs a new anchor"
+  assert_one_refusal
   [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
   assert_missing "$(clone_dir)"
 }
@@ -158,8 +170,28 @@ test_install_refuses_when_a_stock_mod_anchor_is_not_unique() {
   run_install install
   assert_nonzero
   assert_out "anchor found 2 times"
+  assert_out "Nothing was patched"
+  assert_one_refusal
   [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
   assert_missing "$(clone_dir)"
+}
+
+test_refresh_refuses_a_clone_whose_anchor_is_not_unique() {
+  # A hand edit put an anchor line into the clone a second time: the refresh would not know where
+  # to patch — refused with one message, before anything is written.
+  new_home
+  run_install install
+  assert_status 0
+  printf '%s\n' "$ANCHOR_HEADER" >> "$(clone_dir)/main.js"
+  local before
+  before=$(snapshot)
+  run_install refresh
+  assert_nonzero
+  assert_out "anchor found 2 times"
+  assert_out "would not be unique"
+  assert_out "Nothing was written"
+  assert_one_refusal
+  [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
 }
 
 test_install_refuses_when_the_stock_layout_anchor_is_missing() {
@@ -172,6 +204,7 @@ test_install_refuses_when_the_stock_layout_anchor_is_missing() {
   assert_nonzero
   assert_out "$HERDR_APP_HOME/layouts/main.json"
   assert_out "anchor not found"
+  assert_one_refusal
   [ "$(snapshot)" = "$before" ] || fail "expected no file to change"
   assert_missing "$(clone_dir)"
   assert_missing "$(layout_file)"

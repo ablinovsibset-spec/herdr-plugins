@@ -280,6 +280,12 @@ export ANCHOR_CONTENT='      .when(Boolean(this.file), el => el.child(this.code'
 export ANCHOR_IMPORT='import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";'
 export MOD_INSERT_IMPORT='import { previewBody, previewForget, previewIsPlantUml, previewShown, previewToggleRow } from "./plantuml-preview.js";'
 
+# How files-drag's patch shows in the clone: the line its installer inserts. This installer never
+# runs another one, but it reads the clone to tell its neighbor's patch from its own — while the
+# clone carries files-drag's line, uninstall and a stale refresh leave the clone alone. The other
+# direction of this contract is files-drag's NEIGHBOR_PREVIEW_MARKER, our BLOCK_START.
+DRAG_MARKER='.drag_paths('
+
 # The hook's three lines — the content that goes between the marker pairs (the block is a thin hook:
 # every decision it makes is a call into the glue module). Their exact syntax is pinned to the stock
 # 0.1.21 mod. The show hook is the first statement of the method body, so it runs on every call —
@@ -416,44 +422,55 @@ count_whole_lines() {
   printf '%s\n' "${n:-0}"
 }
 
-# require_stock_anchor TEXT FILE: TEXT must be on exactly one line of the stock FILE, or the script
-# refuses before creating anything.
-require_stock_anchor() {
+# refuse_ambiguous_anchor N FILE TEXT NOTHING: an anchor counted N times on more than one line of
+# FILE is refused — the edit would not be unique, "Nothing was <NOTHING>". (Called where the count
+# is already in hand, never inside a command substitution: a fail there cannot exit this script.)
+refuse_ambiguous_anchor() {
+  [ "$1" -le 1 ] || fail "anchor found $1 times in $2 ($3): refusing to patch, the edit would not be unique. $4"
+}
+
+# require_anchor COUNT_FN FILE TEXT MISSING: the anchor TEXT must be on exactly one line of FILE,
+# counted by COUNT_FN — count_whole_lines for a mod (the anchors are whole-line anchors),
+# count_lines_with for the stock layout, which is pretty-printed and matched as a substring. None →
+# MISSING, the caller's message: what a missing anchor means for that file and the way out; more
+# than one → refused. Always before anything is written.
+require_anchor() {
   local n
+  n=$("$1" "$3" "$2")
+  refuse_ambiguous_anchor "$n" "$2" "$3" "Nothing was patched"
+  [ "$n" -eq 1 ] || fail "$4"
+}
+
+# stock_anchor_missing FILE TEXT / clone_anchor_missing FILE TEXT: the messages of a missing anchor.
+# In a stock file it means Herdr changed under this script; in a clone that the clone is stale —
+# made by an older Herdr — and refresh rebuilds it.
+stock_anchor_missing() {
+  printf "anchor not found in %s (%s): Herdr's stock file changed, this script needs a new anchor. Nothing was patched" "$1" "$2"
+}
+clone_anchor_missing() {
+  printf 'anchor not found in %s (%s): the clone is stale — Herdr was updated after mods/%s was made. To rebuild the clone from the current stock Files mod and re-apply this patch: bash "%s" refresh. Nothing was patched' "$1" "$2" "$CLONE_MOD_NAME" "$SCRIPT_DIR/install.sh"
+}
+
+# require_stock_anchor TEXT FILE: TEXT on exactly one whole line of the stock FILE (a mod), or the
+# script refuses before creating anything.
+require_stock_anchor() {
   [ -f "$2" ] || fail "$2 not found: it is the stock file this script patches a clone of"
-  n=$(count_whole_lines "$1" "$2")
-  if [ "$n" -eq 0 ]; then
-    fail "anchor not found in $2 ($1): Herdr's stock file changed, this script needs a new anchor. Nothing was patched"
-  elif [ "$n" -ne 1 ]; then
-    fail "anchor found $n times in $2 ($1): refusing to patch, the edit would not be unique. Nothing was patched"
-  fi
+  require_anchor count_whole_lines "$2" "$1" "$(stock_anchor_missing "$2" "$1")"
 }
 
 # require_stock_layout_anchor TEXT FILE: the layout anchor is matched as a substring (the stock
 # layout is pretty-printed; the anchor line is indented), on exactly one line.
 require_stock_layout_anchor() {
-  local n
   [ -f "$2" ] || fail "$2 not found: it is the stock file this script patches a clone of"
-  n=$(count_lines_with "$1" "$2")
-  if [ "$n" -eq 0 ]; then
-    fail "anchor not found in $2 ($1): Herdr's stock file changed, this script needs a new anchor. Nothing was patched"
-  elif [ "$n" -ne 1 ]; then
-    fail "anchor found $n times in $2 ($1): refusing to patch, the edit would not be unique. Nothing was patched"
-  fi
+  require_anchor count_lines_with "$2" "$1" "$(stock_anchor_missing "$2" "$1")"
 }
 
-# require_clone_anchor TEXT FILE NAME: the anchor must be on exactly one line of the CLONE FILE.
-# A clone without the anchors it was cloned from is stale (Herdr was updated since it was made):
-# the message names the command that rebuilds it, and nothing is written.
+# require_clone_anchor TEXT FILE: TEXT on exactly one line of the CLONE FILE. A clone without the
+# anchors it was cloned from is stale (Herdr was updated since it was made): the message names the
+# command that rebuilds it, and nothing is written.
 require_clone_anchor() {
-  local n
   [ -f "$2" ] || fail "$2 not found: it is the clone this script patches"
-  n=$(count_whole_lines "$1" "$2")
-  if [ "$n" -eq 0 ]; then
-    fail "anchor not found in $2 ($1): the clone is stale — Herdr was updated after mods/$CLONE_MOD_NAME was made. To rebuild the clone from the current stock Files mod and re-apply this patch: bash \"$SCRIPT_DIR/install.sh\" refresh. Nothing was patched"
-  elif [ "$n" -ne 1 ]; then
-    fail "anchor found $n times in $2 ($1): refusing to patch, the edit would not be unique. Nothing was patched"
-  fi
+  require_anchor count_whole_lines "$2" "$1" "$(clone_anchor_missing "$2" "$1")"
 }
 
 # patch_mod SRC DST: DST is SRC with the hook's import line after the stock herdr import and the
@@ -521,7 +538,7 @@ verify_stripped_mod() {
   [ "$(count_whole_lines "$BLOCK_START" "$2")" -eq 0 ] || fail "internal error: the marked block is still in the stripped mod, nothing was written"
   [ "$(count_whole_lines "$BLOCK_END" "$2")" -eq 0 ] || fail "internal error: the marked block is still in the stripped mod, nothing was written"
   [ "$(count_whole_lines "$MOD_INSERT_IMPORT" "$2")" -eq 0 ] || fail "internal error: the hook's import line is still in the stripped mod, nothing was written"
-  [ "$(count_lines_with '.drag_paths(' "$1")" -eq "$(count_lines_with '.drag_paths(' "$2")" ] || fail "internal error: the stripped mod lost a line of another plugin's patch, nothing was written"
+  [ "$(count_lines_with "$DRAG_MARKER" "$1")" -eq "$(count_lines_with "$DRAG_MARKER" "$2")" ] || fail "internal error: the stripped mod lost a line of another plugin's patch, nothing was written"
 }
 
 verify_patched_layout() {
@@ -534,6 +551,26 @@ verify_unpatched_layout() {
   [ "$(count_lines_with "$LAYOUT_ANCHOR" "$1")" -eq 1 ] || fail "internal error: the stock mod reference is not unique in the reverted layout, nothing was written"
 }
 
+# block_state FILE: the plugin's traces in the clone FILE, counted — BLOCK_STARTS, BLOCK_ENDS and
+# BLOCK_IMPORTS (the marker lines and the hook's import line). 3, 3 and 1 when the block is whole,
+# all 0 when the clone carries none of it, anything else a hand edit.
+block_state() {
+  BLOCK_STARTS=$(count_lines_with "$BLOCK_START" "$1")
+  BLOCK_ENDS=$(count_lines_with "$BLOCK_END" "$1")
+  BLOCK_IMPORTS=$(count_whole_lines "$MOD_INSERT_IMPORT" "$1")
+}
+
+# require_plugin_modules MODE: the plugin must be complete — both sibling modules in its folder —
+# before anything is written into the Herdr home (MODE names the run in the message).
+require_plugin_modules() {
+  local name role
+  for name in "$GLUE_NAME" "$LOGIC_NAME"; do
+    [ -f "$PLUGIN_MODULE_DIR/$name" ] && continue
+    [ "$name" = "$GLUE_NAME" ] && role=glue || role=logic
+    fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$name is missing (the $role module this $1 writes into the clone)"
+  done
+}
+
 # --- The agent note ----------------------------------------------------------------------------
 
 # with_script_dir: copy stdin to stdout with every @@SCRIPT_DIR@@ replaced by the script's own directory.
@@ -544,7 +581,7 @@ with_script_dir() {
 
 # write_note: append the marked block to the agent's notes once; never rewrite the file.
 write_note() {
-  if [ -f "$NOTES_FILE" ] && grep -qF '<!-- plantuml-preview start -->' "$NOTES_FILE"; then
+  if [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; then
     return 0
   fi
   {
@@ -628,14 +665,9 @@ remove_note() {
 
 # --- How install ends --------------------------------------------------------------------------
 
-# verify_with_herdr: the clones are in place; Herdr's own check of the mod clone.
-verify_with_herdr() {
-  check_mod
-}
-
-# finish_run: the mode is done and verified. Print Herdr's status; from here on a failure must not
-# undo the work (the changes are forgotten), then the engine download is attempted (it only warns)
-# and the agent note is written.
+# finish_run: the mode is done and verified (Herdr's own check of the clone ran, check_mod). Print
+# Herdr's status; from here on a failure must not undo the work (the changes are forgotten), then
+# the engine download is attempted (it only warns) and the agent note is written.
 finish_run() {
   show_status
   forget_changes
@@ -781,14 +813,11 @@ install_preview() {
 
   if [ -d "$CLONE_MOD_DIR" ]; then
     [ -f "$CLONE_MOD_JS" ] || fail "$CLONE_MOD_JS is missing: mods/my-files is not a working clone. Remove the folder and re-run, or rebuild it from the stock mod"
-    local starts ends imports
-    starts=$(count_lines_with "$BLOCK_START" "$CLONE_MOD_JS")
-    ends=$(count_lines_with "$BLOCK_END" "$CLONE_MOD_JS")
-    imports=$(count_whole_lines "$MOD_INSERT_IMPORT" "$CLONE_MOD_JS")
-    if [ "$starts" -eq 3 ] && [ "$ends" -eq 3 ] && [ "$imports" -eq 1 ]; then mod_state=patched
-    elif [ "$starts" -eq 0 ] && [ "$ends" -eq 0 ] && [ "$imports" -eq 0 ]; then mod_state=unpatched
+    block_state "$CLONE_MOD_JS"
+    if [ "$BLOCK_STARTS" -eq 3 ] && [ "$BLOCK_ENDS" -eq 3 ] && [ "$BLOCK_IMPORTS" -eq 1 ]; then mod_state=patched
+    elif [ "$BLOCK_STARTS" -eq 0 ] && [ "$BLOCK_ENDS" -eq 0 ] && [ "$BLOCK_IMPORTS" -eq 0 ]; then mod_state=unpatched
     else
-      fail "the marked block in $CLONE_MOD_JS is damaged ($starts start and $ends end lines, and the hook's import line $imports times, expected 3 of each and one import): remove the block by hand or rebuild the clone, then re-run"
+      fail "the marked block in $CLONE_MOD_JS is damaged ($BLOCK_STARTS start and $BLOCK_ENDS end lines, and the hook's import line $BLOCK_IMPORTS times, expected 3 of each and one import): remove the block by hand or rebuild the clone, then re-run"
     fi
   fi
   if [ -f "$CLONE_LAYOUT" ]; then
@@ -796,7 +825,7 @@ install_preview() {
   fi
   [ -f "$CLONE_GLUE" ] || need_glue=1
   [ -f "$CLONE_LOGIC" ] || need_logic=1
-  if ! { [ -f "$NOTES_FILE" ] && grep -qF '<!-- plantuml-preview start -->' "$NOTES_FILE"; }; then need_note=1; fi
+  if ! { [ -f "$NOTES_FILE" ] && grep -qF "$NOTE_START" "$NOTES_FILE"; }; then need_note=1; fi
   [ "$mod_state" = patched ] || need_mod=1
   [ "$layout_state" = patched ] || need_layout=1
 
@@ -806,12 +835,7 @@ install_preview() {
   else
     pre_flight
     # The plugin must be complete before anything is written into the Herdr home.
-    if [ "$need_glue" = 1 ] && [ ! -f "$PLUGIN_MODULE_DIR/$GLUE_NAME" ]; then
-      fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$GLUE_NAME is missing (the glue module this install writes into the clone)"
-    fi
-    if [ "$need_logic" = 1 ] && [ ! -f "$PLUGIN_MODULE_DIR/$LOGIC_NAME" ]; then
-      fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$LOGIC_NAME is missing (the logic module this install writes into the clone)"
-    fi
+    require_plugin_modules install
     # Validate the anchors on the stock sources before creating anything.
     if [ "$need_mod" = 1 ]; then
       require_stock_anchor "$ANCHOR_IMPORT" "$STOCK_MOD_JS"
@@ -882,7 +906,7 @@ install_preview() {
     echo "installed: the PlantUML preview is switched on in mods/$CLONE_MOD_NAME and layouts/$CLONE_LAYOUT_NAME.json (.puml files open as source until Preview is clicked)"
   fi
 
-  verify_with_herdr
+  check_mod
   # This run did some work: the user must end on the clone, even when only the mod was repaired.
   if [ "$need_mod" = 1 ] || [ "$need_layout" = 1 ]; then ensure_layout_shown; fi
   finish_run
@@ -905,12 +929,9 @@ uninstall_preview() {
   [ -d "$CLONE_MOD_DIR" ] && [ -f "$CLONE_MOD_JS" ] && clone_exists=1
 
   if [ "$clone_exists" = 1 ]; then
-    local starts ends imports
-    starts=$(count_lines_with "$BLOCK_START" "$CLONE_MOD_JS")
-    ends=$(count_lines_with "$BLOCK_END" "$CLONE_MOD_JS")
-    imports=$(count_whole_lines "$MOD_INSERT_IMPORT" "$CLONE_MOD_JS")
-    if [ "$starts" -gt 0 ] || [ "$ends" -gt 0 ] || [ "$imports" -gt 0 ]; then
-      [ "$starts" -eq "$ends" ] || fail "the marked block in $CLONE_MOD_JS is damaged ($starts start and $ends end lines): remove it by hand, then re-run uninstall"
+    block_state "$CLONE_MOD_JS"
+    if [ "$BLOCK_STARTS" -gt 0 ] || [ "$BLOCK_ENDS" -gt 0 ] || [ "$BLOCK_IMPORTS" -gt 0 ]; then
+      [ "$BLOCK_STARTS" -eq "$BLOCK_ENDS" ] || fail "the marked block in $CLONE_MOD_JS is damaged ($BLOCK_STARTS start and $BLOCK_ENDS end lines): remove it by hand, then re-run uninstall"
       remove_block=1
     fi
     [ -f "$CLONE_GLUE" ] && need_glue=1
@@ -924,7 +945,7 @@ uninstall_preview() {
   # With traces: another plugin's patch in the same clone (files-drag's drag source) keeps the clone
   # and the layout in place; otherwise the clone is this plugin's to remove — the layout goes back
   # to the stock mod. The engine folder goes in every case where it exists.
-  if [ "$clone_exists" = 1 ] && [ "$(count_lines_with '.drag_paths(' "$CLONE_MOD_JS")" -gt 0 ]; then
+  if [ "$clone_exists" = 1 ] && [ "$(count_lines_with "$DRAG_MARKER" "$CLONE_MOD_JS")" -gt 0 ]; then
     drag_present=1
   fi
   [ "$remove_block$need_glue$need_logic$need_note$remove_engine" = "00000" ] || did_work=1
@@ -1028,18 +1049,11 @@ uninstall_preview() {
 refresh_preview() {
   [ -d "$CLONE_MOD_DIR" ] || fail "nothing to refresh, run install first: $CLONE_MOD_DIR does not exist"
   [ -f "$CLONE_MOD_JS" ] || fail "$CLONE_MOD_JS is missing: mods/my-files is not a working clone. Remove the folder and re-run, or rebuild it from the stock mod"
-  if [ ! -f "$PLUGIN_MODULE_DIR/$GLUE_NAME" ]; then
-    fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$GLUE_NAME is missing (the glue module this refresh writes into the clone)"
-  fi
-  if [ ! -f "$PLUGIN_MODULE_DIR/$LOGIC_NAME" ]; then
-    fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$LOGIC_NAME is missing (the logic module this refresh writes into the clone)"
-  fi
+  require_plugin_modules refresh
   pre_flight
 
-  local starts ends
-  starts=$(count_lines_with "$BLOCK_START" "$CLONE_MOD_JS")
-  ends=$(count_lines_with "$BLOCK_END" "$CLONE_MOD_JS")
-  [ "$starts" -eq "$ends" ] || fail "the marked block in $CLONE_MOD_JS is damaged ($starts start and $ends end lines): remove it by hand, then re-run refresh"
+  block_state "$CLONE_MOD_JS"
+  [ "$BLOCK_STARTS" -eq "$BLOCK_ENDS" ] || fail "the marked block in $CLONE_MOD_JS is damaged ($BLOCK_STARTS start and $BLOCK_ENDS end lines): remove it by hand, then re-run refresh"
 
   # This plugin's traces out, everything else (files-drag's patch included) kept byte for byte.
   strip_mod "$CLONE_MOD_JS" "$WORK_DIR/refresh-base.js" || fail "could not compute the stripped clone"
@@ -1053,13 +1067,11 @@ refresh_preview() {
   local stale=0 recreated=0 anchor n
   for anchor in "$ANCHOR_IMPORT" "$ANCHOR_SHOW" "$ANCHOR_HEADER" "$ANCHOR_CONTENT"; do
     n=$(count_whole_lines "$anchor" "$WORK_DIR/refresh-base.js")
-    if [ "$n" -eq 0 ]; then stale=1
-    elif [ "$n" -ne 1 ]; then
-      fail "anchor found $n times in $WORK_DIR/refresh-base.js ($anchor): refusing to patch, the edit would not be unique. Nothing was written"
-    fi
+    refuse_ambiguous_anchor "$n" "$WORK_DIR/refresh-base.js" "$anchor" "Nothing was written"
+    if [ "$n" -eq 0 ]; then stale=1; fi
   done
   if [ "$stale" = 1 ]; then
-    if [ "$(count_lines_with '.drag_paths(' "$WORK_DIR/refresh-base.js")" -gt 0 ]; then
+    if [ "$(count_lines_with "$DRAG_MARKER" "$WORK_DIR/refresh-base.js")" -gt 0 ]; then
       fail "the clone is stale — Herdr was updated after mods/$CLONE_MOD_NAME was made — and it carries files-drag's patch, which rebuilding the clone from stock would drop. Rebuild the clone with files-drag's refresh first, then re-run this refresh: bash \"$SCRIPT_DIR/install.sh\" refresh. Nothing was written"
     fi
     require_stock_anchor "$ANCHOR_IMPORT" "$STOCK_MOD_JS"
@@ -1100,11 +1112,8 @@ refresh_preview() {
   if [ -f "$CLONE_LOGIC" ]; then PATCHED_LOGIC=1; else CREATED_LOGIC=1; fi
   replace_file "$WORK_DIR/$LOGIC_NAME" "$CLONE_LOGIC" || fail "could not write $CLONE_LOGIC"
 
-  verify_with_herdr
-  show_status
-  forget_changes
-  install_engine
-  write_note
+  check_mod
+  finish_run
   if [ "$recreated" = 1 ]; then
     echo "refreshed: mods/$CLONE_MOD_NAME was re-created from the current stock Files mod and patched"
   else
