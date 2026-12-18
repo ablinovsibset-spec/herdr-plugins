@@ -15,13 +15,17 @@
 # unpacked into the engine folder. A failed or impossible download only warns: the preview falls
 # back to a plantuml on PATH, and the marked agents-file note is written either way.
 #
-# Usage: install.sh [install|uninstall]
+# Usage: install.sh [install|refresh|uninstall]
 #   install    (default) Clone the stock Files mod and main layout through Herdr (only when missing),
 #              point the layout's Files block at the clone, write the marked block and the sibling
 #              modules into the clone, show the cloned layout, and download the native PlantUML
 #              engine for the platform into <home>/plantuml-preview — skipped when the unpacked
 #              version already matches the pinned one (idempotent; files-drag's patch in the same
 #              clone is left untouched; a failed download only warns)
+#   refresh    Re-apply the marked block and the sibling modules onto the current Files clone after
+#              validating the anchors (files-drag's patch in it untouched; a stale standalone clone
+#              is re-created from the current stock Files mod; the engine is downloaded again only
+#              when the pinned version differs)
 #   uninstall  Remove the marked block, the sibling modules and the note. Beside files-drag the clone
 #              and the layout stay; standalone the Files block returns to the stock mod, the clone is
 #              removed, and the engine folder is deleted when present
@@ -48,6 +52,7 @@ SHOWN_BEFORE=""     # the layout Herdr showed before this run
 SHOWN_CHANGED=0     # this run switched the shown layout (layout.clone switches too)
 CLONE_ASIDE=""      # uninstall: the clone folder moved to mods/.my-files.$$.old (deleted for real on success)
 ENGINE_ASIDE=""     # uninstall: the engine folder moved aside (deleted for real on success)
+REFRESH_STASH=""    # refresh: the stale clone moved to mods-old/ (rollback moves it back; kept on success)
 REMOVED_GLUE=0      # uninstall: this run deleted the glue module (kept at $WORK_DIR/plantuml-preview.js.removed)
 REMOVED_LOGIC=0     # uninstall: this run deleted the logic module (kept likewise)
 REMOVED_LAYOUT_REF=0 # uninstall: this run returned the Files block to the stock mod (backup as PATCHED_LAYOUT)
@@ -67,7 +72,7 @@ replace_file() {
 rollback() {
   # 13 change flags above, one zero each; the list-shaped flags join as their emptiness below.
   [ "$CREATED_MOD$CREATED_LAYOUT$PATCHED_MOD$PATCHED_LAYOUT$CREATED_GLUE$PATCHED_GLUE$CREATED_LOGIC$PATCHED_LOGIC$SHOWN_CHANGED$REMOVED_GLUE$REMOVED_LOGIC$REMOVED_LAYOUT_REF$NOTE_CHANGED" = "0000000000000" ] \
-    && [ -z "$CLONE_ASIDE$ENGINE_ASIDE$TEMP_FILE" ] && return 0
+    && [ -z "$CLONE_ASIDE$ENGINE_ASIDE$REFRESH_STASH$TEMP_FILE" ] && return 0
   echo "rolling back: restoring $HERDR_HOME to the state before this run" >&2
   if [ "$SHOWN_CHANGED" = 1 ]; then
     if [ -z "$SHOWN_BEFORE" ]; then
@@ -91,7 +96,10 @@ rollback() {
       echo "rollback: could not restore $CLONE_LAYOUT, the backup is kept at $WORK_DIR/my-layout.json.bak" >&2
     fi
   fi
-  if [ "$CREATED_MOD" = 1 ]; then
+  if [ -n "$REFRESH_STASH" ]; then
+    rm -rf "$CLONE_MOD_DIR"
+    mv "$REFRESH_STASH" "$CLONE_MOD_DIR" || echo "rollback: the previous clone is kept at $REFRESH_STASH; move it back to $CLONE_MOD_DIR" >&2
+  elif [ "$CREATED_MOD" = 1 ]; then
     rm -rf "$CLONE_MOD_DIR"
   elif [ "$PATCHED_MOD" = 1 ]; then
     if ! replace_file "$WORK_DIR/mod-main.js.bak" "$CLONE_MOD_JS"; then
@@ -136,14 +144,15 @@ rollback() {
 }
 
 # forget_changes: the mode worked and was verified by Herdr; from here on a failure must not undo it
-# (e.g. a note that cannot be written). What uninstall set aside is deleted for real now.
+# (e.g. a note that cannot be written). What uninstall set aside is deleted for real now; refresh's
+# stash under mods-old/ stays (the person's previous clone, outside the folders Herdr scans).
 forget_changes() {
   CREATED_MOD=0 CREATED_LAYOUT=0 PATCHED_MOD=0 PATCHED_LAYOUT=0 TEMP_FILE="" SHOWN_CHANGED=0
   CREATED_GLUE=0 PATCHED_GLUE=0 CREATED_LOGIC=0 PATCHED_LOGIC=0
   REMOVED_GLUE=0 REMOVED_LOGIC=0 REMOVED_LAYOUT_REF=0 NOTE_CHANGED=0
   [ -z "$CLONE_ASIDE" ] || rm -rf "$CLONE_ASIDE"
   [ -z "$ENGINE_ASIDE" ] || rm -rf "$ENGINE_ASIDE"
-  CLONE_ASIDE="" ENGINE_ASIDE=""
+  CLONE_ASIDE="" ENGINE_ASIDE="" REFRESH_STASH=""
 }
 
 # fail MESSAGE...: report and exit 1, after restoring everything this run had changed.
@@ -155,10 +164,11 @@ fail() {
 
 case "${1:-}" in
   install | "") MODE=install ;;
+  refresh) MODE=refresh ;;
   uninstall) MODE=uninstall ;;
   -h | --help | help)
     cat <<'EOF'
-Usage: install.sh [install|uninstall]
+Usage: install.sh [install|refresh|uninstall]
 
   install    (default) Clone the stock Herdr Files mod and main layout through Herdr (only when
             missing, under the names files-drag uses), point the layout's Files block at the clone,
@@ -178,18 +188,24 @@ Usage: install.sh [install|uninstall]
             and the note. Beside files-drag the clone and the layout stay. Standalone the Files
             block returns to the stock mod, the clone is removed, and the engine folder is deleted
             when present.
+  refresh    Re-apply the hook (the import line and the three marked regions) and the sibling
+            modules onto the current Files clone after validating its anchors — files-drag's patch
+            in it is left byte for byte, and the layout clone is not touched. A stale standalone
+            clone (the anchors gone, no other plugin's block) is re-created from the current stock
+            Files mod, the previous clone kept under mods-old/. The engine is downloaded again
+            only when the pinned version differs from the unpacked one.
 
 Home: $HERDR_APP_HOME or ~/.config/herdr-app
 EOF
     exit 0 ;;
   *)
-    echo "install.sh: unexpected argument '$1' (expected install or uninstall)" >&2
-    echo "Usage: install.sh [install|uninstall]" >&2
+    echo "install.sh: unexpected argument '$1' (expected install, refresh or uninstall)" >&2
+    echo "Usage: install.sh [install|refresh|uninstall]" >&2
     exit 2 ;;
 esac
 if [ $# -gt 1 ]; then
-  echo "install.sh: unexpected argument '$2' (only one mode, install or uninstall, is accepted)" >&2
-  echo "Usage: install.sh [install|uninstall]" >&2
+  echo "install.sh: unexpected argument '$2' (only one mode, install, refresh or uninstall, is accepted)" >&2
+  echo "Usage: install.sh [install|refresh|uninstall]" >&2
   exit 2
 fi
 
@@ -553,7 +569,8 @@ write_note() {
   Linux x86_64 or Linux aarch64) from the pinned GitHub Releases archive, checked its byte size
   and SHA-256 against the pinned values before unpacking, and verified it by its version command.
   A download that failed or a platform without a native build only printed a warning: the preview
-  falls back to a `plantuml` on PATH, and re-running install retries the download.
+  falls back to a `plantuml` on PATH, and re-running install (or refresh) retries the download.
+  Refresh downloads again only when the pinned version differs from the unpacked one.
 - `layouts/my-layout.json` is a clone of the stock `main` layout whose Files block points at
   `my-files` (`"mod": "my-files"`; the block id stays `files`). The clones are shared with
   files-drag when that plugin is installed; its patch in the same clone stays untouched.
@@ -569,7 +586,9 @@ write_note() {
   mod, `mods/my-files` is removed, and the engine folder (`plantuml-preview/` in the Herdr home,
   outside `mods/`, downloaded by install) is deleted when present.
 - If the script says an anchor was not found, the clone is stale (Herdr was updated after it was
-  made): a later version's `refresh` re-creates the clone from the current stock mod.
+  made): `bash "@@SCRIPT_DIR@@/install.sh" refresh` re-applies the hook (with the TUI plugin:
+  `herdr plugin action invoke plantuml-preview.refresh`) — standalone it re-creates the clone from
+  the current stock mod, beside files-drag run files-drag's refresh first.
   Do not patch stock files (Herdr rewrites them on every start).
 - Rollback: `herdr-app do layout.switch '{"name":"main"}'` (or Herdr's `ctrl-alt-shift-escape`),
   then delete `mods/my-files` and `layouts/my-layout.json` if they are not wanted, and this block.
@@ -987,5 +1006,101 @@ uninstall_preview() {
   forget_changes
 }
 
+# --- refresh -----------------------------------------------------------------------------------
+# Re-apply this plugin's marked block and sibling modules onto the current Files clone, leaving
+# files-drag's block in it byte for byte: the clone is stripped of this plugin's regions and of the
+# hook's import line, the anchors are validated against the clone that is actually there, and the
+# patch is computed again (a correct clone comes out byte-identical; a hand-edited region is
+# repaired). The layout clone is never touched. The engine is downloaded again only when the
+# pinned version differs from the unpacked one, and the note is re-applied. This installer never
+# runs files-drag's.
+
+refresh_preview() {
+  [ -d "$CLONE_MOD_DIR" ] || fail "nothing to refresh, run install first: $CLONE_MOD_DIR does not exist"
+  [ -f "$CLONE_MOD_JS" ] || fail "$CLONE_MOD_JS is missing: mods/my-files is not a working clone. Remove the folder and re-run, or rebuild it from the stock mod"
+  if [ ! -f "$PLUGIN_MODULE_DIR/$GLUE_NAME" ]; then
+    fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$GLUE_NAME is missing (the glue module this refresh writes into the clone)"
+  fi
+  if [ ! -f "$PLUGIN_MODULE_DIR/$LOGIC_NAME" ]; then
+    fail "the plugin is incomplete: $PLUGIN_MODULE_DIR/$LOGIC_NAME is missing (the logic module this refresh writes into the clone)"
+  fi
+  pre_flight
+
+  local starts ends
+  starts=$(count_lines_with "$BLOCK_START" "$CLONE_MOD_JS")
+  ends=$(count_lines_with "$BLOCK_END" "$CLONE_MOD_JS")
+  [ "$starts" -eq "$ends" ] || fail "the marked block in $CLONE_MOD_JS is damaged ($starts start and $ends end lines): remove it by hand, then re-run refresh"
+
+  # This plugin's traces out, everything else (files-drag's patch included) kept byte for byte.
+  strip_mod "$CLONE_MOD_JS" "$WORK_DIR/refresh-base.js" || fail "could not compute the stripped clone"
+  verify_stripped_mod "$CLONE_MOD_JS" "$WORK_DIR/refresh-base.js"
+
+  # The anchors are validated against the clone that is actually there — never against the stock
+  # source alone: a clone made by an older Herdr may lack them. A missing anchor makes the clone
+  # stale: standalone it is re-created from the current stock Files mod (the previous clone is kept
+  # under mods-old/), while a clone that also carries files-drag's patch is refused — rebuilding it
+  # would drop that block. An anchor that is not unique is a hand edit: refused.
+  local stale=0 recreated=0 anchor n
+  for anchor in "$ANCHOR_IMPORT" "$ANCHOR_SHOWN" "$ANCHOR_HEADER" "$ANCHOR_CONTENT"; do
+    n=$(count_whole_lines "$anchor" "$WORK_DIR/refresh-base.js")
+    if [ "$n" -eq 0 ]; then stale=1
+    elif [ "$n" -ne 1 ]; then
+      fail "anchor found $n times in $WORK_DIR/refresh-base.js ($anchor): refusing to patch, the edit would not be unique. Nothing was written"
+    fi
+  done
+  if [ "$stale" = 1 ]; then
+    if [ "$(count_lines_with '.drag_paths(' "$WORK_DIR/refresh-base.js")" -gt 0 ]; then
+      fail "the clone is stale — Herdr was updated after mods/$CLONE_MOD_NAME was made — and it carries files-drag's patch, which rebuilding the clone from stock would drop. Rebuild the clone with files-drag's refresh first, then re-run this refresh: bash \"$SCRIPT_DIR/install.sh\" refresh. Nothing was written"
+    fi
+    require_stock_anchor "$ANCHOR_IMPORT" "$STOCK_MOD_JS"
+    require_stock_anchor "$ANCHOR_SHOWN" "$STOCK_MOD_JS"
+    require_stock_anchor "$ANCHOR_HEADER" "$STOCK_MOD_JS"
+    require_stock_anchor "$ANCHOR_CONTENT" "$STOCK_MOD_JS"
+    local stamp stash
+    stamp=$(date +%Y%m%d-%H%M%S)
+    stash="$HERDR_HOME/mods-old/$CLONE_MOD_NAME.old-$stamp"
+    mkdir -p "$HERDR_HOME/mods-old" || fail "cannot create $HERDR_HOME/mods-old"
+    n=1
+    while [ -e "$stash" ]; do stash="$HERDR_HOME/mods-old/$CLONE_MOD_NAME.old-$stamp-$n"; n=$((n + 1)); done
+    REFRESH_STASH="$stash"
+    mv "$CLONE_MOD_DIR" "$stash" || { REFRESH_STASH=""; fail "could not move $CLONE_MOD_DIR aside to $stash"; }
+    echo "previous clone kept at $stash"
+    CREATED_MOD=1
+    recreated=1
+    herdr_clone mod files "$CLONE_MOD_NAME"
+    [ -f "$CLONE_MOD_JS" ] || fail "Herdr did not create $CLONE_MOD_JS"
+    strip_mod "$CLONE_MOD_JS" "$WORK_DIR/refresh-base.js" || fail "could not compute the stripped clone"
+    for anchor in "$ANCHOR_IMPORT" "$ANCHOR_SHOWN" "$ANCHOR_HEADER" "$ANCHOR_CONTENT"; do
+      require_clone_anchor "$anchor" "$WORK_DIR/refresh-base.js"
+    done
+  fi
+
+  patch_mod "$WORK_DIR/refresh-base.js" "$WORK_DIR/mod-main.js" || fail "could not compute the patched mod"
+  verify_patched_mod "$WORK_DIR/mod-main.js"
+  cp "$CLONE_MOD_JS" "$WORK_DIR/mod-main.js.bak" || fail "could not back up $CLONE_MOD_JS"
+
+  cp "$PLUGIN_MODULE_DIR/$GLUE_NAME" "$WORK_DIR/$GLUE_NAME" || fail "could not stage $GLUE_NAME"
+  cp "$PLUGIN_MODULE_DIR/$LOGIC_NAME" "$WORK_DIR/$LOGIC_NAME" || fail "could not stage $LOGIC_NAME"
+
+  # Write. The mod first (the block and the modules belong together), then the modules.
+  PATCHED_MOD=1
+  replace_file "$WORK_DIR/mod-main.js" "$CLONE_MOD_JS" || fail "could not write $CLONE_MOD_JS"
+  if [ -f "$CLONE_GLUE" ]; then PATCHED_GLUE=1; else CREATED_GLUE=1; fi
+  replace_file "$WORK_DIR/$GLUE_NAME" "$CLONE_GLUE" || fail "could not write $CLONE_GLUE"
+  if [ -f "$CLONE_LOGIC" ]; then PATCHED_LOGIC=1; else CREATED_LOGIC=1; fi
+  replace_file "$WORK_DIR/$LOGIC_NAME" "$CLONE_LOGIC" || fail "could not write $CLONE_LOGIC"
+
+  verify_with_herdr
+  show_status
+  forget_changes
+  install_engine
+  write_note
+  if [ "$recreated" = 1 ]; then
+    echo "refreshed: mods/$CLONE_MOD_NAME was re-created from the current stock Files mod and patched"
+  else
+    echo "refreshed: the marked block and the sibling modules were re-applied onto mods/$CLONE_MOD_NAME (files-drag's patch in it, if any, is untouched; the layout clone is untouched)"
+  fi
+}
+
 # --- main --------------------------------------------------------------------------------------
-if [ "$MODE" = uninstall ]; then uninstall_preview; else install_preview; fi
+if [ "$MODE" = uninstall ]; then uninstall_preview; elif [ "$MODE" = refresh ]; then refresh_preview; else install_preview; fi

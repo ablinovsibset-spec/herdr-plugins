@@ -5,6 +5,7 @@ test_help_works_without_herdr() {
   run_install --help
   assert_status 0
   assert_stdout "install"
+  assert_stdout "refresh"
   assert_stdout "uninstall"
   assert_stdout "HERDR_APP_HOME"
 
@@ -17,11 +18,11 @@ test_bad_arguments_are_rejected_with_the_usage() {
   run_install frobnicate
   assert_status 2
   assert_out "unexpected argument 'frobnicate'"
-  assert_out "install or uninstall"
+  assert_out "install, refresh or uninstall"
 
-  run_install refresh # the refresh action arrives with its own ticket
+  run_install refresh extra
   assert_status 2
-  assert_out "unexpected argument 'refresh'"
+  assert_out "unexpected argument 'extra'"
 }
 
 test_install_rejects_extra_arguments() {

@@ -78,8 +78,7 @@ test_manifest_actions_run_the_install_script_on_demand_only() {
   case " $top_platforms " in *" macos "*) ;; *) fail "expected macos in platforms, got: $top_platforms" ;; esac
   case " $top_platforms " in *" linux "*) ;; *) fail "expected linux in platforms, got: $top_platforms" ;; esac
 
-  # Exactly the install and uninstall actions (refresh arrives with its own ticket), each a
-  # `bash <script> <mode>` command.
+  # Exactly the install, refresh and uninstall actions, each a `bash <script> <mode>` command.
   while IFS=$'\t' read -r a_id a_title a_description a_command; do
     [ -n "$a_id" ] || continue
     count=$((count + 1)); action_ids="$action_ids$a_id "
@@ -95,6 +94,6 @@ test_manifest_actions_run_the_install_script_on_demand_only() {
     assert_exists "$PLUGIN_DIR/$script"
     [ "$arg" = "$a_id" ] || fail "action $a_id: the argument must be $a_id, got: $arg"
   done <<< "$records"
-  [ "$count" -eq 2 ] && [ "$(printf '%s\n' $action_ids | LC_ALL=C sort | tr '\n' ' ')" = "install uninstall " ] \
-    || fail "expected exactly the install and uninstall actions, found:$action_ids"
+  [ "$count" -eq 3 ] && [ "$(printf '%s\n' $action_ids | LC_ALL=C sort | tr '\n' ' ')" = "install refresh uninstall " ] \
+    || fail "expected exactly the install, refresh and uninstall actions, found:$action_ids"
 }
