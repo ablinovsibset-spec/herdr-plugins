@@ -22,12 +22,17 @@ test_refresh_reapplies_the_block_beside_files_drag() {  new_home
 
   # files-drag's patch survived byte for byte, and no clone was re-created for it.
   assert_drag_intact
-  grep -qF "$DRAG_ANCHOR" "$(clone_dir)/main.js" || fail "expected files-drag's anchor line to survive"
+  local drag_anchor_before drag_insert_before
+  drag_anchor_before=$(grep -xF -- "$DRAG_ANCHOR" "$(clone_dir)/main.js")
+  drag_insert_before=$(grep -xF -- "$DRAG_INSERT" "$(clone_dir)/main.js")
   assert_stub_calls 'do mod.clone' 0
   assert_stub_calls 'do layout.clone' 0
 
   # The mod was written (the clone changed), Herdr checked it.
   [ "$(cksum "$(clone_dir)/main.js")" != "$drag_main" ] || fail "expected the clone to be patched"
+  # drag's two lines are the same bytes as before the refresh.
+  [ "$(grep -xF -- "$DRAG_ANCHOR" "$(clone_dir)/main.js")" = "$drag_anchor_before" ] || fail "expected files-drag's anchor line to be byte-identical"
+  [ "$(grep -xF -- "$DRAG_INSERT" "$(clone_dir)/main.js")" = "$drag_insert_before" ] || fail "expected files-drag's insert line to be byte-identical"
   assert_stub_calls 'check' 1
   assert_nothing_stashed
   assert_no_leftover_temp_files
