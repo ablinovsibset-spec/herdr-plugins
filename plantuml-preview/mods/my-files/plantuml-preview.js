@@ -324,6 +324,10 @@ async function lookupEngine() {
   } catch { /* no engine folder: fall through to PATH */ }
   let onPath = null;
   try {
+    // A fixed-string probe: "command -v plantuml" reaches sh as one argv element ("puml-lookup"
+    // is only the $0 name), never a shell string built from input. The "arguments only, never a
+    // shell" decision covers the engine render call; this PATH probe is the same shape by
+    // construction — nothing user-controlled is ever interpreted by a shell.
     const found = await exec("sh", ["-c", "command -v plantuml", "puml-lookup"], { timeout: 5000 });
     if (found.code === 0 && found.stdout.trim() !== "") onPath = "plantuml";
   } catch { /* no sh, no plantuml */ }
