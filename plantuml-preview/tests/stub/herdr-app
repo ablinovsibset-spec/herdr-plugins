@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Test double for the Herdr desktop CLI (`herdr-app`). Copied first into PATH by tests/run.sh.
+# Implements ONLY what install.sh uses, against the same $HERDR_APP_HOME:
+#   --version                       → "herdr-app <version>"
+#   status                          → JSON with "layout": "<shown>" and "errors": []  (needs the window)
+#   check <folder>                  → "check passed: <path>" + a WARN line on stderr, exit 0
+#   do mod.clone <json>             → copies the stock mod, rewrites its own mods/<name>/ asset paths,
+#                                     records cloned_from in mod.json, refuses an existing name
+#   do layout.clone <json>          → copies the stock layout, records cloned_from, shows the clone
+#   do layout.switch <json>         → shows a layout
+# "Window" = the socket file $HERDR_APP_HOME/herdr-app.sock exists. The shown layout lives in
+# $HERDR_APP_HOME/.stub-state; every invocation is appended to $HERDR_APP_HOME/.stub-log.
+# Failure injection: STUB_NO_WINDOW=1, STUB_FAIL_CLONE=1|mod|layout, STUB_FAIL_CHECK=<exit>, STUB_FAIL_SWITCH=1,
+# STUB_FAIL_STATUS=<exit>, STUB_FAIL_VERSION=1; version via STUB_HERDR_VERSION (default 0.1.18).
+# Interrupt injection: STUB_SIGNAL_ON=<subcommand> (--version, status, check, mod.clone, layout.clone,
+# layout.switch) → once that subcommand is handled, the stub sends SIGTERM to its parent (install.sh),
+# as a Ctrl-C in another terminal or a kill would.
+set -u
+
+home="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
+sock="$home/herdr-app.sock"
+state="$home/.stub-state"
+log="$home/.stub-log"
+version="${STUB_HERDR_VERSION:-0.1.18}"
+
+printf '%s\n' "$*" >> "$log" 2>/dev/null
+
+refuse() { printf '{ "error": "%s" }\n' "$1"; exit 1; }
+
+# signal_parent SUBCOMMAND: the interrupt injection point, called right before a successful exit.
+signal_parent() { [ "${STUB_SIGNAL_ON:-}" = "$1" ] && kill -TERM "$PPID" 2>/dev/null; return 0; }
+
+need_window() {
+  if [ "${STUB_NO_WINDOW:-0}" = "1" ] || [ ! -e "$sock" ]; then
+    printf 'herdr-app: no Herdr window at %s: No such file or directory (os error 2)\n' "$sock" >&2
+    exit 2
+  fi
+}
+
+shown() { sed -n 's/^layout=//p' "$state" 2>/dev/null | head -n 1; }
+show_layout() { printf 'layout=%s\n' "$1" > "$state"; }
+
+# json_get <json> <key>: the string value of the first "key": "value" pair.
+json_get() { printf '%s' "$1" | sed -n 's/.*"'"$2"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1; }
+
+case "${1:-}" in
+  --version)
+    if [ "${STUB_FAIL_VERSION:-0}" = "1" ]; then
+      echo "herdr-app: cannot determine the version (stub failure)" >&2
+      exit 1
+    fi
+    echo "herdr-app $version"
+    signal_parent --version
+    exit 0 ;;
+  status)
+    need_window
+    if [ -n "${STUB_FAIL_STATUS:-}" ]; then
+      echo '{ "error": "status failed (stub failure)" }' >&2
+      exit "$STUB_FAIL_STATUS"
+    fi
+    printf '{\n  "layout": "%s",\n  "errors": [],\n  "space": "stub-space",\n  "floats": {}\n}\n' "$(shown)"
+    signal_parent status
+    exit 0 ;;
+  check)
+    folder="${2:-}"
+    if [ -z "$folder" ] || [ ! -f "$folder/mod.json" ]; then
+      echo "herdr-app check: $folder has no mod.json" >&2
+      exit 1
+    fi
+    if [ -n "${STUB_FAIL_CHECK:-}" ]; then
+      echo "check failed: $folder (stub failure)" >&2
+      exit "$STUB_FAIL_CHECK"
+    fi
+    echo "check passed: $folder"
+    echo "WARN  gpui_shell::engine::quickjs::scheduler: a reload stranded script tasks that will never settle (stub)" >&2
+    signal_parent check
+    exit 0 ;;
+  do)
+    need_window
+    cmd="${2:-}"
+    json="${3:-}"
+    case "$cmd" in
+      mod.clone)
+        from=$(json_get "$json" name)
+        to=$(json_get "$json" as)
+        [ -n "$from" ] || refuse "mod.clone needs name"
+        [ -n "$to" ] || refuse "mod.clone needs as"
+        [ -d "$home/mods/$from" ] || refuse "cannot clone mod: no such mod $from"
+        [ -e "$home/mods/$to" ] && refuse "cannot clone mod: $to already exists"
+        case "${STUB_FAIL_CLONE:-0}" in 1 | mod) refuse "cannot clone mod: $to (stub failure)" ;; esac
+        cp -R "$home/mods/$from" "$home/mods/$to" || refuse "cannot clone mod: copy failed"
+        # Herdr rewrites the clone's own mods/<name>/ asset paths to the new name.
+        for f in "$home/mods/$to"/*.js; do
+          [ -e "$f" ] || continue
+          sed "s|mods/$from/|mods/$to/|g" "$f" > "$f.stub-tmp" && mv "$f.stub-tmp" "$f"
+        done
+        printf '{ "place": "none", "cloned_from": { "name": "%s", "version": "%s" } }\n' "$from" "$version" > "$home/mods/$to/mod.json"
+        printf '{ "mod": "%s" }\n' "$to"
+        signal_parent mod.clone
+        exit 0 ;;
+      layout.clone)
+        from=$(json_get "$json" name)
+        to=$(json_get "$json" as)
+        [ -n "$from" ] || refuse "layout.clone needs name"
+        [ -n "$to" ] || refuse "layout.clone needs as"
+        [ -f "$home/layouts/$from.json" ] || refuse "cannot clone layout: $from isn't a layout Herdr ships"
+        [ -e "$home/layouts/$to.json" ] && refuse "cannot clone layout: $to already exists"
+        case "${STUB_FAIL_CLONE:-0}" in 1 | layout) refuse "cannot clone layout: $to (stub failure)" ;; esac
+        {
+          sed -n '1p' "$home/layouts/$from.json"
+          printf '  "cloned_from": { "name": "%s", "version": "%s" },\n' "$from" "$version"
+          sed -n '2,$p' "$home/layouts/$from.json"
+        } > "$home/layouts/$to.json" || refuse "cannot clone layout: write failed"
+        show_layout "$to" # layout.clone shows the clone
+        printf '{ "layout": "%s" }\n' "$to"
+        signal_parent layout.clone
+        exit 0 ;;
+      layout.switch)
+        to=$(json_get "$json" name)
+        [ -n "$to" ] || refuse "layout.switch needs name"
+        [ -f "$home/layouts/$to.json" ] || refuse "no such layout: $to"
+        [ "${STUB_FAIL_SWITCH:-0}" = "1" ] && refuse "cannot switch layout (stub failure)"
+        show_layout "$to"
+        printf '{ "layout": "%s" }\n' "$to"
+        signal_parent layout.switch
+        exit 0 ;;
+      *) refuse "unknown command \"$cmd\"" ;;
+    esac ;;
+  *)
+    echo "usage: herdr-app (stub) --version | status | check <mod> | do <command> <json>" >&2
+    exit 2 ;;
+esac
