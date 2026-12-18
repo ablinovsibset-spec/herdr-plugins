@@ -583,6 +583,14 @@ backup_modules() {
   done
 }
 
+# drop_removed_module NAME: uninstall's rm of NAME failed, so NAME is still in the clone and needs no
+# restoring — it leaves REMOVED_MODULES again.
+drop_removed_module() {
+  local kept="" name
+  for name in $REMOVED_MODULES; do [ "$name" = "$1" ] || kept="$kept $name"; done
+  REMOVED_MODULES="$kept"
+}
+
 # --- The agent note ----------------------------------------------------------------------------
 
 # with_script_dir: copy stdin to stdout with every @@SCRIPT_DIR@@ replaced by the script's own directory.
@@ -1016,8 +1024,8 @@ uninstall_preview() {
       done="$done the engine folder is deleted,"
     fi
     for name in $doomed_modules; do
-      rm "$CLONE_MOD_DIR/$name" || fail "could not remove $CLONE_MOD_DIR/$name"
-      REMOVED_MODULES="$REMOVED_MODULES $name" # after the rm: a module that would not go is still there, and needs no restoring
+      REMOVED_MODULES="$REMOVED_MODULES $name" # before the rm (like every rollback entry): a signal during it must put the module back
+      rm "$CLONE_MOD_DIR/$name" || { drop_removed_module "$name"; fail "could not remove $CLONE_MOD_DIR/$name"; }
       done="$done $name is removed,"
     done
     if [ "$need_note" = 1 ]; then
