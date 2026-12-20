@@ -98,7 +98,14 @@ rollback() {
   fi
   if [ -n "$REFRESH_STASH" ]; then
     rm -rf "$CLONE_MOD_DIR"
-    mv "$REFRESH_STASH" "$CLONE_MOD_DIR" || echo "rollback: the previous clone is kept at $REFRESH_STASH; move it back to $CLONE_MOD_DIR" >&2
+    if mv "$REFRESH_STASH" "$CLONE_MOD_DIR"; then
+      # The previous clone is back whole, its own sibling modules included. The modules this run
+      # created or overwrote belonged to the re-created clone that was just deleted: undoing them
+      # here would delete them from the restored clone, where they may have been all along.
+      CREATED_MODULES="" PATCHED_MODULES=""
+    else
+      echo "rollback: the previous clone is kept at $REFRESH_STASH; move it back to $CLONE_MOD_DIR" >&2
+    fi
   elif [ "$CREATED_MOD" = 1 ]; then
     rm -rf "$CLONE_MOD_DIR"
   elif [ "$PATCHED_MOD" = 1 ]; then
