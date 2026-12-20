@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # plantuml-preview (a plugin of ablinovsibset-spec/herdr-plugins): PlantUML previews in the Herdr
-# desktop Files panel. This version switches the preview on: the Files clone's marked block is the
-# real hook — a Preview / Source toggle for the five PlantUML extensions and the preview branch of
-# the content area — backed by the glue module (plantuml-preview.js: the engine call, the per-render
-# folder inside the hidden .plantuml-preview folder in the Herdr home, the stacked SVGs at their
-# natural size) and the pure logic module. A .puml, .plantuml, .pu, .iuml or .wsd file still opens
+# desktop Files panel. The installer writes a marked block into the Files clone — the real hook: a
+# Preview / Source toggle for the five PlantUML extensions and the preview branch of the content
+# area — backed by the glue module (plantuml-preview.js: the engine call, the per-render folder
+# inside the hidden .plantuml-preview folder in the Herdr home, the stacked SVGs at their natural
+# size) and the pure logic module. A .puml, .plantuml, .pu, .iuml or .wsd file still opens
 # as source; Preview renders its diagrams (errors included: a syntax error shows PlantUML's message
 # with its line number, a render over 10 seconds stops, a missing engine says what to run, files on
 # other machines say so, and Source is one click away).
 #
-# This version also installs the machinery and the engine: the Files clone and the layout clone
+# The machinery and the engine come with it: the Files clone and the layout clone
 # (created only when missing, under the names files-drag uses), the layout's Files block pointed at
 # the clone, and the pinned native PlantUML build downloaded, verified (byte size, then SHA-256) and
 # unpacked into the engine folder. A failed or impossible download only warns: the preview falls
