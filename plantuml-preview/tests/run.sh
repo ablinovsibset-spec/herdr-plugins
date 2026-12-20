@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Test runner for install.sh. Pure bash; works on macOS /bin/bash 3.2. Beyond bash the suite needs
-# only three system tools, the stock `shasum`, `unzip` and `zip` (the last builds the engine fixture).
+# only the stock `shasum`, `unzip` and `zip` (the last builds the engine fixture) and, for one case,
+# `node` (it runs the plugin's logic module to compare the shipped engine pins with it).
 # Usage: bash tests/run.sh [name-filter]   (from the plugin's folder; any other cwd works too)
 # Prints one line per test; exits non-zero if any test fails (the temp dir of a failed test is kept).
 set -u
 
 TESTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# The caller's node, located before the toolset is pinned: the pins case runs the logic module
+# with it (lib.sh: logic_engine_record). A suite without node names the need in that case.
+NODE_BIN=$(command -v node 2> /dev/null || true)
 # A fixed toolset: no real herdr-app, the system bash/sed/grep/awk.
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 . "$TESTS_DIR/lib.sh" || exit 2
