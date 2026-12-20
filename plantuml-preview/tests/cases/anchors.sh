@@ -7,19 +7,16 @@
 # stock source keeps it — the state of a clone made by an older Herdr). WHICH: show, header, content.
 clone_without_anchor() {
   hand_clone_mod
-  local line file
+  local line file anchor
   file="$(clone_dir)/main.js"
   case "$1" in
-    show) line=$(grep -nF -- "$ANCHOR_SHOW" "$file" | cut -d: -f1) ;;
-    header) line=$(grep -nF -- "$ANCHOR_HEADER" "$file" | cut -d: -f1) ;;
-    content) line=$(grep -nF -- "$ANCHOR_CONTENT" "$file" | cut -d: -f1) ;;
+    show) anchor=$ANCHOR_SHOW ;;
+    header) anchor=$ANCHOR_HEADER ;;
+    content) anchor=$ANCHOR_CONTENT ;;
   esac
+  line=$(grep -nF -- "$anchor" "$file" | cut -d: -f1)
   sed "${line}d" "$file" > "$TEST_ROOT/clone.js" && mv "$TEST_ROOT/clone.js" "$file"
-  case "$1" in
-    show) assert_whole_line_count "$file" "$ANCHOR_SHOW" 0 ;;
-    header) assert_whole_line_count "$file" "$ANCHOR_HEADER" 0 ;;
-    content) assert_whole_line_count "$file" "$ANCHOR_CONTENT" 0 ;;
-  esac
+  assert_whole_line_count "$file" "$anchor" 0
 }
 
 # assert_one_refusal: the run refused with exactly one `install.sh: error:` line — a refusal is one
