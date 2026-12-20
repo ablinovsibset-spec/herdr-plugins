@@ -1,4 +1,4 @@
-# Runs all five test suites on every push (any branch) and on every PR to main.
+# Runs all seven test suites on every push (any branch) and on every PR to main.
 # The matrix is deliberate: the suites pin their own PATH (/usr/bin:/bin:/usr/sbin:/sbin), so the
 # macOS leg exercises Bash 3.2 + BSD awk/sed/grep and the Ubuntu leg Bash 5 + GNU tools — the two
 # environments the installers support (see the headers of the plugins' install.sh). ShellCheck runs
@@ -57,3 +57,7 @@ jobs:
         run: bash space-folder/tests/run.sh
       - name: space-folder logic tests
         run: bash space-folder/tests/logic/run.sh
+      - name: plantuml-preview installer tests
+        run: bash plantuml-preview/tests/run.sh
+      - name: plantuml-preview logic tests
+        run: bash plantuml-preview/tests/logic/run.sh

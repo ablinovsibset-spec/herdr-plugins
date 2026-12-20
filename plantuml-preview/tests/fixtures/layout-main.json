@@ -1,0 +1,52 @@
+{
+  "id": "root",
+  "type": "row",
+  "children": [
+    {
+      "id": "panel",
+      "type": "column",
+      "hidden": true,
+      "size": { "px": 368 },
+      "children": [
+        {
+          "id": "panel-body",
+          "type": "stack",
+          "active": "files",
+          "children": [
+            {
+              "id": "files",
+              "type": "block",
+              "content": {
+                "mod": "files"
+              }
+            },
+            {
+              "id": "changes",
+              "type": "block",
+              "content": {
+                "mod": "changes"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "main",
+      "type": "stack",
+      "active": "agent",
+      "children": [
+        {
+          "id": "agent",
+          "type": "block",
+          "content": { "agent": "focused" }
+        },
+        {
+          "id": "term",
+          "type": "block",
+          "content": { "terminal": "t7" }
+        }
+      ]
+    }
+  ]
+}

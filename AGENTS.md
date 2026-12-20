@@ -8,6 +8,7 @@ after the plugin's `id`, so the TUI `herdr` installs a plugin as a subdirectory 
 - `files-drag/` — drag a Files panel row onto a terminal panel: Herdr prints the absolute path, quoted, without Enter.
 - `branch-switch/` — the branch name in a pane header becomes clickable (Herdr desktop ≥ 0.1.20): a popup branch list of that pane's repository, with a filter and a fetch button; picking one runs `git switch`.
 - `space-folder/` — the spaces sidebar's "+" and cmd-n ask which folder a new space lives in: the OS folder picker feeds the stock `space.new` command.
+- `plantuml-preview/` — a Preview/Source toggle on PlantUML files in the Files panel renders the diagram in place (zoom/fit, dark-light palettes, live refresh): install downloads the pinned native PlantUML engine (no Java/Graphviz).
 
 A plugin folder contains: `README.md`, `herdr-plugin.toml` (manifest; actions wrap `install.sh` argv-style, no shell), `install.sh` (works standalone, idempotent, with refresh and uninstall), and `tests/`.
 
@@ -17,7 +18,10 @@ The installers are long (`space-folder/install.sh` is 1,800 lines), and so are t
 
 ## Testing
 
-Pure bash, no dependencies; the installer is tested against a `herdr-app` stub on a fake `HERDR_APP_HOME`:
+Pure bash, no dependencies — the plantuml-preview installer suite also uses the system's own
+`shasum`, `unzip` and `zip` for its engine fixtures and `node` (Node 22+) for one case, which runs
+the plugin's logic module to compare the shipped engine pins with it; the installer is tested
+against a `herdr-app` stub on a fake `HERDR_APP_HOME`:
 
 ```sh
 bash files-drag/tests/run.sh              # installer tests; [name-filter] selects by substring
@@ -25,13 +29,15 @@ bash branch-switch/tests/run.sh           # installer tests; [name-filter] selec
 bash branch-switch/tests/logic/run.sh     # branch logic, node --test, no deps, Node 22+
 bash space-folder/tests/run.sh            # installer tests; [name-filter] selects by substring
 bash space-folder/tests/logic/run.sh      # decision logic, node --test, no deps, Node 22+
+bash plantuml-preview/tests/run.sh        # installer tests; [name-filter] selects by substring
+bash plantuml-preview/tests/logic/run.sh  # preview logic, node --test, no deps, Node 22+
 ```
 
 A full installer suite takes tens of seconds per plugin. While a case is red, run only that case — `bash <plugin>/tests/run.sh <name-filter>` works in every plugin — and run the plugin's full suite at checkpoints and before handing off. CI runs the whole matrix on every push, so a local full matrix before pushing is not required.
 
 Real drag behavior, popups, hotkeys and actual cloning commands are verified manually (`herdr plugin link …`) — see each plugin's README. Tests check only the script's external behavior (exit code, output, file tree, stub state), not internals.
 
-CI (`.github/workflows/tests.yml`) runs the five suites plus ShellCheck on every push and every PR. The matrix is deliberate: the suites pin their own PATH, so `ubuntu-latest` exercises Bash 5 + GNU tools and `macos-latest` Bash 3.2 + BSD tools — both legs are required checks on `main`. ShellCheck (upstream v0.10.0, `-s bash -S warning -e SC2034`) runs on the Ubuntu leg.
+CI (`.github/workflows/tests.yml`) runs the seven suites plus ShellCheck on every push and every PR. The matrix is deliberate: the suites pin their own PATH, so `ubuntu-latest` exercises Bash 5 + GNU tools and `macos-latest` Bash 3.2 + BSD tools — both legs are required checks on `main`. ShellCheck (upstream v0.10.0, `-s bash -S warning -e SC2034`) runs on the Ubuntu leg.
 
 ## Agent skills
 
