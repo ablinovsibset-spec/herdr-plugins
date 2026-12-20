@@ -19,8 +19,9 @@
 #   install    (default) Clone the stock Files mod and main layout through Herdr (only when missing),
 #              point the layout's Files block at the clone, write the marked block and the sibling
 #              modules into the clone, show the cloned layout, and download the native PlantUML
-#              engine for the platform into <home>/plantuml-preview — skipped when the unpacked
-#              version already matches the pinned one (idempotent; files-drag's patch in the same
+#              engine for the platform into <home>/plantuml-preview (install it from
+#              $PLANTUML_ARCHIVE instead, when that is set) — skipped when the unpacked version
+#              already matches the pinned one (idempotent; files-drag's patch in the same
 #              clone is left untouched; a failed download only warns)
 #   refresh    Re-apply the marked block and the sibling modules onto the current Files clone after
 #              validating the anchors (files-drag's patch in it untouched; a stale standalone clone
@@ -32,7 +33,9 @@
 #   --help     show this help
 # Works with HERDR_APP_HOME when set, otherwise ~/.config/herdr-app. Bash 3.2 + BSD awk/grep/sed only;
 # the engine step additionally needs curl, shasum and unzip (a missing one only skips the download,
-# with a warning).
+# with a warning) — curl only when downloading: with PLANTUML_ARCHIVE=<file> the engine is installed
+# from that pre-fetched archive instead, checked against the same pinned size and SHA-256 (the file
+# itself is never moved or deleted); refresh honors it the same way.
 
 set -u
 
@@ -190,6 +193,13 @@ Usage: install.sh [install|refresh|uninstall]
             only when the pinned version differs from the unpacked one.
 
 Home: $HERDR_APP_HOME or ~/.config/herdr-app
+
+PLANTUML_ARCHIVE=<file>
+          Install the engine from that pre-fetched archive instead of downloading it: byte size
+          and SHA-256 are checked against the same pinned record before anything is unpacked,
+          curl is not needed, and the archive file itself is never moved or deleted. Honored by
+          refresh the same way; ignored when the unpacked engine already matches the pinned
+          version.
 EOF
     exit 0 ;;
   *)
@@ -719,11 +729,12 @@ finish_run() {
   write_note
 }
 
-# --- The engine download -----------------------------------------------------------------------
+# --- The engine --------------------------------------------------------------------------------
 # Everything here only warns, never fails the install: the Files patch stays installed and the
-# preview falls back to a plantuml on PATH. A later install retries the download. Runs after
-# forget_changes, so nothing it does is ever rolled back — its staging lives in $WORK_DIR, and the
-# only thing it puts into the home is the verified engine itself.
+# preview falls back to a plantuml on PATH. A later install retries the download — or, with
+# $PLANTUML_ARCHIVE set, re-checks that pre-fetched archive instead. Runs after forget_changes,
+# so nothing it does is ever rolled back — its staging lives in $WORK_DIR, and the only thing it
+# puts into the home is the verified engine itself.
 
 warn_engine() { printf 'install.sh: warning: %s\n' "$*" >&2; }
 
@@ -764,11 +775,14 @@ engine_up_to_date() {
   "$ENGINE_DIR/$ENGINE_EXEC" -version 2>/dev/null | grep -qF "PlantUML version $PLANTUML_VERSION"
 }
 
-# install_engine: download, verify (byte size, then SHA-256), unpack whole, make runnable, verify
-# by the version command, delete the staged archive. Skipped when the unpacked version already
-# matches the pinned one. The download is staged in $WORK_DIR (outside the watched folders); the
-# unpacked engine moves into the home through a hidden staging folder (a cross-volume move may be
-# a copy, and the EXIT trap cleans a partial one), then renames onto $ENGINE_DIR in one step.
+# install_engine: stage the pinned archive — a download, or a pre-fetched one from $PLANTUML_ARCHIVE —
+# verify (byte size, then SHA-256), unpack whole, make runnable, verify by the version command,
+# delete the staged copy. Skipped when the unpacked version already matches the pinned one: a
+# provisioned engine folder wins over both sources. The staging lives in $WORK_DIR (outside the
+# watched folders); the unpacked engine moves into the home through a hidden staging folder (a
+# cross-volume move may be a copy, and the EXIT trap cleans a partial one), then renames onto
+# $ENGINE_DIR in one step. A pre-fetched archive is copied onto the staging spot and never touched
+# itself, so a failed or successful run leaves the user's file exactly as it was.
 install_engine() {
   detect_engine_platform
   if [ -z "$ENGINE_PLATFORM" ]; then
@@ -787,36 +801,46 @@ install_engine() {
     return 0
   fi
   local tool
-  for tool in curl shasum unzip; do
-    command -v "$tool" > /dev/null 2>&1 || { warn_engine "$tool is not on PATH, the engine cannot be downloaded. $(engine_fallback_note)"; return 0; }
+  for tool in shasum unzip; do
+    command -v "$tool" > /dev/null 2>&1 || { warn_engine "$tool is not on PATH, the engine cannot be installed. $(engine_fallback_note)"; return 0; }
   done
 
-  local staged="$WORK_DIR/$ENGINE_ASSET" rc
-  curl -fSL -o "$staged" "https://github.com/plantuml/plantuml/releases/download/v$PLANTUML_VERSION/$ENGINE_ASSET" 2>"$WORK_DIR/curl.err"
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    warn_engine "the engine download failed (curl exited $rc: $(oneline "$WORK_DIR/curl.err")). $(engine_fallback_note)"
-    return 0
-  fi
-  if [ ! -f "$staged" ]; then
-    warn_engine "the engine download produced no file. $(engine_fallback_note)"
-    return 0
+  local staged="$WORK_DIR/$ENGINE_ASSET" rc origin="download"
+  if [ -n "${PLANTUML_ARCHIVE:-}" ]; then
+    origin="archive" # the staged copy came from a file, so the failure warnings name an archive
+    if [ ! -f "$PLANTUML_ARCHIVE" ]; then
+      warn_engine "the engine archive was not found: PLANTUML_ARCHIVE=$PLANTUML_ARCHIVE does not name an existing file. $(engine_fallback_note)"
+      return 0
+    fi
+    cp "$PLANTUML_ARCHIVE" "$staged" || { warn_engine "the engine archive could not be copied from PLANTUML_ARCHIVE=$PLANTUML_ARCHIVE. $(engine_fallback_note)"; return 0; }
+  else
+    command -v curl > /dev/null 2>&1 || { warn_engine "curl is not on PATH, the engine cannot be downloaded. $(engine_fallback_note)"; return 0; }
+    curl -fSL -o "$staged" "https://github.com/plantuml/plantuml/releases/download/v$PLANTUML_VERSION/$ENGINE_ASSET" 2>"$WORK_DIR/curl.err"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+      warn_engine "the engine download failed (curl exited $rc: $(oneline "$WORK_DIR/curl.err")). $(engine_fallback_note)"
+      return 0
+    fi
+    if [ ! -f "$staged" ]; then
+      warn_engine "the engine download produced no file. $(engine_fallback_note)"
+      return 0
+    fi
   fi
 
   local bytes
   bytes=$(wc -c < "$staged") || bytes=0
   bytes=$((bytes + 0))
   if [ "$bytes" -ne "$ENGINE_BYTES" ]; then
-    warn_engine "the engine download is incomplete — expected $ENGINE_BYTES bytes, got $bytes (a truncated download). $(engine_fallback_note)"
+    warn_engine "the engine $origin is incomplete — expected $ENGINE_BYTES bytes, got $bytes (a truncated $origin). $(engine_fallback_note)"
     rm -f "$staged"
     return 0
   fi
 
   local sha
-  sha=$(shasum -a 256 < "$staged") || { warn_engine "the engine download could not be hashed (shasum failed). $(engine_fallback_note)"; rm -f "$staged"; return 0; }
+  sha=$(shasum -a 256 < "$staged") || { warn_engine "the engine $origin could not be hashed (shasum failed). $(engine_fallback_note)"; rm -f "$staged"; return 0; }
   sha=${sha%% *} # shasum on stdin prints "HASH -"
   if [ "$sha" != "$ENGINE_SHA" ]; then
-    warn_engine "the engine download failed its SHA-256 check (expected $ENGINE_SHA, got $sha — a truncated or tampered download, never unpacked). $(engine_fallback_note)"
+    warn_engine "the engine $origin failed its SHA-256 check (expected $ENGINE_SHA, got $sha — a truncated or tampered $origin, never unpacked). $(engine_fallback_note)"
     rm -f "$staged"
     return 0
   fi
@@ -825,9 +849,9 @@ install_engine() {
   mkdir -p "$WORK_DIR/engine"
   unzip -q "$staged" -d "$WORK_DIR/engine" 2>"$WORK_DIR/unzip.err"
   rc=$?
-  rm -f "$staged" # the staged archive goes once it has been unpacked
+  rm -f "$staged" # the staged copy goes once it has been unpacked — never the user's archive
   if [ "$rc" -ne 0 ]; then
-    warn_engine "the downloaded engine archive could not be unpacked (unzip exited $rc: $(oneline "$WORK_DIR/unzip.err")). $(engine_fallback_note)"
+    warn_engine "the engine archive could not be unpacked (unzip exited $rc: $(oneline "$WORK_DIR/unzip.err")). $(engine_fallback_note)"
     return 0
   fi
   if [ ! -f "$WORK_DIR/engine/$ENGINE_EXEC" ]; then
@@ -847,7 +871,11 @@ install_engine() {
   mv "$WORK_DIR/engine" "$HOME_STAGING" || { warn_engine "could not move the unpacked engine into $HERDR_HOME. $(engine_fallback_note)"; return 0; }
   mv "$HOME_STAGING" "$ENGINE_DIR" || { warn_engine "could not put the engine into $ENGINE_DIR. $(engine_fallback_note)"; return 0; }
   HOME_STAGING=""
-  echo "downloaded and verified the PlantUML $PLANTUML_VERSION engine ($ENGINE_ASSET, byte size and SHA-256 checked) into $ENGINE_DIR"
+  if [ "$origin" = archive ]; then
+    echo "verified and unpacked the PlantUML $PLANTUML_VERSION engine from PLANTUML_ARCHIVE=$PLANTUML_ARCHIVE (byte size and SHA-256 checked) into $ENGINE_DIR"
+  else
+    echo "downloaded and verified the PlantUML $PLANTUML_VERSION engine ($ENGINE_ASSET, byte size and SHA-256 checked) into $ENGINE_DIR"
+  fi
 }
 
 # --- install -----------------------------------------------------------------------------------

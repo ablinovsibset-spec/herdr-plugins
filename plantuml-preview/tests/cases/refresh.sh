@@ -260,6 +260,51 @@ test_refresh_downloads_when_the_engine_folder_is_missing() {
   assert_no_staged_engine
 }
 
+# PLANTUML_ARCHIVE honors the same up-to-date check a download does: a provisioned folder wins
+# over the archive.
+
+test_refresh_skips_the_download_when_the_engine_is_current_even_with_an_archive() {
+  new_home
+  engine_fixture_setup macos-arm64
+  run_install install
+  assert_status 0
+  : > "$HERDR_APP_HOME/.curl-log"
+  local before
+  before=$(cksum "$(engine_dir)/$ENGINE_EXEC_macos_arm64")
+  # The archive is not even looked at when the folder already holds the pinned version — a missing
+  # file here proves it: no warning about it, no unpacking, nothing.
+  PLANTUML_ARCHIVE="$TEST_ROOT/never-fetched.zip" run_install refresh
+  assert_status 0
+  assert_stdout "already unpacked in $(engine_dir), skipping the download"
+  assert_no_out "warning"
+  [ ! -s "$HERDR_APP_HOME/.curl-log" ] || fail "expected refresh not to download, curl was called: $(curl_log)"
+  [ "$(cksum "$(engine_dir)/$ENGINE_EXEC_macos_arm64")" = "$before" ] || fail "expected the unpacked engine to be left alone"
+}
+
+test_refresh_uses_the_archive_when_the_pinned_version_differs() {
+  new_home
+  engine_fixture_setup macos-arm64
+  run_install install
+  assert_status 0
+  # An older engine is in the folder (a previous install pinned another version).
+  write_engine_exec "$(engine_dir)" "$ENGINE_EXEC_macos_arm64" 1.2025.7
+  : > "$HERDR_APP_HOME/.curl-log"
+  local archive="$TEST_ROOT/engine-prefetched.zip"
+  engine_prefetched "$archive"
+  local before
+  before=$(cksum "$archive")
+
+  PLANTUML_ARCHIVE="$archive" run_install refresh
+  assert_status 0
+  # The pinned engine came from the archive, not from a download.
+  local version
+  version="$("$(engine_dir)/$ENGINE_EXEC_macos_arm64" -version 2>&1)"
+  grep -qF 'PlantUML version 1.2026.10' <<< "$version" || fail "expected the pinned engine to be unpacked, got: $version"
+  [ ! -s "$HERDR_APP_HOME/.curl-log" ] || fail "expected refresh not to download, curl was called: $(curl_log)"
+  assert_exists "$archive"
+  [ "$(cksum "$archive")" = "$before" ] || fail "expected the archive file to be left untouched"
+}
+
 test_refresh_stays_installed_when_the_download_fails() {
   new_home
   engine_fixture_setup macos-arm64

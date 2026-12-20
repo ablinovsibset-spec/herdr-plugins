@@ -189,3 +189,98 @@ test_each_supported_platform_downloads_its_own_pinned_archive() {
     rm -rf "${TEST_ROOT:?}/home"
   done
 }
+
+# --- A pre-fetched archive: PLANTUML_ARCHIVE ----------------------------------------------------
+# PLANTUML_ARCHIVE names an archive fetched on another machine: the offline route for the engine.
+# It is verified against the pin exactly like a download (byte size, then SHA-256) before anything
+# is unpacked; curl is never invoked; the user's archive file survives every run byte for byte.
+# A failure behaves like a failed download — a warning, the Files patch stays, no engine folder.
+
+test_plantuml_archive_installs_the_engine_without_a_download() {
+  new_home
+  engine_fixture_setup macos-arm64
+  local archive="$TEST_ROOT/engine-prefetched.zip"
+  engine_prefetched "$archive"
+  local before
+  before=$(cksum "$archive")
+
+  PLANTUML_ARCHIVE="$archive" run_install install
+  assert_status 0
+  # The engine was unpacked and verified — without a single curl invocation.
+  assert_exists "$(engine_dir)/$ENGINE_EXEC_macos_arm64"
+  [ -x "$(engine_dir)/$ENGINE_EXEC_macos_arm64" ] || fail "expected the engine executable to be runnable"
+  assert_no_staged_engine
+  assert_no_out "warning"
+  [ ! -s "$HERDR_APP_HOME/.curl-log" ] || fail "expected no curl call with PLANTUML_ARCHIVE set: $(curl_log)"
+  # The success line names the archive it came from, and the user's file survived byte for byte.
+  assert_stdout "$archive"
+  assert_exists "$archive"
+  [ "$(cksum "$archive")" = "$before" ] || fail "expected the archive file to be left untouched"
+}
+
+test_plantuml_archive_with_a_wrong_hash_is_never_unpacked() {
+  new_home
+  engine_fixture_setup macos-arm64
+  engine_fixture_wrong_hash # same size, another byte: the SHA-256 check is what rejects it
+  local archive="$TEST_ROOT/engine-prefetched.zip"
+  engine_prefetched "$archive"
+  local before
+  before=$(cksum "$archive")
+
+  PLANTUML_ARCHIVE="$archive" run_install install
+  assert_failed_download_but_installed
+  assert_out "SHA-256"
+  assert_out "re-running install with a network retries the download" # the same fallback wording
+  [ ! -s "$HERDR_APP_HOME/.curl-log" ] || fail "expected no curl call with PLANTUML_ARCHIVE set: $(curl_log)"
+  assert_exists "$archive"
+  [ "$(cksum "$archive")" = "$before" ] || fail "expected the archive file to be left untouched"
+}
+
+test_plantuml_archive_truncated_is_rejected_by_the_byte_size() {
+  new_home
+  engine_fixture_setup macos-arm64
+  engine_fixture_truncated # half the bytes: the byte-size check is what rejects it
+  local archive="$TEST_ROOT/engine-prefetched.zip"
+  engine_prefetched "$archive"
+  local before
+  before=$(cksum "$archive")
+
+  PLANTUML_ARCHIVE="$archive" run_install install
+  assert_failed_download_but_installed
+  assert_out "incomplete"
+  assert_out "expected $FIXTURE_SIZE bytes"
+  assert_no_out "SHA-256 check" # the size check stops it before the hash
+  [ ! -s "$HERDR_APP_HOME/.curl-log" ] || fail "expected no curl call with PLANTUML_ARCHIVE set: $(curl_log)"
+  assert_exists "$archive"
+  [ "$(cksum "$archive")" = "$before" ] || fail "expected the archive file to be left untouched"
+}
+
+test_plantuml_archive_pointing_at_a_missing_file_only_warns() {
+  new_home
+  engine_fixture_setup macos-arm64
+  local archive="$TEST_ROOT/never-fetched.zip"
+
+  PLANTUML_ARCHIVE="$archive" run_install install
+  assert_failed_download_but_installed
+  assert_out "$archive" # the warning names the path that was not there
+  [ ! -s "$HERDR_APP_HOME/.curl-log" ] || fail "expected no curl call with PLANTUML_ARCHIVE set: $(curl_log)"
+}
+
+test_engine_up_to_date_wins_over_plantuml_archive() {
+  new_home
+  engine_fixture_setup macos-arm64
+  run_install install
+  assert_status 0
+  : > "$HERDR_APP_HOME/.curl-log" # only the second run's calls count
+  local before
+  before=$(cksum "$(engine_dir)/$ENGINE_EXEC_macos_arm64")
+  # Even an archive that would fail its checks is not looked at: the folder already holds the pin.
+  printf 'not an archive\n' > "$TEST_ROOT/engine-prefetched.zip"
+
+  PLANTUML_ARCHIVE="$TEST_ROOT/engine-prefetched.zip" run_install install
+  assert_status 0
+  assert_stdout "already unpacked in $(engine_dir), skipping the download"
+  assert_no_out "warning"
+  [ ! -s "$HERDR_APP_HOME/.curl-log" ] || fail "expected no curl call with PLANTUML_ARCHIVE set: $(curl_log)"
+  [ "$(cksum "$(engine_dir)/$ENGINE_EXEC_macos_arm64")" = "$before" ] || fail "expected the unpacked engine to be left alone"
+}

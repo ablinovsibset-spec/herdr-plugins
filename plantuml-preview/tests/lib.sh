@@ -336,6 +336,15 @@ engine_fixture_truncated() {
   STUB_CURL_FILE="$TEST_ROOT/engine-truncated.zip"
 }
 
+# engine_prefetched PATH: the fixture the download stub would deliver, copied to PATH as an archive
+# fetched on another machine, with the stub's fixture cleared — with PLANTUML_ARCHIVE pointing at
+# PATH the installer must not reach for curl, and the stub refuses any call it gets.
+engine_prefetched() {
+  [ -n "${STUB_CURL_FILE:-}" ] || fail "engine_prefetched: no fixture to copy (run engine_fixture_setup first)"
+  cp "$STUB_CURL_FILE" "$1" || fail "could not build the pre-fetched archive at $1"
+  STUB_CURL_FILE=""
+}
+
 # assert_no_staged_engine: no staged archive and no hidden staging folder is left anywhere in the
 # Herdr home (the engine folder itself, when the download succeeded, is not staged).
 assert_no_staged_engine() {
