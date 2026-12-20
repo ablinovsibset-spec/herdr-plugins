@@ -312,6 +312,85 @@ test_refresh_rolls_back_when_interrupted_at_the_check() {
   assert_no_leftover_temp_files
 }
 
+# home_with_older_modules: an installed home whose clone carries other sibling modules than the
+# plugin's — what an earlier version of the plugin shipped (the plugin was updated since). A refresh
+# overwrites them; a refresh that fails afterwards must put these back.
+home_with_older_modules() {
+  new_home
+  run_install install
+  assert_status 0
+  printf 'the glue an earlier version of the plugin shipped\n' > "$(clone_dir)/plantuml-preview.js"
+  printf 'the logic an earlier version of the plugin shipped\n' > "$(clone_dir)/plantuml-preview-logic.js"
+  stub_log_clear # the status calls are counted per run
+}
+
+test_refresh_rolls_back_to_the_installed_modules_when_the_check_fails() {
+  home_with_older_modules
+  local before
+  before=$(snapshot)
+
+  STUB_FAIL_CHECK=1 run_install refresh
+  assert_nonzero
+  assert_out "rolling back"
+  [ "$(snapshot)" = "$before" ] || fail "expected the home to be exactly as before the run"
+  assert_no_out "could not restore" # the rollback had a backup for everything it had overwritten
+  assert_no_leftover_temp_files
+}
+
+test_refresh_rolls_back_to_the_installed_modules_when_interrupted_at_the_final_status() {
+  # The final Herdr command of a refresh is its status, after the check: every write is done by then.
+  home_with_older_modules
+  local before
+  before=$(snapshot)
+
+  STUB_SIGNAL_ON='status@2' run_install refresh
+  assert_nonzero
+  assert_out "interrupted"
+  [ "$(snapshot)" = "$before" ] || fail "expected the home to be exactly as before the run"
+  assert_no_out "could not restore"
+  assert_no_leftover_temp_files
+}
+
+# stale_standalone_home_with_modules: a stale standalone clone that still carries the sibling
+# modules (installed by an earlier version of the plugin, then Herdr was updated). Its refresh
+# re-creates the clone and sets the old one aside whole; a refresh that fails afterwards must bring
+# that old clone back as it was, its own modules included.
+stale_standalone_home_with_modules() {
+  stale_standalone_home
+  printf 'the glue an earlier version of the plugin shipped\n' > "$(clone_dir)/plantuml-preview.js"
+  printf 'the logic an earlier version of the plugin shipped\n' > "$(clone_dir)/plantuml-preview-logic.js"
+}
+
+test_refresh_restores_the_stale_clone_with_its_modules_when_the_reclone_check_fails() {
+  stale_standalone_home_with_modules
+  local before
+  before=$(snapshot)
+
+  STUB_FAIL_CHECK=1 run_install refresh
+  assert_nonzero
+  assert_out "rolling back"
+  [ "$(snapshot)" = "$before" ] || fail "expected the home to be exactly as before the run"
+  assert_whole_line_count "$(clone_dir)/main.js" "$ANCHOR_HEADER" 0 # the stale clone is back
+  grep -qF 'earlier version of the plugin shipped' "$(clone_dir)/plantuml-preview.js" \
+    || fail "expected the stale clone's own modules to be back"
+  assert_no_leftover_temp_files
+}
+
+test_refresh_restores_the_stale_clone_with_its_modules_when_interrupted_at_the_final_status() {
+  stale_standalone_home_with_modules
+  local before
+  before=$(snapshot)
+
+  STUB_SIGNAL_ON='status@2' run_install refresh
+  assert_nonzero
+  assert_out "interrupted"
+  [ "$(snapshot)" = "$before" ] || fail "expected the home to be exactly as before the run"
+  assert_whole_line_count "$(clone_dir)/main.js" "$ANCHOR_HEADER" 0
+  grep -qF 'earlier version of the plugin shipped' "$(clone_dir)/plantuml-preview-logic.js" \
+    || fail "expected the stale clone's own modules to be back"
+  assert_no_leftover_temp_files
+}
+
 test_refresh_reapplies_the_note() {
   new_home
   run_install install

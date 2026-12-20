@@ -244,7 +244,8 @@ engine_dir() { printf '%s\n' "$HERDR_APP_HOME/plantuml-preview"; }
 # builds a small fixture archive with the stock `zip`, computes its real size and SHA-256 with the
 # real shasum, and points install.sh's pinned records at those. `shasum` and `unzip` stay real
 # throughout: every check the installer makes against the fixture is the check it makes against the
-# real download. These three system tools are the suite's only ones beyond bash.
+# real download. `shasum`, `unzip` and `zip` are the suite's system tools beyond bash; its one
+# other tool is `node`, for the case that reads the logic module's own records (logic_engine_record).
 
 # The pinned asset and executable names (research notes on spec #18, section 4). Each Linux archive
 # is a flat list of the executable and the runtime's shared libraries; the executable's name, which
@@ -276,17 +277,28 @@ write_engine_exec() {
   chmod +x "$1/$2"
 }
 
+# engine_platform PLATFORM: the stub uname reports PLATFORM to the installer (its uname case
+# computes the same ids: macos-arm64, linux-amd64, linux-arm64).
+engine_platform() {
+  case "$1" in
+    macos-arm64) export STUB_UNAME_S="Darwin" STUB_UNAME_M="arm64" ;;
+    linux-amd64) export STUB_UNAME_S="Linux" STUB_UNAME_M="x86_64" ;;
+    linux-arm64) export STUB_UNAME_S="Linux" STUB_UNAME_M="aarch64" ;;
+    *) fail "engine_platform: unknown platform $1" ;;
+  esac
+}
+
 # engine_fixture_setup PLATFORM: simulate PLATFORM (a stub uname), build the fixture archive for it
 # (the platform's executable plus one shared library, flat like the real Linux archives), compute
 # its real size and SHA-256, write the matching pins file and point STUB_CURL_FILE at the fixture.
 # FIXTURE_SIZE and FIXTURE_SHA record the values for the case's own assertions.
 engine_fixture_setup() {
   local platform="$1" exec_name
+  engine_platform "$platform"
   case "$platform" in
-    macos-arm64) exec_name=$ENGINE_EXEC_macos_arm64; export STUB_UNAME_S="Darwin" STUB_UNAME_M="arm64" ;;
-    linux-amd64) exec_name=$ENGINE_EXEC_linux_amd64; export STUB_UNAME_S="Linux" STUB_UNAME_M="x86_64" ;;
-    linux-arm64) exec_name=$ENGINE_EXEC_linux_arm64; export STUB_UNAME_S="Linux" STUB_UNAME_M="aarch64" ;;
-    *) fail "engine_fixture_setup: unknown platform $platform" ;;
+    macos-arm64) exec_name=$ENGINE_EXEC_macos_arm64 ;;
+    linux-amd64) exec_name=$ENGINE_EXEC_linux_amd64 ;;
+    linux-arm64) exec_name=$ENGINE_EXEC_linux_arm64 ;;
   esac
   local src="$TEST_ROOT/engine-src"
   rm -rf "$src" "$TEST_ROOT/engine-fixture.zip"
@@ -336,4 +348,27 @@ assert_no_staged_engine() {
 assert_no_engine_leftovers() {
   assert_missing "$(engine_dir)"
   assert_no_staged_engine
+}
+
+# --- The logic module's engine records ----------------------------------------------------------
+# The engine pins exist twice, by decision: the installer's bash records (what a real download is
+# verified against) and the logic module's copy (pinned to the research notes on spec #18, section
+# 4, by the logic suite's engine.test.mjs). The cases above swap the bash records for fixture
+# values; the one that compares the shipped records (cases/pins.sh) takes the module's from here.
+
+# logic_engine_record PLATFORM: LOGIC_VERSION, LOGIC_ASSET, LOGIC_BYTES and LOGIC_SHA become the
+# logic module's pinned engine record for PLATFORM — ENGINE_VERSION and enginePlatform's record,
+# printed by node, which imports the real module (the way its own tests do; it is never read as
+# text). NODE_BIN is the caller's node that run.sh located before pinning the toolset.
+logic_engine_record() {
+  [ -n "$NODE_BIN" ] || fail "the suite needs node to read the logic module's engine records"
+  local line
+  line=$("$NODE_BIN" --input-type=module -e '
+    const { pathToFileURL } = await import("node:url");
+    const { ENGINE_VERSION, enginePlatform } = await import(pathToFileURL(process.argv[1]));
+    const archive = enginePlatform(process.argv[2]);
+    if (!archive.supported) { console.error(`the logic module has no pinned record for ${process.argv[2]}`); process.exit(1); }
+    console.log([ENGINE_VERSION, archive.asset, archive.bytes, archive.sha256].join("|"));
+  ' "$PLUGIN_DIR/mods/my-files/plantuml-preview-logic.js" "$1") || fail "node could not read the logic module's engine record for $1"
+  IFS='|' read -r LOGIC_VERSION LOGIC_ASSET LOGIC_BYTES LOGIC_SHA <<< "$line"
 }
