@@ -91,7 +91,7 @@ export function previewToggleRow(view, t, bare) {
 // diagram and the panel width last reported by on_size_change.
 export function previewBody(view, t) {
   const pp = view.pp;
-  if (!isLive(view, pp, view.file)) return div();
+  if (!isLive(view, pp)) return div();
   if (pp.error !== null) return div().id("puml-preview").flex_1().min_h(0).p(PREVIEW_PADDING_PX / 2).text_color(t.dim).child(pp.error);
   return v_flex().id("puml-preview-pane").flex_1().min_h(0)
     .child(previewZoomRow(view, t))
@@ -107,8 +107,8 @@ function previewZoomRow(view, t) {
     div().id(id).cursor_pointer().rounded(7).px(8).py(2).text_size(12).text_color(t.dim)
       .hover(s => s.bg(t.hover)).on_click((_e, cx) => press(view, cx)).child(label);
   return h_flex().id("puml-zoom-row").flex_none().px(14).pt(2).pb(6).gap(6).items_center()
-    .child(button("puml-zoom-out", "−", previewZoomOut))
-    .child(button("puml-zoom-in", "+", previewZoomIn))
+    .child(button("puml-zoom-out", "−", (v, cx) => previewZoom(v, cx, -1)))
+    .child(button("puml-zoom-in", "+", (v, cx) => previewZoom(v, cx, 1)))
     .child(button("puml-zoom-fit", "Fit", previewZoomFit));
 }
 
@@ -146,27 +146,22 @@ function currentFactor(pp) {
   return fitFactor(widest, pp.panelWidth);
 }
 
-// isLive(VIEW, PP, PATH): the preview PP is still the one this view copy shows for PATH — not
-// reset, not replaced, not switched off, and the file did not change. Every asynchronous step
+// isLive(VIEW, PP): the preview PP is still the one this view copy shows — not reset, not
+// replaced, not switched off. The path guard pins the invariant the callers rely on: a live
+// preview always belongs to the open file (the hook nulls `view.pp` at the start of every `show`
+// call, before the file changes), so no caller has to name the path. Every asynchronous step
 // checks it around its awaits: a preview left while a step was pending must not touch the view
 // afterwards.
-function isLive(view, pp, path) {
-  return !!pp && pp.on === true && view.pp === pp && view.file === path && pp.path === path;
+function isLive(view, pp) {
+  return !!pp && pp.on === true && view.pp === pp && pp.path === view.file;
 }
 
-// previewZoomIn / previewZoomOut (VIEW, CX): one ladder step up or down from the factor in force
+// previewZoom(VIEW, CX, DIRECTION): one ladder step up (+1) or down (−1) from the factor in force
 // (in Fit mode that is the fit factor), clamped at the ends of the ladder.
-function previewZoomIn(view, cx) {
+function previewZoom(view, cx, direction) {
   const pp = view.pp;
-  if (!isLive(view, pp, view.file)) return;
-  pp.factor = zoomStep(currentFactor(pp), 1);
-  cx.notify();
-}
-
-function previewZoomOut(view, cx) {
-  const pp = view.pp;
-  if (!isLive(view, pp, view.file)) return;
-  pp.factor = zoomStep(currentFactor(pp), -1);
+  if (!isLive(view, pp)) return;
+  pp.factor = zoomStep(currentFactor(pp), direction);
   cx.notify();
 }
 
@@ -174,7 +169,7 @@ function previewZoomOut(view, cx) {
 // time the body is built.
 function previewZoomFit(view, cx) {
   const pp = view.pp;
-  if (!isLive(view, pp, view.file)) return;
+  if (!isLive(view, pp)) return;
   pp.factor = null;
   cx.notify();
 }
@@ -204,7 +199,7 @@ function previewPanelResized(view, box, cx) {
 function previewToggle(view, cx) {
   if (checking()) return;
   const pp = view.pp;
-  if (isLive(view, pp, view.file)) {
+  if (isLive(view, pp)) {
     stopPreviewWork(pp);
   } else if (view.file) {
     const previous = pp && pp.path === view.file ? pp : null;
@@ -252,14 +247,14 @@ function startWatchLoop(view, cx) {
   const absolute = under(root, path);
   cx.spawn(async taskCx => {
     for (;;) {
-      if (!isLive(view, pp, path)) return;
+      if (!isLive(view, pp)) return;
       let changed;
       try {
         pp.watch = watchFolder(watched);
         changed = await pp.watch;
       } catch { return; }
       pp.watch = null;
-      if (!isLive(view, pp, path)) return;
+      if (!isLive(view, pp)) return;
       if (!changed.includes(absolute)) continue;
       scheduleDebouncedRender(view, taskCx);
     }
@@ -273,7 +268,7 @@ function startWatchLoop(view, cx) {
 function startAppearancePoll(view, cx) {
   const pp = view.pp;
   pp.poll = cx.timer.every(APPEARANCE_POLL_MS, pollCx => {
-    if (!isLive(view, pp, pp.path)) return;
+    if (!isLive(view, pp)) return;
     const dark = settings()?.dark === true;
     if (pp.dark === dark) return;
     pp.dark = dark;
@@ -329,11 +324,11 @@ function startRender(view, cx) {
 // process at a time, and the picture is always the last state's.
 async function runRender(view) {
   const pp = view.pp;
-  if (!isLive(view, pp, view.file)) return;
+  if (!isLive(view, pp)) return;
   pp.busy = true;
   try {
     await renderNow(view);
-    while (isLive(view, pp, pp.path) && pp.dirty) {
+    while (isLive(view, pp) && pp.dirty) {
       pp.dirty = false;
       await renderNow(view);
     }
@@ -416,7 +411,7 @@ async function renderNow(view) {
     // A file that has vanished shows the stock wording (an open that already found it gone shows
     // it through the stock error element anyway).
     const text = await readTextFile(under(root, path), { on: null });
-    if (!isLive(view, pp, path)) return;
+    if (!isLive(view, pp)) return;
     if (text === null) { pp.error = GONE_MESSAGE; return; }
     // What runs the render.
     const engine = await lookupEngine();
@@ -434,12 +429,12 @@ async function renderNow(view) {
       result = await exec(engine.command[0], [...engine.command.slice(1), ...call.argv],
         { cwd: call.cwd, timeout: call.timeoutMs });
     } catch (error) {
-      if (!isLive(view, pp, path)) return;
+      if (!isLive(view, pp)) return;
       pp.error = errorText(error);
       return;
     }
     // The picture belongs to the copy that asked for it; anything else deletes its folder.
-    if (!isLive(view, pp, path)) return;
+    if (!isLive(view, pp)) return;
     if (result.code !== 0) {
       pp.error = renderErrorMessage(result.code, result.stderr);
       return;
