@@ -206,9 +206,9 @@ export function command(text, click) {
       }
       if (!closed) throw new Error("unclosed double quote in the custom command");
     } else if (c === "\\") {
+      standalone = null;
       if (i + 1 < text.length) {
         token += text[i + 1];
-        standalone = null;
         i += 2;
       } else {
         token += "\\";
