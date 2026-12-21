@@ -7,7 +7,9 @@
 //
 // In file order: detection and the pick, the handler's decision table, the custom command
 // grammar, and the handler-order hint.
-import { PRESETS } from "./presets.js";/**
+import { PRESETS } from "./presets.js";
+
+/**
  * The presets found on this machine, in the spec's preference order. The input is the probe
  * results as the detection runner (link.js, #34) produced them, in whatever order it probed:
  * one `{ id, app, launcher }` per preset — whether the app (the macOS bundle, on Linux the
