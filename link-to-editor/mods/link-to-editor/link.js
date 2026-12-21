@@ -165,7 +165,8 @@ export async function handleLink(click) {
     result = decide({ link, source }, state);
     // A custom command's {repo} is the one thing the settings cannot know ahead of the click:
     // resolved here, only for a launch that names it, after the pass rows let the click through.
-    if (result.action === "launch" && result.target.editor.custom && state.commandText?.includes("{repo}")) {
+    if (result.action === "launch" && result.target.editor.custom &&
+        typeof state.commandText === "string" && state.commandText.includes("{repo}")) {
       const repo = await resolveRepo(parentFolder(link.path));
       if (repo) result = decide({ link: { ...link, repo }, source }, state);
     }
