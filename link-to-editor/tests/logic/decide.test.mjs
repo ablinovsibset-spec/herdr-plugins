@@ -1,0 +1,109 @@
+// The handler's decision table (spec #32), row by row, in the order the spec fixes: pass for
+// everything the stock opener or another mod must keep doing, configure when no editor resolved,
+// launch with the argv the chosen editor takes. Pinned here: the "herdr" mode passes before
+// anything else is looked at; the pass filters run before any editor is resolved; while
+// herdr-app check runs nothing is launched; the target carries the argv (or the app-only marker).
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+import { decide } from "../../mods/link-to-editor/logic.js";
+import { click, state, detectFound } from "./fixtures.mjs";
+
+describe("decide: the pass rows, in the spec's order", () => {
+  test("the \"herdr\" mode passes before anything else is looked at", () => {
+    const s = state({ mode: "herdr", setting: "zed", found: detectFound("zed") });
+    assert.deepEqual(decide(click({ kind: "url" }), s),
+      { action: "pass", reason: "mode-herdr", target: null });
+    assert.deepEqual(decide(click(), s),
+      { action: "pass", reason: "mode-herdr", target: null });
+  });
+
+  test("a link that is not a file passes", () => {
+    assert.deepEqual(decide(click({ kind: "url" }), state()),
+      { action: "pass", reason: "not-file", target: null });
+  });
+
+  test("a link without a path (remote, unresolved, non-UTF-8) passes", () => {
+    assert.deepEqual(decide(click({ path: null }), state()),
+      { action: "pass", reason: "no-path", target: null });
+  });
+
+  test("a file on another machine passes", () => {
+    assert.deepEqual(decide(click({ machine: "build-farm" }), state()),
+      { action: "pass", reason: "other-machine", target: null });
+  });
+
+  test("a folder passes", () => {
+    assert.deepEqual(decide(click({ path: "/Users/me/proj" }), state()),
+      { action: "pass", reason: "is-folder", target: null });
+  });
+
+  test("a known binary extension passes — even before the file is checked for existence", () => {
+    assert.deepEqual(decide(click({ path: "/out/nowhere/diagram.png" }), state()),
+      { action: "pass", reason: "is-binary", target: null });
+  });
+
+  test("a path that does not exist passes", () => {
+    assert.deepEqual(decide(click({ path: "/Users/me/proj/src/nope.ts" }), state()),
+      { action: "pass", reason: "missing", target: null });
+  });
+
+  test("while herdr-app check runs, nothing is launched — even with an editor found", () => {
+    const s = state({ checking: true, setting: "zed", found: detectFound("zed") });
+    assert.deepEqual(decide(click(), s),
+      { action: "pass", reason: "checking", target: null });
+  });
+});
+
+describe("decide: no editor resolved", () => {
+  test("nothing found and nothing pinned asks for the settings", () => {
+    assert.deepEqual(decide(click(), state()),
+      { action: "configure", reason: "no-editor", target: null });
+  });
+
+  test("a custom setting with no command text is no editor either", () => {
+    assert.deepEqual(decide(click(), state({ setting: "custom", commandText: null })),
+      { action: "configure", reason: "no-editor", target: null });
+    assert.deepEqual(decide(click(), state({ setting: "custom", commandText: "   " })),
+      { action: "configure", reason: "no-editor", target: null });
+  });
+});
+
+describe("decide: launch", () => {
+  test("the first found editor launches at the line and column", () => {
+    const result = decide(click(), state({ found: detectFound("zed") }));
+    assert.equal(result.action, "launch");
+    assert.equal(result.reason, "editor");
+    assert.equal(result.target.editor.id, "zed");
+    assert.equal(result.target.appOnly, false);
+    assert.deepEqual(result.target.argv, ["zed", "--line", "42:7", "/Users/me/proj/src/app.ts"]);
+  });
+
+  test("the pinned editor wins over the found order", () => {
+    const s = state({ setting: "vscode", found: detectFound("zed", "vscode") });
+    const result = decide(click(), s);
+    assert.deepEqual(result.target.argv, ["code", "-g", "/Users/me/proj/src/app.ts:42:7"]);
+  });
+
+  test("the custom command launches through the grammar", () => {
+    const s = state({ setting: "custom", commandText: "subl {path}:{line}:{col}" });
+    const result = decide(click(), s);
+    assert.deepEqual(result.target.editor, { custom: true });
+    assert.equal(result.target.appOnly, false);
+    assert.deepEqual(result.target.argv, ["subl", "/Users/me/proj/src/app.ts:42:7"]);
+  });
+
+  test("an app-only find launches without a position: no argv, the appOnly marker set", () => {
+    const s = state({ found: detectFound({ id: "idea", app: true, launcher: false }) });
+    const result = decide(click(), s);
+    assert.equal(result.action, "launch");
+    assert.equal(result.reason, "editor");
+    assert.equal(result.target.editor.id, "idea");
+    assert.equal(result.target.appOnly, true);
+    assert.equal(result.target.argv, null);
+  });
+
+  test("a link without a line launches without a position", () => {
+    const result = decide(click({ line: null, col: null }), state({ found: detectFound("zed") }));
+    assert.deepEqual(result.target.argv, ["zed", "/Users/me/proj/src/app.ts"]);
+  });
+});

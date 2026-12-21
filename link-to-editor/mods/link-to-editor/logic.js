@@ -1,0 +1,237 @@
+// Pure decisions for link-to-editor, the plugin that opens a clicked file path in the person's
+// editor at the line. No imports, no I/O, nothing from "herdr": every function here is a function
+// of its input, so it runs unchanged in Herdr's QuickJS mod runtime and under `node --test`
+// (tests/logic/*.test.mjs). The handler module (link.js, ticket #34) performs these decisions —
+// it probes the machine, runs detect() on the probe results, and execs the argv decide() aims at;
+// the installer (#35) prints the order hint this module words.
+//
+// In file order: detection and the pick, the handler's decision table, the custom command
+// grammar, and the handler-order hint.
+import { PRESETS } from "./presets.js";/**
+ * The presets found on this machine, in the spec's preference order. The input is the probe
+ * results as the detection runner (link.js, #34) produced them, in whatever order it probed:
+ * one `{ id, app, launcher }` per preset — whether the app (the macOS bundle, on Linux the
+ * command itself) and the launcher (the command, or the launcher inside the bundle) were found.
+ * Extra fields are ignored and unknown ids are dropped. A preset is found when its launcher was
+ * found, or when only its app was found and the preset can open without a position (the spec
+ * opens the file without a position then); an app-only find of a preset that cannot, counts as
+ * not found.
+ *
+ * @param {Array<{ id: string, app?: boolean, launcher?: boolean }>} probes
+ * @returns {Array<{ id: string, app: boolean, launcher: boolean, preset: object }>}
+ */
+export function detect(probes) {
+  const byId = new Map((Array.isArray(probes) ? probes : []).map((p) => [p.id, p]));
+  const found = [];
+  for (const preset of PRESETS) {
+    const probed = byId.get(preset.id);
+    if (!probed) continue;
+    const app = probed.app === true;
+    const launcher = probed.launcher === true;
+    if (launcher || (app && preset.canOpenWithoutPosition)) {
+      found.push({ id: preset.id, app, launcher, preset });
+    }
+  }
+  return found;
+}
+
+/**
+ * The editor to use, from the `link-to-editor.editor` setting and what detection found. The
+ * pinned preset wins when it is found; otherwise the first found (the preference order); when
+ * nothing was found, none. `"custom"` picks the custom command whatever was found — the setting
+ * says the person uses one; whether the command text is usable is decide()'s business.
+ *
+ * @param {string|null|undefined} setting   a preset id, "custom", or nothing pinned
+ * @param {Array} found                     detect()'s output
+ * @returns {object|{ custom: true }|null}  a found entry, the custom marker, or null
+ */
+export function pick(setting, found) {
+  if (setting === "custom") return { custom: true };
+  const list = Array.isArray(found) ? found : [];
+  const pinned = list.find((e) => e.id === setting);
+  return pinned ?? list[0] ?? null;
+}
+
+/**
+ * The handler's decision for one click, row by row of the spec's table, in the table's order —
+ * the first matching row answers. `click` is what handleLink gets ({ link, source }); `state` is
+ * what the handler knows: the `link-to-editor.mode` setting (`"herdr"` passes before anything
+ * else is looked at), this machine spelled exactly as `source.machine` spells it, whether
+ * `herdr-app check` runs (`checking()` — nothing is launched then), the `link-to-editor.editor`
+ * setting, detect()'s cached output, the `link-to-editor.command` text, and the fs answers as
+ * predicates (folder, known binary extension, exists) — the handler's reality, decided here only
+ * by order.
+ *
+ * `pass` hands the click on (the next mod, else the usual opener target); `configure` is the
+ * spec's "no editor resolved" row — the handler toasts a pointer to the settings and passes;
+ * `launch` carries the target: `{ editor, argv, appOnly }`, where argv is what to exec (built
+ * from the preset's grammar, or the custom command through command()) and `appOnly` marks an
+ * app-only find — no launcher argv exists; the handler opens without a position and hints at the
+ * launcher once. The table's launch-failure row is runtime, the handler's: an error thrown here
+ * (a broken custom command, command() naming the placeholder) is that row's toast-then-pass.
+ *
+ * @param {{ link?: object, source?: object }} click
+ * @param {{ mode?: string, machine?: *, checking?: boolean, setting?: string|null,
+ *           found?: Array, commandText?: string|null, exists: (p: string) => boolean,
+ *           isFolder: (p: string) => boolean, isBinary: (p: string) => boolean }} state
+ * @returns {{ action: "pass"|"configure"|"launch", reason: string, target: object|null }}
+ */
+export function decide(click, state) {
+  const link = click?.link ?? {};
+  const source = click?.source ?? {};
+  if (state?.mode === "herdr") return { action: "pass", reason: "mode-herdr", target: null };
+  if (link.kind !== "file") return { action: "pass", reason: "not-file", target: null };
+  if (!link.path) return { action: "pass", reason: "no-path", target: null };
+  if (source.machine !== state.machine) return { action: "pass", reason: "other-machine", target: null };
+  if (state.isFolder(link.path)) return { action: "pass", reason: "is-folder", target: null };
+  if (state.isBinary(link.path)) return { action: "pass", reason: "is-binary", target: null };
+  if (!state.exists(link.path)) return { action: "pass", reason: "missing", target: null };
+  if (state.checking) return { action: "pass", reason: "checking", target: null };
+
+  const editor = pick(state.setting, state.found);
+  if (editor === null) return { action: "configure", reason: "no-editor", target: null };
+  if (editor.custom && !state.commandText?.trim()) {
+    return { action: "configure", reason: "no-editor", target: null };
+  }
+
+  // A column without a line is no position (the link grammar puts a column behind a line);
+  // null reads as absent, whatever the app spelled it with.
+  const path = link.path;
+  const line = link.line ?? undefined;
+  const col = link.col ?? undefined;
+
+  if (editor.custom) {
+    return {
+      action: "launch",
+      reason: "editor",
+      target: { editor, argv: command(state.commandText, { link: { ...link, line, col } }), appOnly: false },
+    };
+  }
+  if (editor.launcher) {
+    return {
+      action: "launch",
+      reason: "editor",
+      target: { editor, argv: editor.preset.argv({ path, line, col }), appOnly: false },
+    };
+  }
+  return { action: "launch", reason: "editor", target: { editor, argv: null, appOnly: true } };
+}
+
+// The placeholders the custom command grammar knows; anything else `{word}` is an error.
+const KNOWN_PLACEHOLDERS = new Set(["path", "line", "col", "repo"]);
+
+/**
+ * The custom command split into argv, one shell-like line: single and double quotes (which may
+ * sit mid-token), backslash escapes (a bare `\x` makes x literal, so `\{path\}` never expands;
+ * inside double quotes only `\"` and `\\` escape), whitespace between arguments, an unclosed
+ * quote is an error. A quoted but empty token stays an empty argument, as a shell keeps it.
+ *
+ * `{path}`, `{line}`, `{col}` and `{repo}` expand wherever they stand — bare or inside double
+ * quotes, never inside single quotes — and their value is never re-split: the placeholder is one
+ * argument's worth of text even when the path contains spaces. `{line}` and `{col}` are `1`
+ * without a line (and `{col}` is `1` when the link has a line but no column). A token whose
+ * entire bare text is `{repo}` — a standalone `{repo}` — is dropped when the file is not in a
+ * repository; inside a larger token (`--repo={repo}`) it expands to an empty string there.
+ * Braces that are not a placeholder shape (`awk '{print $1}'`) stay literal text.
+ *
+ * @param {string} text           the `link-to-editor.command` setting, one line
+ * @param {{ link?: object }} click   the link supplies path, line, col and repo
+ * @returns {string[]}            the argv; exec argv[0] with the rest
+ * @throws {Error}                an unknown `{word}` (naming it) or an unclosed quote
+ */
+export function command(text, click) {
+  if (typeof text !== "string") throw new TypeError("the custom command must be one line of text");
+  const link = click?.link ?? {};
+  const value = (name) => {
+    if (name === "path") return link.path ?? "";
+    if (name === "line") return String(link.line ?? 1);
+    if (name === "col") return String(link.col ?? 1);
+    return link.repo ?? "";
+  };
+
+  const argv = [];
+  let token = "";
+  let quoted = false;      // the token carries quoted text: even empty it stays an argument
+  let standalone = null;   // a bare placeholder that is the whole token so far: {repo} may be dropped
+  let i = 0;
+  const endToken = () => {
+    if (!(standalone === "repo" && !link.repo) && (token !== "" || quoted)) argv.push(token);
+    token = "";
+    quoted = false;
+    standalone = null;
+  };
+  const expand = (name) => {
+    if (!KNOWN_PLACEHOLDERS.has(name)) {
+      throw new Error(`unknown placeholder {${name}} in the custom command (known: {path}, {line}, {col}, {repo})`);
+    }
+    standalone = token === "" && !quoted ? name : null;
+    token += value(name);
+  };
+
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "'") {
+      quoted = true;
+      standalone = null;
+      const end = text.indexOf("'", i + 1);
+      if (end === -1) throw new Error("unclosed single quote in the custom command");
+      token += text.slice(i + 1, end);
+      i = end + 1;
+    } else if (c === '"') {
+      quoted = true;
+      standalone = null;
+      i++;
+      let closed = false;
+      while (i < text.length) {
+        if (text[i] === "\\" && (text[i + 1] === '"' || text[i + 1] === "\\")) {
+          token += text[i + 1];
+          i += 2;
+        } else if (text[i] === '"') {
+          closed = true;
+          i++;
+          break;
+        } else if (text[i] === "{") {
+          const m = /^\{(\w+)\}/.exec(text.slice(i));
+          if (m) {
+            expand(m[1]);
+            i += m[0].length;
+          } else {
+            token += text[i];
+            i++;
+          }
+        } else {
+          token += text[i];
+          i++;
+        }
+      }
+      if (!closed) throw new Error("unclosed double quote in the custom command");
+    } else if (c === "\\") {
+      if (i + 1 < text.length) {
+        token += text[i + 1];
+        standalone = null;
+        i += 2;
+      } else {
+        token += "\\";
+        i++;
+      }
+    } else if (c === " " || c === "\t") {
+      endToken();
+      i++;
+    } else if (c === "{") {
+      const m = /^\{(\w+)\}/.exec(text.slice(i));
+      if (m) {
+        expand(m[1]);
+        i += m[0].length;
+      } else {
+        token += c;
+        i++;
+      }
+    } else {
+      token += c;
+      standalone = null;
+      i++;
+    }
+  }
+  endToken();
+  return argv;
+}
