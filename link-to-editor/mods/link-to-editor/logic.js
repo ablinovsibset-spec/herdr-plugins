@@ -235,3 +235,30 @@ export function command(text, click) {
   endToken();
   return argv;
 }
+
+/**
+ * The handler-order hint, from the shown layout's `link_handlers` — the ordered list of mods the
+ * layout gives Ctrl-clicks (Cmd-clicks on macOS) to. Null when link-to-editor stands first in it
+ * (nothing is ahead of it), or when the array is missing, empty or not an array. Otherwise one
+ * sentence naming every mod ahead of it, in layout order — the SAME sentence the installer prints
+ * at the end of install (#35), because both print this function's return; the wording has no
+ * other home. When link-to-editor is not in the array at all — the installer's case, before
+ * Herdr has added the mod to the layout — every entry counts as ahead of it, so the hint still
+ * fires while a file-link mod shares the layout.
+ *
+ * The caller decides which entries are file-link mods at all; this function only reads positions.
+ *
+ * @param {string[]|null|undefined} handlers   the layout's link_handlers
+ * @param {string} mod                         this mod's id ("link-to-editor")
+ * @returns {string|null}                      the hint sentence, or null: nothing is ahead
+ */
+export function orderHint(handlers, mod) {
+  if (!Array.isArray(handlers) || handlers.length === 0) return null;
+  const at = handlers.indexOf(mod);
+  const ahead = (at === -1 ? handlers : handlers.slice(0, at)).filter((name) => name !== mod);
+  if (ahead.length === 0) return null;
+  const names = ahead.join(", ");
+  const verb = ahead.length === 1 ? "passes" : "pass";
+  return `link_handlers puts ${names} ahead of ${mod} in this layout: file links reach ${names} ` +
+    `first, and ${mod} sees a click only when ${names} ${verb}.`;
+}
