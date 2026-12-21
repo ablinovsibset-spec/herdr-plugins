@@ -301,3 +301,41 @@ export function isBinaryPath(path) {
   if (dot <= 0) return false;
   return BINARY_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
 }
+
+/**
+ * What a launch-failure toast says: the editor's own words as one line. Escape sequences go
+ * whole (a colored stderr would otherwise leave bracket morsels behind), every remaining control
+ * character becomes a space, lines join with one space and blank ones drop, and the line is
+ * capped with an ellipsis when it runs over. Nothing said comes back as nothing — the caller
+ * picks its fallback.
+ *
+ * @param {string|null|undefined} text   stderr, stdout, or an Error's message
+ * @param {number} [max]                 the cap, 300 characters
+ * @returns {string}
+ */
+export function clipMessage(text, max = 300) {
+  const line = String(text ?? "")
+    .replace(/\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)/g, "") // OSC: title, hyperlink
+    .replace(/\u001B\[[0-9;?]*[A-Za-z]/g, "")                    // CSI: colors, cursor moves
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, " ")         // the rest, newline kept for the split
+    .split("\n")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" ")
+    .replace(/ {2,}/g, " ");
+  if (line.length <= max) return line;
+  return line.slice(0, Math.max(0, max - 1)) + "…";
+}
+
+/**
+ * The launcher hint: the sentence a toast shows when the file opened in the app without a
+ * position because only the app was found — the handler shows it once per app run. The label is
+ * the preset's (`presets.js`), so the sentence names the editor the click actually used.
+ *
+ * @param {string} label   the preset's label ("OpenIDE Pro", "VS Code", …)
+ * @returns {string}
+ */
+export function launcherHint(label) {
+  return `${label} was found without its command-line launcher — the file opens without a line; ` +
+    `install the launcher to open files at the line.`;
+}
