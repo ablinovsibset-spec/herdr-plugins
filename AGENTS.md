@@ -31,13 +31,15 @@ bash space-folder/tests/run.sh            # installer tests; [name-filter] selec
 bash space-folder/tests/logic/run.sh      # decision logic, node --test, no deps, Node 22+
 bash plantuml-preview/tests/run.sh        # installer tests; [name-filter] selects by substring
 bash plantuml-preview/tests/logic/run.sh  # preview logic, node --test, no deps, Node 22+
+bash link-to-editor/tests/run.sh          # installer tests; [name-filter] selects by substring
+bash link-to-editor/tests/logic/run.sh    # link-handler logic, node --test, no deps, Node 22+
 ```
 
 A full installer suite takes tens of seconds per plugin. While a case is red, run only that case — `bash <plugin>/tests/run.sh <name-filter>` works in every plugin — and run the plugin's full suite at checkpoints and before handing off. CI runs the whole matrix on every push, so a local full matrix before pushing is not required.
 
 Real drag behavior, popups, hotkeys and actual cloning commands are verified manually (`herdr plugin link …`) — see each plugin's README. Tests check only the script's external behavior (exit code, output, file tree, stub state), not internals.
 
-CI (`.github/workflows/tests.yml`) runs the seven suites plus ShellCheck on every push and every PR. The matrix is deliberate: the suites pin their own PATH, so `ubuntu-latest` exercises Bash 5 + GNU tools and `macos-latest` Bash 3.2 + BSD tools — both legs are required checks on `main`. ShellCheck (upstream v0.10.0, `-s bash -S warning -e SC2034`) runs on the Ubuntu leg.
+CI (`.github/workflows/tests.yml`) runs the nine suites plus ShellCheck on every push and every PR. The matrix is deliberate: the suites pin their own PATH, so `ubuntu-latest` exercises Bash 5 + GNU tools and `macos-latest` Bash 3.2 + BSD tools — both legs are required checks on `main`. ShellCheck (upstream v0.10.0, `-s bash -S warning -e SC2034`) runs on the Ubuntu leg.
 
 ## Agent skills
 
