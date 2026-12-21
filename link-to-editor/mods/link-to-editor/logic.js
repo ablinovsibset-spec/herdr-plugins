@@ -339,3 +339,37 @@ export function launcherHint(label) {
   return `${label} was found without its command-line launcher — the file opens without a line; ` +
     `install the launcher to open files at the line.`;
 }
+
+// The settings keys, spelled exactly as the spec fixes them (#32): the mode ("external", the
+// default, or "herdr"), the pinned editor (a preset id or "custom"), the custom command text, and
+// the cached detection — the overlay writes these, the link handler reads them.
+export const MODE_KEY = "link-to-editor.mode";
+export const EDITOR_KEY = "link-to-editor.editor";
+export const COMMAND_KEY = "link-to-editor.command";
+export const DETECTED_KEY = "link-to-editor.detected";
+
+// The detection cache's shape: { at: <epoch ms>, probes: [{ id, app, launcher }] }. The overlay
+// re-probes when the cache outlives the TTL; the handler keeps serving the last detection at any
+// age — a click must not pay for a refresh.
+export const DETECTION_TTL_MS = 30 * 60 * 1000;
+
+// The exec timeouts: the launch gives the editor ten seconds (the ticket's number); probes and
+// the {repo} search are five — they only answer existence.
+export const LAUNCH_TIMEOUT_MS = 10000;
+export const PROBE_TIMEOUT_MS = 5000;
+
+/**
+ * Whether the cached detection is still fresh: a real `{ at, probes }` cache whose age sits
+ * inside the TTL. A time in the future is not fresh (no clock runs backwards); anything without
+ * a numeric time or a probes array is not a cache.
+ *
+ * @param {{ at?: unknown, probes?: unknown }|null|undefined} cache   `shared(DETECTED_KEY)`
+ * @param {number} now                                                epoch ms, the caller's clock
+ * @returns {boolean}
+ */
+export function detectionFresh(cache, now) {
+  if (!cache || typeof cache !== "object") return false;
+  if (!Number.isFinite(cache.at) || !Array.isArray(cache.probes)) return false;
+  const age = now - cache.at;
+  return age >= 0 && age < DETECTION_TTL_MS;
+}
