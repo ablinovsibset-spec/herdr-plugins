@@ -1,0 +1,18 @@
+# The handler-order hint, pinned once for both suites (ticket #35): the wording has no other home
+# than orderHint() in mods/link-to-editor/logic.js, and the installer prints its return — this
+# fixture is the one place the two suites compare against, so the sentence they print never drifts.
+#
+# One case per line:
+#   <the layout's link_handlers names, tab-separated, in layout order>	<sentence>
+# The sentence is what orderHint(names, "link-to-editor") returns and what the installer prints
+# (names joined ", ", singular "passes" / plural "pass"). "-" instead of a sentence means null:
+# nothing is printed — the mod stands first, or no file-link mod stands ahead of it.
+# The two suites read their own extra cases elsewhere: the logic suite pins orderHint()'s non-array
+# inputs (null, undefined, a string) inline, and the installer suite pins layouts without the field
+# or with an empty array inline — the tab format cannot carry those.
+editor-links	link-to-editor	link_handlers puts editor-links ahead of link-to-editor in this layout: file links reach editor-links first, and link-to-editor sees a click only when editor-links passes.
+editor-links	files-open-with	link-to-editor	link_handlers puts editor-links, files-open-with ahead of link-to-editor in this layout: file links reach editor-links, files-open-with first, and link-to-editor sees a click only when editor-links, files-open-with pass.
+editor-links	link_handlers puts editor-links ahead of link-to-editor in this layout: file links reach editor-links first, and link-to-editor sees a click only when editor-links passes.
+editor-links	files-open-with	link_handlers puts editor-links, files-open-with ahead of link-to-editor in this layout: file links reach editor-links, files-open-with first, and link-to-editor sees a click only when editor-links, files-open-with pass.
+link-to-editor	editor-links	-
+link-to-editor	-

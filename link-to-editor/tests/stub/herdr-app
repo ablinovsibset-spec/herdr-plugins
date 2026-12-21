@@ -5,8 +5,7 @@
 #   check <folder>  → "check passed: <path>" + a WARN line on stderr, exit 0; fails when the folder
 #                     has no mod.json or main.js, or when a relative import of one of its *.js files
 #                     has no file (as a QuickJS load would)
-# Every invocation is appended to $HERDR_APP_HOME/.stub-log; the number of calls so far per
-# subcommand in $HERDR_APP_HOME/.stub-count-<subcommand> (every call is a new process).
+# Every invocation is appended to $HERDR_APP_HOME/.stub-log (assert_stub_calls reads it).
 # Failure injection: STUB_FAIL_CHECK=<exit> (every check) or STUB_FAIL_CHECK_MOD=<name> (exit 1,
 # only the check of mods/<name>).
 set -u
@@ -16,19 +15,9 @@ log="$home/.stub-log"
 
 printf '%s\n' "$*" >> "$log" 2>/dev/null
 
-# count_call KEY: how many calls with this KEY were made so far, this one included.
-count_call() {
-  local f="$home/.stub-count-$1" n
-  n=$(cat "$f" 2>/dev/null) || n=0
-  n=$((n + 1))
-  printf '%s\n' "$n" > "$f" 2>/dev/null
-  printf '%s\n' "$n"
-}
-
 case "${1:-}" in
   check)
     folder="${2:-}"
-    count_call check
     if [ -z "$folder" ] || [ ! -f "$folder/mod.json" ]; then
       echo "herdr-app check: $folder has no mod.json" >&2
       exit 1

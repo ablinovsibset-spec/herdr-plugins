@@ -136,9 +136,10 @@ fixture_lines() {
   done < "$ORDER_FIXTURE"
 }
 
-# fixture_names LINE: the case line's names (everything before the last tab), one per line.
+# fixture_names LINE: the case's names (everything before the last tab — the sentence is last),
+# one per line.
 fixture_names() {
-  local names="$1" rest="$1" name
+  local rest="${1%$'\t'*}" name
   while [ -n "$rest" ]; do
     case "$rest" in
       *$'\t'*) name=${rest%%$'\t'*}; rest=${rest#*$'\t'} ;;
@@ -150,6 +151,16 @@ fixture_names() {
 
 # fixture_sentence LINE: the case line's sentence (after the last tab); "-" means null.
 fixture_sentence() { printf '%s\n' "${1##*$'\t'}"; }
+
+# fixture_names_as_input LINE: the case's names joined ", " (for failure messages).
+fixture_names_as_input() {
+  local out="" name
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    if [ -z "$out" ]; then out="$name"; else out="$out, $name"; fi
+  done < <(fixture_names "$1")
+  printf '%s\n' "$out"
+}
 
 # fixture_case_names LINE: the case line's names as a JSON array literal, for write_layout.
 fixture_case_names() {

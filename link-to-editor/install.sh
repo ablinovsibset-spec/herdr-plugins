@@ -65,6 +65,8 @@ MOD_ID=link-to-editor
 MOD_FILES="mod.json link.js main.js logic.js presets.js"
 PLUGIN_MOD_DIR="$SCRIPT_DIR/mods/$MOD_ID"
 MOD_DIR="$HERDR_HOME/mods/$MOD_ID"
+# The line the order hint ends with: what the person pastes to their agent (ticket #35's wording).
+PASTE_LINE='Read ~/.config/herdr-app/AGENTS.md, then in my layout put link-to-editor first in link_handlers'
 
 # --- Copy state ---------------------------------------------------------------------------------
 # What this run is carrying through the swap: the previous installed copy waits under a hidden name
@@ -160,6 +162,189 @@ uninstall_mod() {
   fi
 }
 
+# --- The layout scan ----------------------------------------------------------------------------
+# At the end of install and refresh the layouts are read (never written): where the order puts this
+# mod decides who sees a file click first. Layouts are JSON, parsed without jq — pretty-printed as
+# Herdr re-serialises them, or compact as a hand edit may leave them.
+
+# layout_handlers FILE: the string entries of the ROOT "link_handlers" array, one per line. Walks
+# the JSON text character by character, strings and escapes tracked, so only the root-level field
+# answers: a "link_handlers" nested in some block deeper down is that block's business, and a string
+# that merely contains braces or quotes is text. Non-string entries and the empty string are not
+# names (link.js filters both out).
+layout_handlers() {
+  awk '
+    {
+      line = $0 "\n"
+      for (c = 1; c <= length(line); c++) {
+        ch = substr(line, c, 1)
+        if (instr) {
+          if (esc) { esc = 0; tok = tok ch; continue }
+          if (ch == "\\") { esc = 1; continue }
+          if (ch == "\"") {
+            instr = 0
+            if (capturing && depth == capdepth) print tok
+            laststr = tok; lastdepth = depth; lastis = 1
+            continue
+          }
+          tok = tok ch
+          continue
+        }
+        if (ch == "\"") { instr = 1; esc = 0; tok = ""; continue }
+        if (ch == " " || ch == "\t" || ch == "\n" || ch == "\r") continue
+        if (ch == ":") {
+          # A string the colon follows was a key; at depth 1 it is a root field.
+          if (lastis && lastdepth == depth && depth == 1 && laststr == "link_handlers") expectarray = 1
+          lastis = 0
+          continue
+        }
+        if (expectarray && ch != "[") expectarray = 0
+        if (ch == "{" || ch == "[") {
+          depth++
+          if (expectarray && ch == "[") { capdepth = depth; capturing = 1 }
+          expectarray = 0
+          lastis = 0
+          continue
+        }
+        if (ch == "}" || ch == "]") {
+          depth--
+          if (capturing && depth < capdepth) capturing = 0
+          lastis = 0
+          continue
+        }
+        lastis = 0
+      }
+    }' "$1" 2>/dev/null
+}
+
+# layout_cloned_from FILE: the layout FILE was cloned from (cloned_from.name), when it is a personal
+# copy of one Herdr ships. Herdr's own layouts carry no cloned_from: nothing, meaning shipped (the
+# first "name" after the first "cloned_from", read without jq, pretty or compact).
+layout_cloned_from() {
+  awk '
+    {
+      if (!seen) {
+        i = index($0, "\"cloned_from\"")
+        if (!i) next
+        seen = 1
+        rest = substr($0, i)
+      } else rest = $0
+      j = index(rest, "\"name\"")
+      if (!j) next
+      rest = substr(rest, j + length("\"name\""))
+      sub(/^[^:]*:/, "", rest)
+      sub(/[ \t]*[},].*$/, "", rest)
+      gsub(/[ \t"]/, "", rest)
+      print rest
+      exit
+    }' "$1" 2>/dev/null
+}
+
+# layout_has_personal_copy NAME: true when some layout records itself as a clone of layout NAME —
+# the person works on the copy, so the shipped original is scanned only when no copy exists.
+layout_has_personal_copy() {
+  local f other
+  for f in "$HERDR_HOME"/layouts/*.json; do
+    [ -f "$f" ] || continue
+    other=$(layout_cloned_from "$f")
+    if [ -n "$other" ] && [ "$other" = "$1" ]; then return 0; fi
+  done
+  return 1
+}
+
+# AHEAD: the names standing ahead of the first link-to-editor (all of them when it is not listed
+# yet — the installer's usual case, before Herdr has added the mod), minus link-to-editor itself.
+# orderHint()'s ahead, on whatever input it gets.
+ahead_of() {
+  AHEAD=()
+  local at=-1 idx=0 name
+  for name in "$@"; do
+    if [ "$name" = "$MOD_ID" ] && [ "$at" -eq -1 ]; then at=$idx; fi
+    idx=$((idx + 1))
+  done
+  idx=0
+  for name in "$@"; do
+    if { [ "$at" -eq -1 ] || [ "$idx" -lt "$at" ]; } && [ "$name" != "$MOD_ID" ]; then
+      AHEAD[${#AHEAD[@]}]="$name"
+    fi
+    idx=$((idx + 1))
+  done
+}
+
+# mod_has_file_rules NAME: whether the installed mod NAME declares a file link rule — the only mods
+# the order hint counts, since a URL-only mod ahead of this one never sees a file link. Answered
+# from the mod's own mod.json the way link.js's hasFileRules answers it: this mod's rule claims
+# every path; anyone else needs "link_handlers" with a file rule in it. Text-level, no jq.
+mod_has_file_rules() {
+  [ "$1" = "$MOD_ID" ] && return 0
+  local spec="$HERDR_HOME/mods/$1/mod.json"
+  [ -f "$spec" ] || return 1
+  grep -q '"link_handlers"' "$spec" 2>/dev/null || return 1
+  grep -Eq '"kind"[[:space:]]*:[[:space:]]*"file"' "$spec" 2>/dev/null
+}
+
+# order_hint NAMES...: the sentence logic.js's orderHint() returns for these handlers — the wording
+# the shared fixture (tests/fixtures/order-hint.tsv) pins for both suites: every name ahead of the
+# first link-to-editor, joined ", ", singular "passes", plural "pass". Prints nothing when nothing
+# stands ahead of it.
+order_hint() {
+  ahead_of "$@"
+  [ "${#AHEAD[@]}" -gt 0 ] || return 1
+  local name joined="" verb
+  for name in "${AHEAD[@]}"; do
+    if [ -z "$joined" ]; then joined="$name"; else joined="$joined, $name"; fi
+  done
+  if [ "${#AHEAD[@]}" -eq 1 ]; then verb="passes"; else verb="pass"; fi
+  printf 'link_handlers puts %s ahead of %s in this layout: file links reach %s first, and %s sees a click only when %s %s.\n' \
+    "$joined" "$MOD_ID" "$joined" "$MOD_ID" "$joined" "$verb"
+}
+
+# scan_layouts: every layout's root link_handlers, and a word where the order buries this mod. One
+# block per layout that puts a file-link mod ahead of link-to-editor: on a personal layout the
+# sentence orderHint() returns and the line to paste to the person's agent; on a layout Herdr ships
+# — which the person has no copy of, and whose link_handlers an install cannot reorder — a note that
+# Herdr adds the mod itself at the next start and that the order must be checked then.
+scan_layouts() {
+  local f name cloned entry sentence joined
+  local -a names=() filemods=()
+  for f in "$HERDR_HOME"/layouts/*.json; do
+    [ -f "$f" ] || continue
+    name=${f##*/}; name=${name%.json}
+    cloned=$(layout_cloned_from "$f")
+    if [ -z "$cloned" ] && layout_has_personal_copy "$name"; then
+      continue # a layout Herdr ships, but the person works on a copy of it: the copy is scanned
+    fi
+    names=()
+    while IFS= read -r entry; do
+      [ -n "$entry" ] || continue
+      names[${#names[@]}]="$entry"
+    done <<< "$(layout_handlers "$f")"
+    # Nothing can stand ahead when this mod is first, so no mod.json is read at all (link.js's
+    # self-check skips the same reads).
+    if [ "${#names[@]}" -gt 0 ]; then ahead_of "${names[@]}"; else AHEAD=(); fi
+    [ "${#AHEAD[@]}" -gt 0 ] || continue
+    filemods=()
+    for entry in "${names[@]}"; do
+      if mod_has_file_rules "$entry"; then filemods[${#filemods[@]}]="$entry"; fi
+    done
+    sentence=""
+    if [ "${#filemods[@]}" -gt 0 ]; then
+      sentence=$(order_hint "${filemods[@]}") || sentence=""
+    fi
+    [ -n "$sentence" ] || continue
+    joined=""
+    for entry in "${filemods[@]}"; do
+      if [ -z "$joined" ]; then joined="$entry"; else joined="$joined, $entry"; fi
+    done
+    if [ -z "$cloned" ]; then
+      echo "note: $name is a layout Herdr ships: Herdr adds $MOD_ID to its link_handlers itself at the next start, and the order must be checked then (the file-link mods listed there: $joined)."
+    else
+      printf '%s\n' "$sentence"
+      printf '%s\n' "$PASTE_LINE"
+    fi
+  done
+}
+
 # --- The modes ----------------------------------------------------------------------------------
 
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-link-to-editor.XXXXXX") || exit 1
@@ -178,6 +363,7 @@ case "$MODE" in
     else
       echo "installed mods/$MOD_ID"
     fi
+    scan_layouts
     ;;
   uninstall)
     uninstall_mod
