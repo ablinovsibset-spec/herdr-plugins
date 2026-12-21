@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Test double for the Herdr desktop CLI (`herdr-app`), for the link-to-editor installer. Copied
+# first into PATH by tests/run.sh. Grown from branch-switch/tests/stub/herdr-app, down to what this
+# installer uses:
+#   check <folder>  → "check passed: <path>" + a WARN line on stderr, exit 0; fails when the folder
+#                     has no mod.json or main.js, or when a relative import of one of its *.js files
+#                     has no file (as a QuickJS load would)
+# Every invocation is appended to $HERDR_APP_HOME/.stub-log; the number of calls so far per
+# subcommand in $HERDR_APP_HOME/.stub-count-<subcommand> (every call is a new process).
+# Failure injection: STUB_FAIL_CHECK=<exit> (every check) or STUB_FAIL_CHECK_MOD=<name> (exit 1,
+# only the check of mods/<name>).
+set -u
+
+home="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
+log="$home/.stub-log"
+
+printf '%s\n' "$*" >> "$log" 2>/dev/null
+
+# count_call KEY: how many calls with this KEY were made so far, this one included.
+count_call() {
+  local f="$home/.stub-count-$1" n
+  n=$(cat "$f" 2>/dev/null) || n=0
+  n=$((n + 1))
+  printf '%s\n' "$n" > "$f" 2>/dev/null
+  printf '%s\n' "$n"
+}
+
+case "${1:-}" in
+  check)
+    folder="${2:-}"
+    count_call check
+    if [ -z "$folder" ] || [ ! -f "$folder/mod.json" ]; then
+      echo "herdr-app check: $folder has no mod.json" >&2
+      exit 1
+    fi
+    if [ ! -f "$folder/main.js" ]; then
+      echo "check failed: $folder/main.js not found (stub)" >&2
+      exit 1
+    fi
+    # A relative import that has no file fails the load: QuickJS resolves it against the mod's folder.
+    for f in "$folder"/*.js; do
+      [ -e "$f" ] || continue
+      for dep in $(sed -nE 's/.*from "\.\/([^"]+)".*/\1/p' "$f"); do
+        if [ ! -f "$folder/$dep" ]; then
+          echo "check failed: $f imports ./$dep, which does not exist (stub)" >&2
+          exit 1
+        fi
+      done
+    done
+    if [ -n "${STUB_FAIL_CHECK:-}" ]; then
+      echo "check failed: $folder (stub failure)" >&2
+      exit "$STUB_FAIL_CHECK"
+    fi
+    if [ "${STUB_FAIL_CHECK_MOD:-}" = "${folder##*/}" ]; then
+      echo "check failed: $folder (stub failure)" >&2
+      exit 1
+    fi
+    echo "check passed: $folder"
+    echo "WARN  gpui_shell::engine::quickjs::scheduler: a reload stranded script tasks that will never settle (stub)" >&2
+    exit 0 ;;
+  *)
+    echo "usage: herdr-app (stub) check <mod>" >&2
+    exit 2 ;;
+esac
