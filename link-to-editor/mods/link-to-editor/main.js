@@ -91,7 +91,6 @@ export default class Settings extends View {
   init(_props, cx) {
     this.probing = false; // a probe run is out: "Detect again" spins and takes no more clicks
     this.found = []; // detect() over the cached probes — what the rows show
-    this.detectedAt = null; // the cache's time, kept for the next open
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.command = InputState.new({
@@ -112,9 +111,7 @@ export default class Settings extends View {
 
   // What the rows show: the last detection, however old — a fresh one replaces it in a moment.
   readCache() {
-    const cache = shared(DETECTED_KEY);
-    this.detectedAt = typeof cache?.at === "number" ? cache.at : null;
-    this.found = detect(cache?.probes);
+    this.found = detect(shared(DETECTED_KEY)?.probes);
   }
 
   // One probe per preset, all at once; the cache lands in shared() with its time.
@@ -124,9 +121,8 @@ export default class Settings extends View {
     cx.notify();
     const probes = await Promise.all(PRESETS.map((p) => probePreset(p)));
     this.probing = false;
-    this.detectedAt = Date.now();
     // The shared cache is what the link handler reads; setShared re-renders this copy with it.
-    setShared(DETECTED_KEY, { at: this.detectedAt, probes });
+    setShared(DETECTED_KEY, { at: Date.now(), probes });
     this.found = detect(probes);
     cx.notify();
   }
