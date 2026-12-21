@@ -264,3 +264,112 @@ export function orderHint(handlers, mod) {
   return `link_handlers puts ${names} ahead of ${mod} in this layout: file links reach ${names} ` +
     `first, and ${mod} sees a click only when ${names} ${verb}.`;
 }
+
+// The extensions the decision table's "known binary" row names (spec #32): what the stock opener
+// already opens well and an editor must not be handed. Judged by the path's last extension, case
+// without a difference. Text formats stay off the list on purpose — an editor can show them:
+// svg is XML, csv and lockfiles are text, pem is text.
+const BINARY_EXTENSIONS = new Set([
+  // raster images and documents a viewer owns
+  "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "icns", "tif", "tiff", "heic", "pdf",
+  "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "pages", "numbers", "key",
+  "psd", "ai", "sketch",
+  // archives and disk images
+  "zip", "tar", "gz", "tgz", "bz2", "xz", "zst", "7z", "rar", "jar", "war", "iso", "dmg",
+  "pkg", "deb", "rpm", "appimage",
+  // compiled code and native modules
+  "exe", "dll", "so", "dylib", "a", "lib", "o", "obj", "class", "bin", "elf", "node", "pyd",
+  "wasm",
+  // media
+  "mp3", "mp4", "m4a", "m4v", "mkv", "avi", "mov", "webm", "wav", "flac", "ogg", "oga", "opus",
+  "aac",
+  // fonts and databases
+  "ttf", "otf", "woff", "woff2", "eot", "db", "sqlite", "sqlite3",
+]);
+
+/**
+ * Whether a path ends in a known binary extension — the decision table's row that hands the click
+ * to the stock opener. The last extension decides (`archive.tar.gz` is binary); a dotfile
+ * (`.env`) and a path with no extension have none to speak of; the case makes no difference.
+ *
+ * @param {string|null|undefined} path   the `link.path` of a file click
+ * @returns {boolean}
+ */
+export function isBinaryPath(path) {
+  const base = String(path ?? "").split("/").pop() ?? "";
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0) return false;
+  return BINARY_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
+}
+
+/**
+ * What a launch-failure toast says: the editor's own words as one line. Escape sequences go
+ * whole (a colored stderr would otherwise leave bracket morsels behind), every remaining control
+ * character becomes a space, lines join with one space and blank ones drop, and the line is
+ * capped with an ellipsis when it runs over. Nothing said comes back as nothing — the caller
+ * picks its fallback.
+ *
+ * @param {string|null|undefined} text   stderr, stdout, or an Error's message
+ * @param {number} [max]                 the cap, 300 characters
+ * @returns {string}
+ */
+export function clipMessage(text, max = 300) {
+  const line = String(text ?? "")
+    .replace(/\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)/g, "") // OSC: title, hyperlink
+    .replace(/\u001B\[[0-9;?]*[A-Za-z]/g, "")                    // CSI: colors, cursor moves
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, " ")         // the rest, newline kept for the split
+    .split("\n")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" ")
+    .replace(/ {2,}/g, " ");
+  if (line.length <= max) return line;
+  return line.slice(0, Math.max(0, max - 1)) + "…";
+}
+
+/**
+ * The launcher hint: the sentence a toast shows when the file opened in the app without a
+ * position because only the app was found — the handler shows it once per app run. The label is
+ * the preset's (`presets.js`), so the sentence names the editor the click actually used.
+ *
+ * @param {string} label   the preset's label ("OpenIDE Pro", "VS Code", …)
+ * @returns {string}
+ */
+export function launcherHint(label) {
+  return `${label} was found without its command-line launcher — the file opens without a line; ` +
+    `install the launcher to open files at the line.`;
+}
+
+// The settings keys, spelled exactly as the spec fixes them (#32): the mode ("external", the
+// default, or "herdr"), the pinned editor (a preset id or "custom"), the custom command text, and
+// the cached detection — the overlay writes these, the link handler reads them.
+export const MODE_KEY = "link-to-editor.mode";
+export const EDITOR_KEY = "link-to-editor.editor";
+export const COMMAND_KEY = "link-to-editor.command";
+export const DETECTED_KEY = "link-to-editor.detected";
+
+// The detection cache's shape: { at: <epoch ms>, probes: [{ id, app, launcher }] }. The overlay
+// re-probes when the cache outlives the TTL; the handler keeps serving the last detection at any
+// age — a click must not pay for a refresh.
+export const DETECTION_TTL_MS = 30 * 60 * 1000;
+
+// The exec timeouts: the launch gives the editor ten seconds (the ticket's number); probes and
+// the {repo} search are five — they only answer existence.
+export const LAUNCH_TIMEOUT_MS = 10000;
+export const PROBE_TIMEOUT_MS = 5000;
+
+/**
+ * Whether the cached detection is still fresh: a real `{ at, probes }` cache whose age sits
+ * inside the TTL. A time in the future is not fresh (no clock runs backwards); anything without
+ * a numeric time or a probes array is not a cache.
+ *
+ * @param {{ at?: unknown, probes?: unknown }|null|undefined} cache   `shared(DETECTED_KEY)`
+ * @param {number} now                                                epoch ms, the caller's clock
+ * @returns {boolean}
+ */
+export function detectionFresh(cache, now) {
+  if (!cache || typeof cache !== "object") return false;
+  if (!Number.isFinite(cache.at) || !Array.isArray(cache.probes)) return false;
+  const age = now - cache.at;
+  return age >= 0 && age < DETECTION_TTL_MS;
+}

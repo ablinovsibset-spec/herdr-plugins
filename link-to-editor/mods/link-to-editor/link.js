@@ -1,0 +1,214 @@
+// The terminal link handler of link-to-editor: what a Cmd-click (Ctrl-click) on a file path in a
+// terminal does. Herdr offers the mod every path its rules claim — mod.json's one rule claims
+// them all — and this module decides and performs. The decisions are logic.js's (decide() reads
+// the spec's table in order), the editors' data presets.js's; this module is only the reality
+// around them: it stats the clicked path, reads the shared settings and the cached detection,
+// resolves a custom command's {repo} when it is named, execs the chosen editor and toasts what a
+// pass costs the click (spec #32, ticket #34).
+//
+// Mod hygiene: no side effects at module top level (the app's check command loads this module);
+// handleLink runs only on a real click — never during `herdr-app check` — and the two once-per-
+// run hints live in module state, reset when the app reloads the mod. Every asynchronous step is
+// awaited inside handleLink: a handler has 30 seconds to answer (herdr.d.ts).
+//
+// In file order: the order-hint self-check, the launcher hint, the fs answers for the clicked
+// path, the {repo} of a custom command, and handleLink — the decision table's rows, in order.
+import * as fs from "fs/promises";
+import { appHome, checking, exec, layout, notify, readTextFile, shared } from "herdr";
+import {
+  COMMAND_KEY,
+  DETECTED_KEY,
+  EDITOR_KEY,
+  LAUNCH_TIMEOUT_MS,
+  MODE_KEY,
+  PROBE_TIMEOUT_MS,
+  clipMessage,
+  decide,
+  detect,
+  isBinaryPath,
+  launcherHint,
+  orderHint,
+} from "./logic.js";
+import { platformFind } from "./presets.js";
+
+const TITLE = "Link-to-editor";
+const MOD_ID = "link-to-editor";
+
+// This machine, spelled the way `source.machine` spells it: machines() names this computer null,
+// so a local terminal's click carries machine null and anything else is another machine's.
+const THIS_MACHINE = null;
+
+// The platform a preset's find spec reads: presets.js spells it a process.platform value.
+const PLATFORM = globalThis.process?.platform ?? "darwin";
+
+// Once per app run: the order hint and the launcher hint each toast once, whatever the clicks.
+let orderHintToasted = false;
+let launcherHintToasted = false;
+
+// Whether a mod declares file link rules — the only mods the order hint counts, since a URL-only
+// mod ahead of this one never sees a file link. Answered from the mod's own mod.json and cached
+// for the app run: nine mod.json reads are not a price a click pays twice.
+const fileRulesCache = new Map();
+
+async function hasFileRules(name) {
+  if (name === MOD_ID) return true; // this mod's rule claims every path
+  if (fileRulesCache.has(name)) return fileRulesCache.get(name);
+  let has = false;
+  try {
+    const spec = JSON.parse(await readTextFile(`${appHome()}/mods/${name}/mod.json`));
+    has = Array.isArray(spec?.link_handlers) && spec.link_handlers.some((rule) => rule?.kind === "file");
+  } catch { /* no mod.json or an unreadable one: not a file-link mod */ }
+  fileRulesCache.set(name, has);
+  return has;
+}
+
+// The spec's self-check, run whenever the handler is called: when the shown layout's
+// link_handlers puts a file-link mod ahead of this one, the order hint is toasted — once per app
+// run, the same sentence the installer prints (#35). The layout is read live; the mods' rules are
+// cached above. When this mod stands first, no mod.json is read at all: nothing can be ahead.
+async function orderSelfCheck() {
+  if (orderHintToasted) return;
+  const handlers = layout()?.link_handlers;
+  if (!Array.isArray(handlers)) return;
+  const names = handlers.filter((name) => typeof name === "string" && name !== "");
+  const at = names.indexOf(MOD_ID);
+  const ahead = (at === -1 ? names : names.slice(0, at)).filter((name) => name !== MOD_ID);
+  if (ahead.length === 0) return;
+  const isFile = await Promise.all(names.map(hasFileRules));
+  const hint = orderHint(names.filter((_, i) => isFile[i]), MOD_ID);
+  if (!hint) return;
+  orderHintToasted = true;
+  notify({ title: TITLE, body: hint, level: "warning" });
+}
+
+// The launcher hint: the file opened in the app itself, without a position — the spec shows the
+// hint to install the launcher, once per app run.
+function launcherHintOnce(preset) {
+  if (launcherHintToasted) return;
+  launcherHintToasted = true;
+  notify({ title: TITLE, body: launcherHint(preset.label), level: "info" });
+}
+
+// The clicked path, answered once: the two fs answers the decision table orders into pass rows —
+// a folder, and everything else existing (a missing or unreadable path is neither). stat follows
+// symlinks: a broken link is a missing file, a link to a folder is a folder. decide() is sync, so
+// the stats happen before it runs and arrive as sync predicates.
+async function pathAnswers(path) {
+  let st = null;
+  try { st = await fs.stat(path); } catch { /* missing or unreadable: nothing for an editor */ }
+  const isFolder = st?.isDirectory() ?? false;
+  return { isFolder, exists: Boolean(st) && !isFolder };
+}
+
+// The state decide() decides from: the shared settings, the cached detection (the last one, at
+// any age — the overlay refreshes it; a click must not pay for a re-probe), whether a check runs,
+// and the fs answers as predicates of the clicked path.
+function handlerState(link, answers) {
+  return {
+    mode: shared(MODE_KEY),
+    machine: THIS_MACHINE,
+    checking: checking(),
+    setting: shared(EDITOR_KEY),
+    found: detect(shared(DETECTED_KEY)?.probes),
+    commandText: shared(COMMAND_KEY),
+    exists: (p) => p === link.path && answers.exists,
+    isFolder: (p) => p === link.path && answers.isFolder,
+    isBinary: (p) => isBinaryPath(p),
+  };
+}
+
+// The folder a path sits in — where the {repo} search starts. A root file has none.
+function parentFolder(path) {
+  const at = String(path ?? "").lastIndexOf("/");
+  return at > 0 ? path.slice(0, at) : null;
+}
+
+// The repository a file lives in — the {repo} of the custom command, the rule (and the name)
+// Power Tools'. One git call from the file's folder; null when there is none, which the grammar
+// reads as "not in a repository": a standalone {repo} drops, one inside a token goes empty.
+async function resolveRepo(folder) {
+  if (!folder) return null;
+  try {
+    const r = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: folder, timeout: PROBE_TIMEOUT_MS });
+    return r.code === 0 ? r.stdout.trim() || null : null;
+  } catch { return null; }
+}
+
+// The app itself, without a position: the app-only find is a bundle find, and on macOS an app
+// bundle opens a file through `open -a`; anywhere else the preset's command is the app (there an
+// app-only find cannot happen — app and launcher are the same probe). The file rides last.
+function appOnlyArgv(editor) {
+  const spec = platformFind(editor.preset, PLATFORM);
+  return spec.kind === "bundle" ? ["open", "-a", spec.bundle] : [spec.command];
+}
+
+/**
+ * The click, decided and performed. `"pass"` hands the click on — the next mod with a matching
+ * rule, else the stock opener, which is every failure's fallback; `"handled"` ends it here,
+ * silent: the editor opened and the keyboard stays in the terminal.
+ *
+ * @param {import("herdr").LinkClick} click
+ * @returns {Promise<"handled" | "pass">}
+ */
+export async function handleLink(click) {
+  // The self-check runs whenever the handler is called, before anything decides.
+  await orderSelfCheck();
+
+  const source = click?.source ?? {};
+  // The app spells the column `link.column`; the logic spells it `col`. Nothing else changes.
+  const link = click?.link?.kind === "file" ? { ...click.link, col: click.link.column } : click?.link;
+  const answers = await pathAnswers(link?.path);
+  const state = handlerState(link, answers);
+
+  let result;
+  try {
+    result = decide({ link, source }, state);
+    // A custom command's {repo} is the one thing the settings cannot know ahead of the click:
+    // resolved here, only for a launch that names it, after the pass rows let the click through.
+    if (result.action === "launch" && result.target.editor.custom &&
+        typeof state.commandText === "string" && state.commandText.includes("{repo}")) {
+      const repo = await resolveRepo(parentFolder(link.path));
+      if (repo) result = decide({ link: { ...link, repo }, source }, state);
+    }
+  } catch (e) {
+    // A broken custom command (an unknown placeholder, an unclosed quote): the launch-failure
+    // row's toast, and the stock opener takes the click.
+    notify({ title: TITLE, body: clipMessage(e?.message), level: "error" });
+    return "pass";
+  }
+
+  if (result.action === "pass") return "pass";
+  if (result.action === "configure") {
+    notify({
+      title: TITLE,
+      body: "No editor found — open Link-to-editor: settings",
+      level: "warning",
+      // The sentence the toast makes of it, made true: a click opens the settings.
+      action: { name: "mod.open", args: { name: MOD_ID } },
+    });
+    return "pass";
+  }
+
+  // launch: the argv the chosen editor takes, from the terminal's folder.
+  const { argv, appOnly, editor } = result.target;
+  const launchArgv = appOnly ? [...appOnlyArgv(editor), link.path] : argv;
+  let r = null;
+  try {
+    r = await exec(launchArgv[0], launchArgv.slice(1), { cwd: source.cwd ?? undefined, timeout: LAUNCH_TIMEOUT_MS });
+  } catch (e) {
+    // Not even started (the launcher gone between probe and click, the machine refusing): the
+    // rejection's message is what the toast has.
+    notify({ title: TITLE, body: clipMessage(e?.message), level: "error" });
+    return "pass";
+  }
+  if (r.code !== 0) {
+    notify({
+      title: TITLE,
+      body: clipMessage(r.stderr || r.stdout) || `The editor exited with code ${r.code}.`,
+      level: "error",
+    });
+    return "pass";
+  }
+  if (appOnly) launcherHintOnce(editor.preset);
+  return "handled";
+}

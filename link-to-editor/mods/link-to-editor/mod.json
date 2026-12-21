@@ -1,0 +1,5 @@
+{
+  "place": "none",
+  "link_handlers": [{ "kind": "file", "pattern": "." }],
+  "palette": [{ "title": "Link-to-editor: settings", "command": "mod.open", "args": { "name": "link-to-editor" }, "words": "editor external links" }]
+}
