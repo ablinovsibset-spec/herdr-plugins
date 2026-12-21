@@ -264,3 +264,40 @@ export function orderHint(handlers, mod) {
   return `link_handlers puts ${names} ahead of ${mod} in this layout: file links reach ${names} ` +
     `first, and ${mod} sees a click only when ${names} ${verb}.`;
 }
+
+// The extensions the decision table's "known binary" row names (spec #32): what the stock opener
+// already opens well and an editor must not be handed. Judged by the path's last extension, case
+// without a difference. Text formats stay off the list on purpose — an editor can show them:
+// svg is XML, csv and lockfiles are text, pem is text.
+const BINARY_EXTENSIONS = new Set([
+  // raster images and documents a viewer owns
+  "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "icns", "tif", "tiff", "heic", "pdf",
+  "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "pages", "numbers", "key",
+  "psd", "ai", "sketch",
+  // archives and disk images
+  "zip", "tar", "gz", "tgz", "bz2", "xz", "zst", "7z", "rar", "jar", "war", "iso", "dmg",
+  "pkg", "deb", "rpm", "appimage",
+  // compiled code and native modules
+  "exe", "dll", "so", "dylib", "a", "lib", "o", "obj", "class", "bin", "elf", "node", "pyd",
+  "wasm",
+  // media
+  "mp3", "mp4", "m4a", "m4v", "mkv", "avi", "mov", "webm", "wav", "flac", "ogg", "oga", "opus",
+  "aac",
+  // fonts and databases
+  "ttf", "otf", "woff", "woff2", "eot", "db", "sqlite", "sqlite3",
+]);
+
+/**
+ * Whether a path ends in a known binary extension — the decision table's row that hands the click
+ * to the stock opener. The last extension decides (`archive.tar.gz` is binary); a dotfile
+ * (`.env`) and a path with no extension have none to speak of; the case makes no difference.
+ *
+ * @param {string|null|undefined} path   the `link.path` of a file click
+ * @returns {boolean}
+ */
+export function isBinaryPath(path) {
+  const base = String(path ?? "").split("/").pop() ?? "";
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0) return false;
+  return BINARY_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
+}
