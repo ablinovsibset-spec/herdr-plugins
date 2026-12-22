@@ -13,7 +13,9 @@
 
 ## Установка
 
-Нужен TUI `herdr` ≥ 0.9 (`herdr plugin --help`) и запущенный Herdr desktop — клоны создаёт сам Herdr:
+Нужен TUI `herdr` ≥ 0.9 (`herdr plugin --help`) и Herdr desktop. Четырём плагинам из пяти на установке
+нужен запущенный Herdr desktop — клоны создаёт сам Herdr; `link-to-editor` ставится и без запущенного
+приложения (отличие от остальных — в README плагина):
 
 ```sh
 herdr plugin install ablinovsibset-spec/herdr-plugins/files-drag
