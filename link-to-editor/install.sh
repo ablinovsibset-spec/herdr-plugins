@@ -156,8 +156,10 @@ check_mod() {
 # mod decides who sees a file click first. Layouts are JSON, parsed without jq — pretty-printed as
 # Herdr re-serialises them, or compact as a hand edit may leave them.
 
-# json_events FILE: the JSON of FILE as event lines, the one walk every reader of this scan shares
-# (tab-separated): "key DEPTH NAME" (a string a colon follows — a field name), "str DEPTH TEXT" (a
+# json_events FILE: the JSON of FILE as event lines, the one walk the scan's stream readers share
+# (tab-separated) — layout_handlers and mod_has_file_rules below each filter this stream;
+# layout_cloned_from stays its own one-purpose text scan, by design. Events: "key DEPTH NAME" (a
+# string a colon follows — a field name), "str DEPTH TEXT" (a
 # value string), "obj DEPTH" / "arr DEPTH" (a block or an array opened, now at DEPTH), "end DEPTH"
 # (one closed, back at DEPTH). The text is walked character by character, strings and escapes
 # tracked, so nothing inside a string is an event — a value that merely contains braces or quotes
