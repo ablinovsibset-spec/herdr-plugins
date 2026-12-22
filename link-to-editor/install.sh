@@ -252,10 +252,11 @@ layout_has_personal_copy() {
   return 1
 }
 
-# AHEAD: the names standing ahead of the first link-to-editor (all of them when it is not listed
-# yet — the installer's usual case, before Herdr has added the mod), minus link-to-editor itself.
-# orderHint()'s ahead, on whatever input it gets.
-ahead_of() {
+# names_ahead_of_mod NAMES...: collect into AHEAD the names standing ahead of the first
+# link-to-editor in NAMES — all of them when it is not listed yet (the installer's usual case,
+# before Herdr has added the mod), minus link-to-editor itself. Empty when nothing stands ahead:
+# the list orderHint() builds its sentence from.
+names_ahead_of_mod() {
   AHEAD=()
   local at=-1 idx=0 name
   for name in "$@"; do
@@ -273,14 +274,75 @@ ahead_of() {
 
 # mod_has_file_rules NAME: whether the installed mod NAME declares a file link rule — the only mods
 # the order hint counts, since a URL-only mod ahead of this one never sees a file link. Answered
-# from the mod's own mod.json the way link.js's hasFileRules answers it: this mod's rule claims
-# every path; anyone else needs "link_handlers" with a file rule in it. Text-level, no jq.
+# from the mod's own mod.json the way link.js's hasFileRules parses it: the ROOT "link_handlers"
+# array, and an entry counts when its own "kind" key is "file" — a "link_handlers" or a "kind"
+# nested deeper in some block is that block's business, and a string that merely contains them is
+# text. The walk is the layout parser's (layout_handlers), tuned for rule objects instead of names.
+# This mod's rule claims every path. Text-level, no jq.
 mod_has_file_rules() {
   [ "$1" = "$MOD_ID" ] && return 0
   local spec="$HERDR_HOME/mods/$1/mod.json"
   [ -f "$spec" ] || return 1
-  grep -q '"link_handlers"' "$spec" 2>/dev/null || return 1
-  grep -Eq '"kind"[[:space:]]*:[[:space:]]*"file"' "$spec" 2>/dev/null
+  awk '
+    {
+      line = $0 "\n"
+      for (c = 1; c <= length(line); c++) {
+        ch = substr(line, c, 1)
+        if (instr) {
+          if (esc) { esc = 0; tok = tok ch; continue }
+          if (ch == "\\") { esc = 1; continue }
+          if (ch == "\"") {
+            instr = 0
+            if (incapture && kindkey && depth == entrydepth && tok == "file") found = 1
+            kindkey = 0
+            laststr = tok; lastdepth = depth; lastis = 1
+            continue
+          }
+          tok = tok ch
+          continue
+        }
+        if (ch == "\"") { instr = 1; esc = 0; tok = ""; continue }
+        if (ch == " " || ch == "\t" || ch == "\n" || ch == "\r") continue
+        if (ch == ":") {
+          # A string the colon follows was a key; "link_handlers" at depth 1 is the root field,
+          # "kind" at the top level of an entry object awaits its value.
+          if (lastis && lastdepth == depth && depth == 1 && laststr == "link_handlers") expectarray = 1
+          else if (incapture && lastis && lastdepth == depth && depth == entrydepth && laststr == "kind") kindkey = 1
+          lastis = 0
+          continue
+        }
+        if (expectarray && ch != "[") expectarray = 0
+        if (ch == "{" || ch == "[") {
+          depth++
+          if (expectarray && ch == "[") { arrdepth = depth; entrydepth = depth + 1; incapture = 1 }
+          expectarray = 0
+          lastis = 0
+          kindkey = 0
+          continue
+        }
+        if (ch == "}" || ch == "]") {
+          depth--
+          if (incapture && depth < arrdepth) incapture = 0
+          lastis = 0
+          kindkey = 0
+          continue
+        }
+        lastis = 0
+        kindkey = 0
+      }
+    }
+    END { exit found ? 0 : 1 }' "$spec" 2>/dev/null
+}
+
+# join_commas NAMES...: the names joined with ", " into JOINED — the one join the hint sentence and
+# the shipped-layout note share (orderHint() joins the same way). Tolerates an empty list; the
+# callers that expand an array guard it first (bash 3.2 treats an empty array as unset under set -u).
+join_commas() {
+  JOINED=""
+  local name
+  for name in "$@"; do
+    if [ -z "$JOINED" ]; then JOINED="$name"; else JOINED="$JOINED, $name"; fi
+  done
 }
 
 # order_hint NAMES...: the sentence logic.js's orderHint() returns for these handlers — the wording
@@ -288,15 +350,13 @@ mod_has_file_rules() {
 # first link-to-editor, joined ", ", singular "passes", plural "pass". Prints nothing when nothing
 # stands ahead of it.
 order_hint() {
-  ahead_of "$@"
+  names_ahead_of_mod "$@"
   [ "${#AHEAD[@]}" -gt 0 ] || return 1
-  local name joined="" verb
-  for name in "${AHEAD[@]}"; do
-    if [ -z "$joined" ]; then joined="$name"; else joined="$joined, $name"; fi
-  done
+  local verb
+  join_commas "${AHEAD[@]}"
   if [ "${#AHEAD[@]}" -eq 1 ]; then verb="passes"; else verb="pass"; fi
   printf 'link_handlers puts %s ahead of %s in this layout: file links reach %s first, and %s sees a click only when %s %s.\n' \
-    "$joined" "$MOD_ID" "$joined" "$MOD_ID" "$joined" "$verb"
+    "$JOINED" "$MOD_ID" "$JOINED" "$MOD_ID" "$JOINED" "$verb"
 }
 
 # scan_layouts: every layout's root link_handlers, and a word where the order buries this mod. One
@@ -305,7 +365,7 @@ order_hint() {
 # — which the person has no copy of, and whose link_handlers an install cannot reorder — a note that
 # Herdr adds the mod itself at the next start and that the order must be checked then.
 scan_layouts() {
-  local f name cloned entry sentence joined
+  local f name cloned entry sentence
   local -a names=() filemods=()
   for f in "$HERDR_HOME"/layouts/*.json; do
     [ -f "$f" ] || continue
@@ -321,7 +381,7 @@ scan_layouts() {
     done <<< "$(layout_handlers "$f")"
     # Nothing can stand ahead when this mod is first, so no mod.json is read at all (link.js's
     # self-check skips the same reads).
-    if [ "${#names[@]}" -gt 0 ]; then ahead_of "${names[@]}"; else AHEAD=(); fi
+    if [ "${#names[@]}" -gt 0 ]; then names_ahead_of_mod "${names[@]}"; else AHEAD=(); fi
     [ "${#AHEAD[@]}" -gt 0 ] || continue
     filemods=()
     for entry in "${names[@]}"; do
@@ -332,12 +392,9 @@ scan_layouts() {
       sentence=$(order_hint "${filemods[@]}") || sentence=""
     fi
     [ -n "$sentence" ] || continue
-    joined=""
-    for entry in "${filemods[@]}"; do
-      if [ -z "$joined" ]; then joined="$entry"; else joined="$joined, $entry"; fi
-    done
+    join_commas "${filemods[@]}"
     if [ -z "$cloned" ]; then
-      echo "note: $name is a layout Herdr ships: Herdr adds $MOD_ID to its link_handlers itself at the next start, and the order must be checked then (the file-link mods listed there: $joined)."
+      echo "note: $name is a layout Herdr ships: Herdr adds $MOD_ID to its link_handlers itself at the next start, and the order must be checked then (the file-link mods listed there: $JOINED)."
     else
       printf '%s\n' "$sentence"
       printf '%s\n' "$PASTE_LINE"

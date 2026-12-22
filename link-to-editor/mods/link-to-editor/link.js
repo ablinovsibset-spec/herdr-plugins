@@ -29,17 +29,13 @@ import {
   launcherHint,
   orderHint,
 } from "./logic.js";
-import { platformFind } from "./presets.js";
+import { PLATFORM, TITLE, platformFind, urlOpenArgv } from "./presets.js";
 
-const TITLE = "Link-to-editor";
 const MOD_ID = "link-to-editor";
 
 // This machine, spelled the way `source.machine` spells it: machines() names this computer null,
 // so a local terminal's click carries machine null and anything else is another machine's.
 const THIS_MACHINE = null;
-
-// The platform a preset's find spec reads: presets.js spells it a process.platform value.
-const PLATFORM = globalThis.process?.platform ?? "darwin";
 
 // Once per app run: the order hint and the launcher hint each toast once, whatever the clicks.
 let orderHintToasted = false;
@@ -134,12 +130,17 @@ async function resolveRepo(folder) {
   } catch { return null; }
 }
 
-// The app itself, without a position: the app-only find is a bundle find, and on macOS an app
-// bundle opens a file through `open -a`; anywhere else the preset's command is the app (there an
-// app-only find cannot happen — app and launcher are the same probe). The file rides last.
-function appOnlyArgv(editor) {
+// The app itself, when only the app was found — the file still opens, and at the position when
+// the preset carries a URL scheme (the VS Code family: the URL says `file/<path>:<line>[:<col>]`,
+// so the missing launcher costs nothing). Without a scheme the app-only find is a bundle find,
+// and on macOS an app bundle opens a file through `open -a` without a position; anywhere else the
+// preset's command is the app (there an app-only find cannot happen — app and launcher are the
+// same probe — except OpenIDE's, whose version print is the launcher probe).
+function appOnlyArgv(editor, position) {
+  const url = urlOpenArgv(editor.preset, position, PLATFORM);
+  if (url) return url;
   const spec = platformFind(editor.preset, PLATFORM);
-  return spec.kind === "bundle" ? ["open", "-a", spec.bundle] : [spec.command];
+  return spec.kind === "bundle" ? ["open", "-a", spec.bundle, position.path] : [spec.command, position.path];
 }
 
 /**
@@ -179,19 +180,18 @@ export async function handleLink(click) {
 
   if (result.action === "pass") return "pass";
   if (result.action === "configure") {
-    notify({
-      title: TITLE,
-      body: "No editor found — open Link-to-editor: settings",
-      level: "warning",
-      // The sentence the toast makes of it, made true: a click opens the settings.
-      action: { name: "mod.open", args: { name: MOD_ID } },
-    });
+    // The spec's row is a text toast: the sentence points at the palette command, and the click
+    // passes — the stock opener still opens the file.
+    notify({ title: TITLE, body: "No editor found — open Link-to-editor: settings", level: "warning" });
     return "pass";
   }
 
-  // launch: the argv the chosen editor takes, from the terminal's folder.
+  // launch: the argv the chosen editor takes, from the terminal's folder. An app-only find builds
+  // its argv here — the URL scheme when the preset has one, the app itself otherwise.
   const { argv, appOnly, editor } = result.target;
-  const launchArgv = appOnly ? [...appOnlyArgv(editor), link.path] : argv;
+  const launchArgv = appOnly
+    ? appOnlyArgv(editor, { path: link.path, line: link.line, col: link.col })
+    : argv;
   let r = null;
   try {
     r = await exec(launchArgv[0], launchArgv.slice(1), { cwd: source.cwd ?? undefined, timeout: LAUNCH_TIMEOUT_MS });
@@ -209,6 +209,9 @@ export async function handleLink(click) {
     });
     return "pass";
   }
-  if (appOnly) launcherHintOnce(editor.preset);
+  // The launcher hint names what the click actually cost: only an app-only find without a URL
+  // scheme opened the file without a line — the URL presets opened at the position, so the
+  // sentence would be false there.
+  if (appOnly && editor.preset.urlScheme === undefined) launcherHintOnce(editor.preset);
   return "handled";
 }

@@ -26,6 +26,8 @@ bash space-folder/tests/run.sh            # установщик space-folder
 bash space-folder/tests/logic/run.sh      # логика решений, node --test
 bash plantuml-preview/tests/run.sh        # установщик plantuml-preview против заглушек herdr-app/curl
 bash plantuml-preview/tests/logic/run.sh  # логика превью, node --test
+bash link-to-editor/tests/run.sh          # установщик link-to-editor
+bash link-to-editor/tests/logic/run.sh    # решения обработчика ссылок, node --test
 ```
 
 Эти же сьюты плюс shellcheck гоняются в CI (`.github/workflows/tests.yml`) на каждый пуш и на каждый

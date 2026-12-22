@@ -21,6 +21,14 @@
 //   urlScheme               the URL scheme that opens the file even without the launcher
 //                           (VS Code family, Cursor, Windsurf); other presets have none
 
+// The mod's one display title: the toasts (link.js) and the settings overlay (main.js) spell it
+// once here, so the two cannot drift.
+export const TITLE = "Link-to-editor";
+
+// The platform a preset's find spec reads (platformFind, urlOpenArgv): a process.platform value,
+// "darwin" when the runtime has none.
+export const PLATFORM = globalThis.process?.platform ?? "darwin";
+
 /** The OpenIDE launcher grammar, shared by both editions: `--line` and `--column`, the column only when a line travels with it. */
 function lineColumnLauncher(command) {
   return ({ path, line, col }) => {
@@ -183,4 +191,29 @@ export function platformFind(preset, platform) {
     bundle: spec.bundle,
     launcherPath: `${spec.bundle}/${spec.launcher}`,
   };
+}
+
+/**
+ * The argv that opens the file through a preset's URL scheme — the spec's app-only fallback for
+ * the four presets that carry one (VS Code, VS Code Insiders, Cursor, Windsurf): when only the
+ * app was found and the launcher was not, the URL carries the position the missing launcher would
+ * have, `<scheme>://file/<path>[:<line>[:<col>]]`, opened with `open` on macOS and `xdg-open`
+ * anywhere else. The column travels only with a line, as in every argv; a null position reads as
+ * an absent one. Presets without a urlScheme have no URL — null; the caller opens the app itself
+ * instead (`open -a` / the command), without a position.
+ *
+ * @param {object} preset    one of PRESETS
+ * @param {{ path: string, line?: number|null, col?: number|null }} position   the click's position
+ * @param {string} platform  a process.platform value ("darwin", "linux", …)
+ * @returns {string[]|null}  `[open|xdg-open, url]`, or null when the preset has no urlScheme
+ */
+export function urlOpenArgv(preset, position, platform) {
+  if (preset.urlScheme === undefined) return null;
+  const line = position.line ?? undefined;
+  const col = position.col ?? undefined;
+  // The path is absolute; its leading slash is the one `file/` already carries.
+  const at = String(position.path).replace(/^\//, "");
+  let url = `${preset.urlScheme}://file/${at}`;
+  if (line !== undefined) url += col === undefined ? `:${line}` : `:${line}:${col}`;
+  return [platform === "darwin" ? "open" : "xdg-open", url];
 }
