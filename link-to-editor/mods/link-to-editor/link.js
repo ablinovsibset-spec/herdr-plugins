@@ -2,9 +2,8 @@
 // terminal does. Herdr offers the mod every path its rules claim — mod.json's one rule claims
 // them all — and this module decides and performs. The decisions are logic.js's (decide() reads
 // the spec's table in order), the editors' data presets.js's; this module is only the reality
-// around them: it probes the clicked path (test -d / test -e, ticket #39: the mod runtime's
-// fs/promises has no stat, and every fs call is capability-gated behind read roots an arbitrary
-// clicked path cannot carry), reads the shared settings and the cached detection, resolves a
+// around them: it probes the clicked path (test -d / test -e — testPath's comment says why),
+// reads the shared settings and the cached detection, resolves a
 // custom command's {repo} when it is named, execs the chosen editor and toasts what a pass costs
 // the click (spec #32, ticket #34).
 //
@@ -99,9 +98,9 @@ function fail(body) {
 }
 
 // One question about a path, put to test(1): exit code 0 answers yes, a rejection or any other
-// code answers no. The mod runtime's fs/promises has no stat, and every fs call is gated behind
-// read roots an arbitrary clicked path cannot carry (probed, ticket #39) — exec is ungated, so
-// test(1) is the existence probe. It follows symlinks, as stat did.
+// code answers no. The mod runtime's fs/promises has no stat, and its calls are gated behind
+// read roots a probed path cannot carry (probed, ticket #39) — exec is ungated, so test(1) is
+// the existence probe. It follows symlinks, as stat did.
 async function testPath(flag, path) {
   try {
     return (await exec("test", [flag, path], { timeout: PROBE_TIMEOUT_MS })).code === 0;
@@ -120,7 +119,7 @@ async function pathAnswers(path) {
 
 // The state decide() decides from: the shared settings, the cached detection (the last one, at
 // any age — the overlay refreshes it; a click must not pay for a re-probe), whether a check runs,
-// and the fs answers as predicates of the clicked path.
+// and the path answers as predicates of the clicked path.
 function handlerState(link, answers) {
   return {
     mode: shared(MODE_KEY),
@@ -176,7 +175,10 @@ function appOnlyArgv(editor, position, platform) {
  * @returns {Promise<"handled" | "pass">}
  */
 export async function handleLink(click) {
-  // The self-check runs whenever the handler is called, before anything decides.
+  // While a check runs the handler answers "pass" without launching anything (#34) — first,
+  // before the self-check and the path probes, so a click mid-check runs nothing at all.
+  if (checking()) return "pass";
+  // The self-check runs on every click that is not mid-check, before anything decides.
   await orderSelfCheck();
 
   const source = click?.source ?? {};
