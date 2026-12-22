@@ -198,8 +198,8 @@ describe("the argv every preset builds", () => {
   test("the per-platform find specs of the spec's table, pinned", () => {
     // [memory] / assumption pins — see the report: the launcher paths inside the OpenIDE, Zed,
     // Insiders, Cursor and Windsurf bundles and the IDEA bundle path are unconfirmed until the
-    // prototype or a stat on a real machine checks them. The macOS key is `find.macos` — the
-    // runtime's platform value ("macos", never "darwin": herdr.d.ts, window().platform).
+    // prototype or a `test -d`/`test -f` on a real machine checks them. The macOS key is `find.macos` —
+    // the runtime's platform value ("macos", never "darwin": herdr.d.ts, window().platform).
     assert.deepEqual(PRESETS.map((p) => p.find), [
       {
         macos: { bundle: "/Applications/OpenIDE Pro.app", launcher: "Contents/MacOS/openide" },
