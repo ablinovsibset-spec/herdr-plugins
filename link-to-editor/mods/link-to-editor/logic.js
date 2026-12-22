@@ -1,12 +1,14 @@
 // Pure decisions for link-to-editor, the plugin that opens a clicked file path in the person's
-// editor at the line. No imports, no I/O, nothing from "herdr": every function here is a function
-// of its input, so it runs unchanged in Herdr's QuickJS mod runtime and under `node --test`
-// (tests/logic/*.test.mjs). The handler module (link.js, ticket #34) performs these decisions —
-// it probes the machine, runs detect() on the probe results, and execs the argv decide() aims at;
-// the installer (#35) prints the order hint this module words.
+// editor at the line. No I/O, nothing from "herdr": every function here is a function of its
+// input — the one import is the preset data (presets.js) the decisions read — so it runs
+// unchanged in Herdr's QuickJS mod runtime and under `node --test` (tests/logic/*.test.mjs). The
+// handler (link.js, ticket #34) and the settings overlay (main.js) perform these decisions: the
+// overlay probes the machine and caches detect()'s output, the handler execs the argv decide()
+// builds; the installer (#35) prints the order hint this module words.
 //
 // In file order: detection and the pick, the handler's decision table, the custom command
 // grammar, and the handler-order hint.
+
 import { PRESETS } from "./presets.js";
 
 /**
@@ -190,6 +192,18 @@ export function command(text, click) {
     standalone = token === "" && !quoted ? name : null;
     token += value(name);
   };
+  // A "{" at i: a placeholder shape expands wherever this brace stands, any other brace is
+  // literal text (awk's "{print" — review's dedup: the block was written twice, bare and inside
+  // double quotes). Returns the index past what it consumed.
+  const brace = (i) => {
+    const m = /^\{(\w+)\}/.exec(text.slice(i));
+    if (m) {
+      expand(m[1]);
+      return i + m[0].length;
+    }
+    token += text[i];
+    return i + 1;
+  };
 
   while (i < text.length) {
     const c = text[i];
@@ -214,14 +228,7 @@ export function command(text, click) {
           i++;
           break;
         } else if (text[i] === "{") {
-          const m = /^\{(\w+)\}/.exec(text.slice(i));
-          if (m) {
-            expand(m[1]);
-            i += m[0].length;
-          } else {
-            token += text[i];
-            i++;
-          }
+          i = brace(i);
         } else {
           token += text[i];
           i++;
@@ -241,14 +248,7 @@ export function command(text, click) {
       endToken();
       i++;
     } else if (c === "{") {
-      const m = /^\{(\w+)\}/.exec(text.slice(i));
-      if (m) {
-        expand(m[1]);
-        i += m[0].length;
-      } else {
-        token += c;
-        i++;
-      }
+      i = brace(i);
     } else {
       token += c;
       standalone = null;
