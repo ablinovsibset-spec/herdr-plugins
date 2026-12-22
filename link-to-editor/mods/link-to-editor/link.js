@@ -184,13 +184,9 @@ export async function handleLink(click) {
 
   if (result.action === "pass") return "pass";
   if (result.action === "configure") {
-    notify({
-      title: TITLE,
-      body: "No editor found — open Link-to-editor: settings",
-      level: "warning",
-      // The sentence the toast makes of it, made true: a click opens the settings.
-      action: { name: "mod.open", args: { name: MOD_ID } },
-    });
+    // The spec's row is a text toast: the sentence points at the palette command, and the click
+    // passes — the stock opener still opens the file.
+    notify({ title: TITLE, body: "No editor found — open Link-to-editor: settings", level: "warning" });
     return "pass";
   }
 
