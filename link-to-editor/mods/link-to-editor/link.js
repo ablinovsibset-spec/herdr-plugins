@@ -119,7 +119,7 @@ async function pathAnswers(path) {
 
 // The state decide() decides from: the shared settings, the cached detection (the last one, at
 // any age — the overlay refreshes it; a click must not pay for a re-probe), whether a check runs,
-// and the fs answers as predicates of the clicked path.
+// and the path answers as predicates of the clicked path.
 function handlerState(link, answers) {
   return {
     mode: shared(MODE_KEY),
