@@ -84,7 +84,7 @@ async function probePreset(preset, platform) {
   try {
     if (spec.kind === "bundle") {
       const app = await testPath("-d", spec.bundle);
-      const launcher = app && (await testPath("-e", spec.launcherPath)) &&
+      const launcher = app && (await testPath("-f", spec.launcherPath)) &&
         (await launcherFound(preset, spec.launcherPath));
       // The resolved launcher path travels in the probe (ticket #39): decide() builds the launch
       // argv from it, so a click execs the bundle's own launcher — not a command word that may
