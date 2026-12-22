@@ -232,7 +232,9 @@ export default class Settings extends View {
       .child(Input.new(this.command).flex_1().h_full().text_size(12).text_color(t.foreground));
   }
 
-  // "Detect again": the probe run's one button, a spinner while it runs.
+  // "Detect again": the probe run's one button, a spinner while it runs. The click's context
+  // spawns the run and hands it a context of its own — the app's rule is to never keep a cx and
+  // use it later, and the probes run for seconds before probe() notifies (init does the same).
   detectRow(t) {
     return h_flex()
       .id("detect-again")
@@ -244,7 +246,7 @@ export default class Settings extends View {
       .rounded(7)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => this.probe(cx))
+      .on_click((_e, cx) => cx.spawn(async (cx) => this.probe(cx)))
       .child(this.probing
         ? svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.dim).spin(900)
         : div().w(12).flex_none())
