@@ -64,19 +64,46 @@ test_install_runs_from_any_directory_without_executable_bit() {
 
 # A mode that cannot even get its scratch space says so and stops: mktemp failing (a full or
 # read-only TMPDIR) is an error the person hears — the run ends with install.sh's error line, not a
-# silent exit. The scratch dir is asked for before any mode runs, so every mode reports it.
+# silent exit. The scratch dir is asked for before any mode runs, so every mode reports it —
+# install, refresh and uninstall all run here (refresh shares the install code path).
 test_every_mode_reports_a_failed_scratch_dir_creation() {
   new_home
-  printf '#!/bin/sh\nexit 1\n' > "$TEST_ROOT/bin/mktemp"
-  chmod +x "$TEST_ROOT/bin/mktemp"
-  run_install install
-  assert_nonzero
-  assert_out 'install.sh: error'
-  assert_out 'temporary directory'
-  run_install uninstall
-  assert_nonzero
-  assert_out 'install.sh: error'
-  assert_out 'temporary directory'
+  # The failing mktemp lives in a directory of this case's own, prepended to PATH for each
+  # run_install call only (run_install_with_path below). Never in $TEST_ROOT/bin: a failed case's
+  # temp dir is kept, and its bin stays on the run's PATH (run.sh exported it) — the harness's own
+  # mktemp, the first command of the next case, would hit the stub and abort the whole run with
+  # exit 2 and no FAIL line for any later case.
+  local stub_dir="$TEST_ROOT/failing-mktemp"
+  mkdir -p "$stub_dir"
+  printf '#!/bin/sh\nexit 1\n' > "$stub_dir/mktemp"
+  chmod +x "$stub_dir/mktemp"
+  local mode
+  for mode in install refresh uninstall; do
+    run_install_with_path "$stub_dir" "$mode"
+    assert_nonzero
+    assert_out 'install.sh: error'
+    assert_out 'temporary directory'
+  done
+  # The stub never reached anywhere the run's own PATH resolves mktemp from — this case's PATH at
+  # the end is what the harness keeps for the later cases (a failed case's temp dir is kept): a
+  # real mktemp must still work after these runs.
+  local scratch
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/herdr-link-to-editor-case.XXXXXX") \
+    || fail "a real mktemp stopped working: the stub leaked onto the run's PATH"
+  rm -rf "$scratch"
+}
+
+# run_install_with_path DIR ARGS...: run_install with DIR first in PATH for that one call — where
+# a case's own stub lives, a command the script under test must resolve to the stub while neither
+# the case's other commands nor the harness ever do. The prepend wraps the call alone and is undone
+# right after, so no PATH change of a case outlives its run_install call.
+run_install_with_path() {
+  local dir="$1" saved
+  shift
+  saved="$PATH"
+  PATH="$dir:$PATH"
+  run_install "$@"
+  PATH="$saved"
 }
 
 # snapshot_layouts: checksums of every layout file, in a stable order.

@@ -156,10 +156,11 @@ check_mod() {
 # mod decides who sees a file click first. Layouts are JSON, parsed without jq — pretty-printed as
 # Herdr re-serialises them, or compact as a hand edit may leave them.
 
-# json_events FILE: the JSON of FILE as event lines, the one walk every reader of this scan shares
-# (tab-separated): "key DEPTH NAME" (a string a colon follows — a field name), "str DEPTH TEXT" (a
-# value string), "obj DEPTH" / "arr DEPTH" (a block or an array opened, now at DEPTH), "end DEPTH"
-# (one closed, back at DEPTH). The text is walked character by character, strings and escapes
+# json_events FILE: the JSON of FILE as event lines, the one walk the scan's stream readers share
+# (tab-separated) — root_array_events below filters it for layout_handlers and mod_has_file_rules;
+# layout_cloned_from stays its own one-purpose text scan, by design. Events: "key DEPTH NAME" (a
+# string a colon follows — a field name), "str DEPTH TEXT" (a value string), "obj DEPTH" /
+# "arr DEPTH" (a block or an array opened, now at DEPTH), "end DEPTH" (one closed, back at DEPTH). The text is walked character by character, strings and escapes
 # tracked, so nothing inside a string is an event — a value that merely contains braces or quotes
 # is text. A string that closed is held until the next significant character says which it was: a
 # colon makes it a key, anything else a value (whitespace never decides; a pending string at the
@@ -200,23 +201,37 @@ json_events() {
     END { flushpend(0) }' "$1" 2>/dev/null
 }
 
-# layout_handlers FILE: the string entries of the ROOT "link_handlers" array, one per line — the
-# json_events stream filtered to the one array that matters: the key "link_handlers" at depth 1
-# opens the hunt, the array that follows it is the one read, and its direct string entries are the
-# names. A "link_handlers" nested in some block deeper down never passes depth 1, so it is that
-# block's business. Non-string entries and the empty string are not names (link.js filters both
-# out).
-layout_handlers() {
-  json_events "$1" | awk -F '\t' '
+# root_array_events NAME: the events of the ROOT "NAME" array — the key NAME at depth 1 opens the
+# hunt, the array that follows it is the one read — as a filter over the event stream on stdin:
+# "open DEPTH" when that array opens (DEPTH is its own depth), then its events verbatim, "end
+# DEPTH" when it closes; nothing outside the array passes. The one root-array capture, shared by
+# the two stream readers below — a third reader calls the filter, it does not copy the capture
+# block. A NAME nested in some block deeper down never passes depth 1, so it is that block's
+# business, and a value that is not an array (a string, a block) never opens a capture.
+root_array_events() {
+  awk -F '\t' -v want="$1" '
+    BEGIN { OFS = "\t" }
     {
-      if ($1 == "key" && $2 == 1 && $3 == "link_handlers") { expect = 1; next }
+      if ($1 == "key" && $2 == 1 && $3 == want) { expect = 1; next }
       if (expect) {
-        if ($1 == "arr") { arrdepth = $2; capturing = 1 }
         expect = 0
+        if ($1 == "arr") { arrdepth = $2; print "open", arrdepth; next }
       }
-      if ($1 == "str" && capturing && $2 == arrdepth) print $3
-      if ($1 == "end" && capturing && $2 < arrdepth) capturing = 0
+      if (arrdepth) {
+        if ($1 == "end" && $2 < arrdepth) { arrdepth = 0; print "end", $2; next }
+        print
+      }
     }'
+}
+
+# layout_handlers FILE: the string entries of the ROOT "link_handlers" array, one per line —
+# root_array_events over the json_events stream, keeping the direct string entries: the str events
+# at the array's own depth. Non-string entries and the empty string are not names (link.js filters
+# both out).
+layout_handlers() {
+  json_events "$1" | root_array_events link_handlers | awk -F '\t' '
+    $1 == "open" { arrdepth = $2; next }
+    $1 == "str" && $2 == arrdepth { print $3 }'
 }
 
 # layout_cloned_from FILE: the layout FILE was cloned from (cloned_from.name), when it is a personal
@@ -276,29 +291,24 @@ names_ahead_of_mod() {
 
 # mod_has_file_rules NAME: whether the installed mod NAME declares a file link rule — the only mods
 # the order hint counts, since a URL-only mod ahead of this one never sees a file link. Answered
-# from the mod's own mod.json the way link.js's hasFileRules parses it, over the same json_events
-# walk the layout read uses: the ROOT "link_handlers" array (the key at depth 1, the array that
-# follows it), and an entry counts when its own "kind" key — at the top level of the entry object,
-# the depth just inside the array — is immediately followed by the value "file". A
-# "link_handlers" or a "kind" nested deeper in some block is that block's business, and a string
-# that merely contains them is text. This mod's rule claims every path. Text-level, no jq.
+# from the mod's own mod.json the way link.js's hasFileRules parses it, over the same root-array
+# capture the layout read uses (root_array_events on the json_events stream): an entry counts when
+# its own "kind" key — at the top level of the entry object, the depth just inside the array — is
+# immediately followed by the value "file". A "kind" nested deeper in some block is that block's
+# business, and a string that merely contains it is text. This mod's rule claims every path.
+# Text-level, no jq.
 mod_has_file_rules() {
   [ "$1" = "$MOD_ID" ] && return 0
   local spec="$HERDR_HOME/mods/$1/mod.json"
   [ -f "$spec" ] || return 1
-  json_events "$spec" | awk -F '\t' '
+  json_events "$spec" | root_array_events link_handlers | awk -F '\t' '
     {
-      if ($1 == "key" && $2 == 1 && $3 == "link_handlers") { expect = 1; next }
-      if (expect) {
-        if ($1 == "arr") { arrdepth = $2; entrydepth = $2 + 1; incapture = 1 }
-        expect = 0
-      }
-      if ($1 == "key" && incapture && $2 == entrydepth && $3 == "kind") { kindkey = 1; next }
+      if ($1 == "open") { entrydepth = $2 + 1; next }
+      if ($1 == "key" && $2 == entrydepth && $3 == "kind") { kindkey = 1; next }
       if (kindkey) {
-        if ($1 == "str" && incapture && $2 == entrydepth && $3 == "file") found = 1
+        if ($1 == "str" && $2 == entrydepth && $3 == "file") found = 1
         kindkey = 0
       }
-      if ($1 == "end" && incapture && $2 < arrdepth) incapture = 0
     }
     END { exit found ? 0 : 1 }'
 }
