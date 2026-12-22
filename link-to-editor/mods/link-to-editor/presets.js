@@ -8,9 +8,11 @@
 // Field map, per preset:
 //   id                      the settings value (`link-to-editor.editor`), stable
 //   label                   the name shown in the settings overlay and READMEs
-//   find.darwin             macOS: the app bundle and the launcher *inside* it (a path relative
+//   find.macos              macOS: the app bundle and the launcher *inside* it (a path relative
 //                           to the bundle); elsewhere the launcher is the `find.other.command`
-//                           name looked up on PATH (Linux; Windows is out of scope)
+//                           name looked up on PATH (Linux; Windows is out of scope). The key is
+//                           the runtime's platform value — `window()?.platform` is "macos",
+//                           never "darwin" (herdr.d.ts) — and platformFind picks it.
 //   argv({path,line,col})   the argv the launcher takes, per the spec's table. argv[0] is the
 //                           `find.other.command` word; when detection found the launcher inside
 //                           the macOS bundle the caller execs that path instead of argv[0]
@@ -24,10 +26,6 @@
 // The mod's one display title: the toasts (link.js) and the settings overlay (main.js) spell it
 // once here, so the two cannot drift.
 export const TITLE = "Link-to-editor";
-
-// The platform a preset's find spec reads (platformFind, urlOpenArgv): a process.platform value,
-// "darwin" when the runtime has none.
-export const PLATFORM = globalThis.process?.platform ?? "darwin";
 
 /** The OpenIDE launcher grammar, shared by both editions: `--line` and `--column`, the column only when a line travels with it. */
 function lineColumnLauncher(command) {
@@ -53,7 +51,7 @@ export const PRESETS = [
     id: "openide-pro",
     label: "OpenIDE Pro",
     find: {
-      darwin: { bundle: "/Applications/OpenIDE Pro.app", launcher: "Contents/MacOS/openide" },
+      macos: { bundle: "/Applications/OpenIDE Pro.app", launcher: "Contents/MacOS/openide" },
       other: { command: "openide-pro" },
     },
     // <launcher> --line <line> --column <col> <path> — the column only when present (spec #32).
@@ -64,7 +62,7 @@ export const PRESETS = [
     id: "openide",
     label: "OpenIDE",
     find: {
-      darwin: { bundle: "/Applications/OpenIDE.app", launcher: "Contents/MacOS/openide" },
+      macos: { bundle: "/Applications/OpenIDE.app", launcher: "Contents/MacOS/openide" },
       other: { command: "openide" },
     },
     argv: lineColumnLauncher("openide"),
@@ -74,7 +72,7 @@ export const PRESETS = [
     id: "zed",
     label: "Zed",
     find: {
-      darwin: { bundle: "/Applications/Zed.app", launcher: "Contents/MacOS/cli" },
+      macos: { bundle: "/Applications/Zed.app", launcher: "Contents/MacOS/cli" },
       other: { command: "zed" },
     },
     // [memory] `zed --line N[:M] path` — one value token (research #30 §5); prototype confirms.
@@ -88,7 +86,7 @@ export const PRESETS = [
     id: "vscode",
     label: "VS Code",
     find: {
-      darwin: {
+      macos: {
         bundle: "/Applications/Visual Studio Code.app",
         launcher: "Contents/Resources/app/bin/code",
       },
@@ -103,7 +101,7 @@ export const PRESETS = [
     id: "vscode-insiders",
     label: "VS Code Insiders",
     find: {
-      darwin: {
+      macos: {
         bundle: "/Applications/Visual Studio Code - Insiders.app",
         launcher: "Contents/Resources/app/bin/code-insiders",
       },
@@ -117,7 +115,7 @@ export const PRESETS = [
     id: "cursor",
     label: "Cursor",
     find: {
-      darwin: {
+      macos: {
         bundle: "/Applications/Cursor.app",
         launcher: "Contents/Resources/app/bin/cursor",
       },
@@ -131,7 +129,7 @@ export const PRESETS = [
     id: "windsurf",
     label: "Windsurf",
     find: {
-      darwin: {
+      macos: {
         bundle: "/Applications/Windsurf.app",
         launcher: "Contents/Resources/app/bin/windsurf",
       },
@@ -145,7 +143,7 @@ export const PRESETS = [
     id: "sublime",
     label: "Sublime Text",
     find: {
-      darwin: {
+      macos: {
         bundle: "/Applications/Sublime Text.app",
         launcher: "Contents/SharedSupport/bin/subl",
       },
@@ -162,7 +160,7 @@ export const PRESETS = [
     id: "idea",
     label: "JetBrains IDEA",
     find: {
-      darwin: { bundle: "/Applications/IntelliJ IDEA.app", launcher: "Contents/MacOS/idea" },
+      macos: { bundle: "/Applications/IntelliJ IDEA.app", launcher: "Contents/MacOS/idea" },
       other: { command: "idea" },
     },
     // [memory] `idea --line <line> <path>` (spec #32; research #30 §5 saw an optional --column
@@ -174,12 +172,14 @@ export const PRESETS = [
 
 /**
  * The find spec a preset uses on a platform: the macOS bundle with the launcher path joined onto
- * it, or the command name looked up on PATH anywhere else. `platform` is a `process.platform`
- * value; every non-`darwin` platform reads `find.other`. The join is resolved once, here, so the
- * probe runner (link.js, ticket #34) answers exactly one question per path it stats.
+ * it, or the command name looked up on PATH anywhere else. `platform` is a `window()?.platform`
+ * value ("linux" | "macos" | "windows" — the vocabulary the runtime speaks, herdr.d.ts; null
+ * while `herdr-app check` runs, when nothing probes); every non-`"macos"` platform reads
+ * `find.other`. The join is resolved once, here, so the probe runner (main.js, ticket #34)
+ * answers exactly one question per path it probes.
  *
  * @param {object} preset    one of PRESETS
- * @param {string} platform  a process.platform value ("darwin", "linux", …)
+ * @param {string|null} platform  a window()?.platform value ("macos", "linux", "windows")
  * @returns {{ kind: "bundle", bundle: string, launcherPath: string } |
  *           { kind: "command", command: string }}
  */
@@ -204,7 +204,7 @@ export function platformFind(preset, platform) {
  *
  * @param {object} preset    one of PRESETS
  * @param {{ path: string, line?: number|null, col?: number|null }} position   the click's position
- * @param {string} platform  a process.platform value ("darwin", "linux", …)
+ * @param {string|null} platform  a window()?.platform value ("macos", "linux", "windows")
  * @returns {string[]|null}  `[open|xdg-open, url]`, or null when the preset has no urlScheme
  */
 export function urlOpenArgv(preset, position, platform) {
@@ -215,5 +215,5 @@ export function urlOpenArgv(preset, position, platform) {
   const at = String(position.path).replace(/^\//, "");
   let url = `${preset.urlScheme}://file/${at}`;
   if (line !== undefined) url += col === undefined ? `:${line}` : `:${line}:${col}`;
-  return [platform === "darwin" ? "open" : "xdg-open", url];
+  return [platform === "macos" ? "open" : "xdg-open", url];
 }

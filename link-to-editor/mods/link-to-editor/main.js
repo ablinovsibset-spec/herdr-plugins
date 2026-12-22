@@ -15,7 +15,7 @@
 // moments this copy holds the keyboard.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { checking, closeOverlay, exec, props, setShared, shared, theme } from "herdr";
+import { checking, closeOverlay, exec, props, setShared, shared, theme, window } from "herdr";
 import * as fs from "fs/promises";
 import {
   COMMAND_KEY,
@@ -27,7 +27,7 @@ import {
   detectionFresh,
   pick,
 } from "./logic.js";
-import { PLATFORM, PRESETS, TITLE, platformFind } from "./presets.js";
+import { PRESETS, TITLE, platformFind } from "./presets.js";
 
 // OpenIDE's editions count as found only when their launcher prints its version — the spec's
 // detection rule, and the one probe that execs anything (research #30 §5: the version print exits
@@ -70,9 +70,11 @@ async function versionPrints(launcher) {
 // One probe per preset: what was found of it — the app (the bundle on macOS, the command
 // elsewhere) and the launcher (the launcher inside the bundle, the command elsewhere). OpenIDE's
 // editions are found only through their version print; an app without a working launcher stays
-// an app-only find, and the handler opens without a position and hints at the launcher.
-async function probePreset(preset) {
-  const spec = platformFind(preset, PLATFORM);
+// an app-only find, and the handler opens without a position and hints at the launcher. The
+// platform is `window()?.platform` — the vocabulary the runtime speaks ("macos", never
+// "darwin"); null while a check runs, when nothing probes (find.other is the graceful read).
+async function probePreset(preset, platform) {
+  const spec = platformFind(preset, platform);
   try {
     if (spec.kind === "bundle") {
       const app = await statIsDirectory(spec.bundle);
@@ -120,7 +122,8 @@ export default class Settings extends View {
     if (this.probing || checking()) return;
     this.probing = true;
     cx.notify();
-    const probes = await Promise.all(PRESETS.map((p) => probePreset(p)));
+    const platform = window()?.platform;
+    const probes = await Promise.all(PRESETS.map((p) => probePreset(p, platform)));
     this.probing = false;
     // The shared cache is what the link handler reads; setShared re-renders this copy with it.
     setShared(DETECTED_KEY, { at: Date.now(), probes });

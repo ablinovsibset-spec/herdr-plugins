@@ -198,51 +198,52 @@ describe("the argv every preset builds", () => {
   test("the per-platform find specs of the spec's table, pinned", () => {
     // [memory] / assumption pins — see the report: the launcher paths inside the OpenIDE, Zed,
     // Insiders, Cursor and Windsurf bundles and the IDEA bundle path are unconfirmed until the
-    // prototype or a stat on a real machine checks them.
+    // prototype or a stat on a real machine checks them. The macOS key is `find.macos` — the
+    // runtime's platform value ("macos", never "darwin": herdr.d.ts, window().platform).
     assert.deepEqual(PRESETS.map((p) => p.find), [
       {
-        darwin: { bundle: "/Applications/OpenIDE Pro.app", launcher: "Contents/MacOS/openide" },
+        macos: { bundle: "/Applications/OpenIDE Pro.app", launcher: "Contents/MacOS/openide" },
         other: { command: "openide-pro" },
       },
       {
-        darwin: { bundle: "/Applications/OpenIDE.app", launcher: "Contents/MacOS/openide" },
+        macos: { bundle: "/Applications/OpenIDE.app", launcher: "Contents/MacOS/openide" },
         other: { command: "openide" },
       },
       {
-        darwin: { bundle: "/Applications/Zed.app", launcher: "Contents/MacOS/cli" },
+        macos: { bundle: "/Applications/Zed.app", launcher: "Contents/MacOS/cli" },
         other: { command: "zed" },
       },
       {
-        darwin: {
+        macos: {
           bundle: "/Applications/Visual Studio Code.app",
           launcher: "Contents/Resources/app/bin/code",
         },
         other: { command: "code" },
       },
       {
-        darwin: {
+        macos: {
           bundle: "/Applications/Visual Studio Code - Insiders.app",
           launcher: "Contents/Resources/app/bin/code-insiders",
         },
         other: { command: "code-insiders" },
       },
       {
-        darwin: { bundle: "/Applications/Cursor.app", launcher: "Contents/Resources/app/bin/cursor" },
+        macos: { bundle: "/Applications/Cursor.app", launcher: "Contents/Resources/app/bin/cursor" },
         other: { command: "cursor" },
       },
       {
-        darwin: { bundle: "/Applications/Windsurf.app", launcher: "Contents/Resources/app/bin/windsurf" },
+        macos: { bundle: "/Applications/Windsurf.app", launcher: "Contents/Resources/app/bin/windsurf" },
         other: { command: "windsurf" },
       },
       {
-        darwin: {
+        macos: {
           bundle: "/Applications/Sublime Text.app",
           launcher: "Contents/SharedSupport/bin/subl",
         },
         other: { command: "subl" },
       },
       {
-        darwin: { bundle: "/Applications/IntelliJ IDEA.app", launcher: "Contents/MacOS/idea" },
+        macos: { bundle: "/Applications/IntelliJ IDEA.app", launcher: "Contents/MacOS/idea" },
         other: { command: "idea" },
       },
     ]);
@@ -251,7 +252,7 @@ describe("the argv every preset builds", () => {
 
 describe("platformFind", () => {
   test("on macOS the launcher joins onto the bundle", () => {
-    assert.deepEqual(platformFind(preset("vscode"), "darwin"), {
+    assert.deepEqual(platformFind(preset("vscode"), "macos"), {
       kind: "bundle",
       bundle: "/Applications/Visual Studio Code.app",
       launcherPath: "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
@@ -259,7 +260,7 @@ describe("platformFind", () => {
   });
 
   test("the launcher path with a space in it stays whole (OpenIDE Pro)", () => {
-    assert.deepEqual(platformFind(preset("openide-pro"), "darwin"), {
+    assert.deepEqual(platformFind(preset("openide-pro"), "macos"), {
       kind: "bundle",
       bundle: "/Applications/OpenIDE Pro.app",
       launcherPath: "/Applications/OpenIDE Pro.app/Contents/MacOS/openide",
@@ -268,7 +269,7 @@ describe("platformFind", () => {
 
   test("any other platform reads find.other — the command on PATH", () => {
     assert.deepEqual(platformFind(preset("zed"), "linux"), { kind: "command", command: "zed" });
-    assert.deepEqual(platformFind(preset("idea"), "win32"), { kind: "command", command: "idea" });
+    assert.deepEqual(platformFind(preset("idea"), "windows"), { kind: "command", command: "idea" });
   });
 });
 
@@ -276,34 +277,35 @@ describe("urlOpenArgv", () => {
   // The spec's fallback for the four URL presets: when only the app was found (no launcher), the
   // scheme opens the file at the position the missing launcher would have carried —
   // `<scheme>://file/<path>[:<line>[:<col>]]`, opened with `open` on macOS, `xdg-open` elsewhere.
+  // The platform argument is a window()?.platform value — "macos", never "darwin".
   test("the URL carries the path, the line and the column", () => {
-    assert.deepEqual(urlOpenArgv(preset("vscode"), { path: "/a/b.ts", line: 42, col: 7 }, "darwin"),
+    assert.deepEqual(urlOpenArgv(preset("vscode"), { path: "/a/b.ts", line: 42, col: 7 }, "macos"),
       ["open", "vscode://file/a/b.ts:42:7"]);
-    assert.deepEqual(urlOpenArgv(preset("vscode-insiders"), { path: "/a/b.ts", line: 42, col: 7 }, "darwin"),
+    assert.deepEqual(urlOpenArgv(preset("vscode-insiders"), { path: "/a/b.ts", line: 42, col: 7 }, "macos"),
       ["open", "vscode-insiders://file/a/b.ts:42:7"]);
-    assert.deepEqual(urlOpenArgv(preset("cursor"), { path: "/a/b.ts", line: 42, col: 7 }, "darwin"),
+    assert.deepEqual(urlOpenArgv(preset("cursor"), { path: "/a/b.ts", line: 42, col: 7 }, "macos"),
       ["open", "cursor://file/a/b.ts:42:7"]);
-    assert.deepEqual(urlOpenArgv(preset("windsurf"), { path: "/a/b.ts", line: 42, col: 7 }, "darwin"),
+    assert.deepEqual(urlOpenArgv(preset("windsurf"), { path: "/a/b.ts", line: 42, col: 7 }, "macos"),
       ["open", "windsurf://file/a/b.ts:42:7"]);
   });
 
   test("a line without a column: the line only", () => {
-    assert.deepEqual(urlOpenArgv(preset("vscode"), { path: "/a/b.ts", line: 42 }, "darwin"),
+    assert.deepEqual(urlOpenArgv(preset("vscode"), { path: "/a/b.ts", line: 42 }, "macos"),
       ["open", "vscode://file/a/b.ts:42"]);
   });
 
   test("no position: the plain file URL", () => {
-    assert.deepEqual(urlOpenArgv(preset("cursor"), { path: "/a/b.ts" }, "darwin"),
+    assert.deepEqual(urlOpenArgv(preset("cursor"), { path: "/a/b.ts" }, "macos"),
       ["open", "cursor://file/a/b.ts"]);
   });
 
   test("a column without a line is no position, as in every argv", () => {
-    assert.deepEqual(urlOpenArgv(preset("vscode"), { path: "/a/b.ts", col: 7 }, "darwin"),
+    assert.deepEqual(urlOpenArgv(preset("vscode"), { path: "/a/b.ts", col: 7 }, "macos"),
       ["open", "vscode://file/a/b.ts"]);
   });
 
   test("a null position is an absent one — the handler passes the link's fields as they came", () => {
-    assert.deepEqual(urlOpenArgv(preset("vscode"), { path: "/a/b.ts", line: null, col: null }, "darwin"),
+    assert.deepEqual(urlOpenArgv(preset("vscode"), { path: "/a/b.ts", line: null, col: null }, "macos"),
       ["open", "vscode://file/a/b.ts"]);
   });
 
@@ -314,7 +316,7 @@ describe("urlOpenArgv", () => {
 
   test("presets without a scheme have no URL: null — the caller opens the app itself", () => {
     for (const id of ["openide-pro", "openide", "zed", "sublime", "idea"]) {
-      assert.equal(urlOpenArgv(preset(id), { path: "/a/b.ts", line: 42, col: 7 }, "darwin"), null, id);
+      assert.equal(urlOpenArgv(preset(id), { path: "/a/b.ts", line: 42, col: 7 }, "macos"), null, id);
     }
   });
 });

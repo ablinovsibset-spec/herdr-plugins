@@ -14,7 +14,7 @@
 // In file order: the order-hint self-check, the launcher hint, the fs answers for the clicked
 // path, the {repo} of a custom command, and handleLink — the decision table's rows, in order.
 import * as fs from "fs/promises";
-import { appHome, checking, exec, layout, notify, readTextFile, shared } from "herdr";
+import { appHome, checking, exec, layout, notify, readTextFile, shared, window } from "herdr";
 import {
   COMMAND_KEY,
   DETECTED_KEY,
@@ -29,7 +29,7 @@ import {
   launcherHint,
   orderHint,
 } from "./logic.js";
-import { PLATFORM, TITLE, platformFind, urlOpenArgv } from "./presets.js";
+import { TITLE, platformFind, urlOpenArgv } from "./presets.js";
 
 const MOD_ID = "link-to-editor";
 
@@ -135,11 +135,13 @@ async function resolveRepo(folder) {
 // so the missing launcher costs nothing). Without a scheme the app-only find is a bundle find,
 // and on macOS an app bundle opens a file through `open -a` without a position; anywhere else the
 // preset's command is the app (there an app-only find cannot happen — app and launcher are the
-// same probe — except OpenIDE's, whose version print is the launcher probe).
-function appOnlyArgv(editor, position) {
-  const url = urlOpenArgv(editor.preset, position, PLATFORM);
+// same probe — except OpenIDE's, whose version print is the launcher probe). The platform is
+// `window()?.platform` — the vocabulary the runtime speaks ("macos", never "darwin"); read at
+// the call site, live, where a click has a window behind it.
+function appOnlyArgv(editor, position, platform) {
+  const url = urlOpenArgv(editor.preset, position, platform);
   if (url) return url;
-  const spec = platformFind(editor.preset, PLATFORM);
+  const spec = platformFind(editor.preset, platform);
   return spec.kind === "bundle" ? ["open", "-a", spec.bundle, position.path] : [spec.command, position.path];
 }
 
@@ -190,7 +192,7 @@ export async function handleLink(click) {
   // its argv here — the URL scheme when the preset has one, the app itself otherwise.
   const { argv, appOnly, editor } = result.target;
   const launchArgv = appOnly
-    ? appOnlyArgv(editor, { path: link.path, line: link.line, col: link.col })
+    ? appOnlyArgv(editor, { path: link.path, line: link.line, col: link.col }, window()?.platform)
     : argv;
   let r = null;
   try {
