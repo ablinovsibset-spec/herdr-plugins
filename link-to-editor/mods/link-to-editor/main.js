@@ -27,17 +27,18 @@ import {
   detectionFresh,
   pick,
 } from "./logic.js";
-import { PRESETS, platformFind } from "./presets.js";
-
-const TITLE = "Link-to-editor";
-
-// The platform a preset's find spec reads: presets.js spells it a process.platform value.
-const PLATFORM = globalThis.process?.platform ?? "darwin";
+import { PLATFORM, PRESETS, TITLE, platformFind } from "./presets.js";
 
 // OpenIDE's editions count as found only when their launcher prints its version — the spec's
-// detection rule, and the one probe that execs anything (research #30 §5: the version print
-// exits without starting the IDE). Every other preset is found by existence.
+// detection rule, and the one probe that execs anything (research #30 §5: the version print exits
+// without starting the IDE). Every other preset is found by existence.
 const OPENIDE_IDS = new Set(["openide", "openide-pro"]);
+
+// The launcher a probe answers for: OpenIDE's editions only through their version print, every
+// other preset's launcher by the probe itself.
+async function launcherFound(preset, launcher) {
+  return !OPENIDE_IDS.has(preset.id) || (await versionPrints(launcher));
+}
 
 // --- The probes ------------------------------------------------------------------------------
 
@@ -76,11 +77,11 @@ async function probePreset(preset) {
     if (spec.kind === "bundle") {
       const app = await statIsDirectory(spec.bundle);
       const launcher = app && (await statIsFile(spec.launcherPath)) &&
-        (!OPENIDE_IDS.has(preset.id) || (await versionPrints(spec.launcherPath)));
+        (await launcherFound(preset, spec.launcherPath));
       return { id: preset.id, app, launcher };
     }
     const onPath = await commandOnPath(spec.command);
-    const launcher = onPath && (!OPENIDE_IDS.has(preset.id) || (await versionPrints(spec.command)));
+    const launcher = onPath && (await launcherFound(preset, spec.command));
     return { id: preset.id, app: onPath, launcher };
   } catch { return { id: preset.id, app: false, launcher: false }; }
 }

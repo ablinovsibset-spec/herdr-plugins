@@ -4,7 +4,7 @@
 // literally from the spec's table — an expected value is never recomputed by the test.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { PRESETS, platformFind, urlOpenArgv } from "../../mods/link-to-editor/presets.js";
+import { PRESETS, TITLE, platformFind, urlOpenArgv } from "../../mods/link-to-editor/presets.js";
 import { preset } from "./fixtures.mjs";
 
 describe("PRESETS", () => {
@@ -13,6 +13,14 @@ describe("PRESETS", () => {
       "openide-pro", "openide", "zed", "vscode", "vscode-insiders",
       "cursor", "windsurf", "sublime", "idea",
     ]);
+  });
+});
+
+describe("the mod's shared constants", () => {
+  // The palette entry spells the command "Link-to-editor: settings"; the toasts (link.js) and the
+  // overlay's header (main.js) take the title from presets.js, once.
+  test("the title the toasts and the overlay spell", () => {
+    assert.equal(TITLE, "Link-to-editor");
   });
 });
 

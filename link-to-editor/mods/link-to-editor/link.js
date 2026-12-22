@@ -29,17 +29,13 @@ import {
   launcherHint,
   orderHint,
 } from "./logic.js";
-import { platformFind, urlOpenArgv } from "./presets.js";
+import { PLATFORM, TITLE, platformFind, urlOpenArgv } from "./presets.js";
 
-const TITLE = "Link-to-editor";
 const MOD_ID = "link-to-editor";
 
 // This machine, spelled the way `source.machine` spells it: machines() names this computer null,
 // so a local terminal's click carries machine null and anything else is another machine's.
 const THIS_MACHINE = null;
-
-// The platform a preset's find spec reads: presets.js spells it a process.platform value.
-const PLATFORM = globalThis.process?.platform ?? "darwin";
 
 // Once per app run: the order hint and the launcher hint each toast once, whatever the clicks.
 let orderHintToasted = false;

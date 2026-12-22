@@ -302,6 +302,9 @@ export function isBinaryPath(path) {
   return BINARY_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
 }
 
+// The cap, in characters: whatever the editor printed, the toast stays one short line.
+const MESSAGE_CAP = 300;
+
 /**
  * What a launch-failure toast says: the editor's own words as one line. Escape sequences go
  * whole (a colored stderr would otherwise leave bracket morsels behind), every remaining control
@@ -310,10 +313,9 @@ export function isBinaryPath(path) {
  * picks its fallback.
  *
  * @param {string|null|undefined} text   stderr, stdout, or an Error's message
- * @param {number} [max]                 the cap, 300 characters
  * @returns {string}
  */
-export function clipMessage(text, max = 300) {
+export function clipMessage(text) {
   const line = String(text ?? "")
     .replace(/\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\)/g, "") // OSC: title, hyperlink
     .replace(/\u001B\[[0-9;?]*[A-Za-z]/g, "")                    // CSI: colors, cursor moves
@@ -323,8 +325,8 @@ export function clipMessage(text, max = 300) {
     .filter(Boolean)
     .join(" ")
     .replace(/ {2,}/g, " ");
-  if (line.length <= max) return line;
-  return line.slice(0, Math.max(0, max - 1)) + "…";
+  if (line.length <= MESSAGE_CAP) return line;
+  return line.slice(0, Math.max(0, MESSAGE_CAP - 1)) + "…";
 }
 
 /**

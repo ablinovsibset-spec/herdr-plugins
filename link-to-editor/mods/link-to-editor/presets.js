@@ -21,6 +21,14 @@
 //   urlScheme               the URL scheme that opens the file even without the launcher
 //                           (VS Code family, Cursor, Windsurf); other presets have none
 
+// The mod's one display title: the toasts (link.js) and the settings overlay (main.js) spell it
+// once here, so the two cannot drift.
+export const TITLE = "Link-to-editor";
+
+// The platform a preset's find spec reads (platformFind, urlOpenArgv): a process.platform value,
+// "darwin" when the runtime has none.
+export const PLATFORM = globalThis.process?.platform ?? "darwin";
+
 /** The OpenIDE launcher grammar, shared by both editions: `--line` and `--column`, the column only when a line travels with it. */
 function lineColumnLauncher(command) {
   return ({ path, line, col }) => {
