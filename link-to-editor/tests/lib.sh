@@ -152,6 +152,13 @@ fixture_names() {
 # fixture_sentence LINE: the case line's sentence (after the last tab); "-" means null.
 fixture_sentence() { printf '%s\n' "${1##*$'\t'}"; }
 
+# hint_sentence: the fixture's sentence for the layout every hint test builds — editor-links ahead
+# of link-to-editor, one competitor. The four cases that assert it (modes.sh, parse.sh twice,
+# shipped.sh) looked the line up with the same grep; it lives here now, once.
+hint_sentence() {
+  fixture_sentence "$(grep -F $'editor-links\tlink-to-editor' "$ORDER_FIXTURE" | head -n 1)"
+}
+
 # join_commas: the non-empty lines on stdin joined with ", " into JOINED — the one ", "-join the
 # fixture builders share. Called with stdin redirected from a process substitution, never down a
 # pipe: a pipeline segment runs in a subshell and JOINED would not survive it (set -u).

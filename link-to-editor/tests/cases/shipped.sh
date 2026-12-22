@@ -29,7 +29,7 @@ test_install_skips_a_shipped_layout_that_has_a_personal_copy() {
   assert_status 0
   # The copy is scanned (the hint fires for it); the shipped original is not (no note, and the
   # sentence appears exactly once).
-  assert_sentence "$(fixture_sentence "$(grep -F $'editor-links\tlink-to-editor' "$ORDER_FIXTURE" | head -n 1)")"
+  assert_sentence "$(hint_sentence)"
   assert_no_stdout "$SHIPPED_MARKER"
   local count
   count=$(grep -cF "$PASTE_LINE" "$OUT") || true

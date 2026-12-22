@@ -20,7 +20,7 @@ test_refresh_repeats_the_copy_the_check_and_the_scan() {
   assert_stdout "check passed: $(mod_dir)"
   assert_stdout 'refreshed mods/link-to-editor'
   # The order scan runs again at the end of a refresh: the hint is printed as on install.
-  assert_sentence "$(fixture_sentence "$(grep -F $'editor-links\tlink-to-editor' "$ORDER_FIXTURE" | head -n 1)")"
+  assert_sentence "$(hint_sentence)"
   assert_sentence "$PASTE_LINE"
   assert_stub_calls 'check ' 2
 }

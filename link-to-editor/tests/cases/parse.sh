@@ -10,7 +10,7 @@ test_the_scan_reads_a_compact_one_line_layout() {
     > "$(layout_file my-layout)"
   run_install install
   assert_status 0
-  assert_sentence "$(fixture_sentence "$(grep -F $'editor-links\tlink-to-editor' "$ORDER_FIXTURE" | head -n 1)")"
+  assert_sentence "$(hint_sentence)"
 }
 
 test_the_scan_ignores_a_link_handlers_nested_in_a_block() {
@@ -30,7 +30,7 @@ test_the_scan_ignores_a_link_handlers_nested_in_a_block() {
   run_install install
   assert_status 0
   # The hint names the root field's editor-links only; no decoy anywhere.
-  assert_sentence "$(fixture_sentence "$(grep -F $'editor-links\tlink-to-editor' "$ORDER_FIXTURE" | head -n 1)")"
+  assert_sentence "$(hint_sentence)"
   assert_no_stdout 'decoy'
   assert_no_stdout "$SHIPPED_MARKER"
 }
