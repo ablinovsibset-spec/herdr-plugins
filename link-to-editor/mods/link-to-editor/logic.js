@@ -260,25 +260,38 @@ export function command(text, click) {
 }
 
 /**
- * The handler-order hint, from the shown layout's `link_handlers` — the ordered list of mods the
- * layout gives Ctrl-clicks (Cmd-clicks on macOS) to. Null when link-to-editor stands first in it
- * (nothing is ahead of it), or when the array is missing, empty or not an array. Otherwise one
- * sentence naming every mod ahead of it, in layout order — the SAME sentence the installer prints
- * at the end of install (#35), because both print this function's return; the wording has no
- * other home. When link-to-editor is not in the array at all — the installer's case, before
- * Herdr has added the mod to the layout — every entry counts as ahead of it, so the hint still
- * fires while a file-link mod shares the layout.
+ * The mods a layout's link_handlers puts ahead of `mod` — the slice the order hint and the
+ * handler's self-check share (the installer's bash mirror computes the same slice; the shared
+ * fixture pins the sentence both print). When `mod` is not in the array at all — the installer's
+ * case, before Herdr has added the mod to the layout — every entry counts as ahead, so the hint
+ * still fires while a file-link mod shares the layout. A missing, empty or non-array input has
+ * nothing ahead.
  *
  * The caller decides which entries are file-link mods at all; this function only reads positions.
+ *
+ * @param {string[]|null|undefined} handlers   the layout's link_handlers
+ * @param {string} mod                         this mod's id ("link-to-editor")
+ * @returns {string[]}                         the names ahead of it, in layout order
+ */
+export function namesAhead(handlers, mod) {
+  if (!Array.isArray(handlers)) return [];
+  const at = handlers.indexOf(mod);
+  return (at === -1 ? handlers : handlers.slice(0, at)).filter((name) => name !== mod);
+}
+
+/**
+ * The handler-order hint, from the shown layout's `link_handlers` — the ordered list of mods the
+ * layout gives Ctrl-clicks (Cmd-clicks on macOS) to. Null when nothing sits ahead of the mod
+ * (namesAhead() answers that), otherwise one sentence naming every mod ahead of it, in layout
+ * order — the SAME sentence the installer prints at the end of install (#35), because both print
+ * this function's return; the wording has no other home.
  *
  * @param {string[]|null|undefined} handlers   the layout's link_handlers
  * @param {string} mod                         this mod's id ("link-to-editor")
  * @returns {string|null}                      the hint sentence, or null: nothing is ahead
  */
 export function orderHint(handlers, mod) {
-  if (!Array.isArray(handlers) || handlers.length === 0) return null;
-  const at = handlers.indexOf(mod);
-  const ahead = (at === -1 ? handlers : handlers.slice(0, at)).filter((name) => name !== mod);
+  const ahead = namesAhead(handlers, mod);
   if (ahead.length === 0) return null;
   const names = ahead.join(", ");
   const verb = ahead.length === 1 ? "passes" : "pass";

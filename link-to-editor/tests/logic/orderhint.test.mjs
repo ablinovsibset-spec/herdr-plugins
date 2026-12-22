@@ -5,10 +5,13 @@
 // (ticket #35): every case here asserts orderHint()'s return against the fixture's sentence, and
 // the installer suite asserts the installer prints that same sentence. The fixture's tab format
 // cannot carry the non-array inputs or the empty array, so those stay inline below.
+// namesAhead() is the slice underneath — the names ahead of a mod — and is pinned here too:
+// link.js's self-check probes exactly those names, and the installer's bash mirror computes the
+// same slice (the shared fixture pins the sentence both print).
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { orderHint } from "../../mods/link-to-editor/logic.js";
+import { namesAhead, orderHint } from "../../mods/link-to-editor/logic.js";
 
 const MOD = "link-to-editor";
 const FIXTURE = new URL("../fixtures/order-hint.tsv", import.meta.url);
@@ -41,5 +44,33 @@ describe("orderHint", () => {
 
   test("null for an empty array — the fixture's tab format cannot carry it", () => {
     assert.equal(orderHint([], MOD), null);
+  });
+});
+
+describe("namesAhead", () => {
+  test("the names before the mod, in layout order", () => {
+    assert.deepEqual(namesAhead(["editor-links", "link-to-editor", "terminal-links"], MOD),
+      ["editor-links"]);
+  });
+
+  test("a mod not in the array counts everything as ahead — the installer's case", () => {
+    assert.deepEqual(namesAhead(["editor-links", "terminal-links"], MOD),
+      ["editor-links", "terminal-links"]);
+  });
+
+  test("nothing is ahead when the mod stands first", () => {
+    assert.deepEqual(namesAhead([MOD, "editor-links"], MOD), []);
+  });
+
+  test("a second entry spelling the mod never counts as ahead", () => {
+    assert.deepEqual(namesAhead([MOD, "editor-links", MOD], MOD), []);
+    assert.deepEqual(namesAhead(["editor-links", MOD, MOD], MOD), ["editor-links"]);
+  });
+
+  test("an empty array, a non-array or nothing has nothing ahead", () => {
+    assert.deepEqual(namesAhead([], MOD), []);
+    assert.deepEqual(namesAhead(null, MOD), []);
+    assert.deepEqual(namesAhead(undefined, MOD), []);
+    assert.deepEqual(namesAhead("editor-links", MOD), []);
   });
 });

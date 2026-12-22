@@ -29,6 +29,7 @@ import {
   detect,
   isBinaryPath,
   launcherHint,
+  namesAhead,
   orderHint,
 } from "./logic.js";
 import { TITLE, platformFind, urlOpenArgv } from "./presets.js";
@@ -63,17 +64,19 @@ async function hasFileRules(name) {
 // The spec's self-check, run whenever the handler is called: when the shown layout's
 // link_handlers puts a file-link mod ahead of this one, the order hint is toasted — once per app
 // run, the same sentence the installer prints (#35). The layout is read live; the mods' rules are
-// cached above. When this mod stands first, no mod.json is read at all: nothing can be ahead.
+// cached above. Only the names namesAhead() puts ahead of this mod are probed — when this mod
+// stands first (or is alone), no mod.json is read at all; this mod is not in the probed list, so
+// orderHint's "absent mod ⇒ everything ahead" reading names exactly the file-link mods ahead of
+// it and the sentence comes out the same.
 async function orderSelfCheck() {
   if (orderHintToasted) return;
   const handlers = layout()?.link_handlers;
   if (!Array.isArray(handlers)) return;
   const names = handlers.filter((name) => typeof name === "string" && name !== "");
-  const at = names.indexOf(MOD_ID);
-  const ahead = (at === -1 ? names : names.slice(0, at)).filter((name) => name !== MOD_ID);
+  const ahead = namesAhead(names, MOD_ID);
   if (ahead.length === 0) return;
-  const isFile = await Promise.all(names.map(hasFileRules));
-  const hint = orderHint(names.filter((_, i) => isFile[i]), MOD_ID);
+  const isFile = await Promise.all(ahead.map(hasFileRules));
+  const hint = orderHint(ahead.filter((name, i) => isFile[i]), MOD_ID);
   if (!hint) return;
   orderHintToasted = true;
   notify({ title: TITLE, body: hint, level: "warning" });
