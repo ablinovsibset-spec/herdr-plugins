@@ -17,7 +17,7 @@ import { appHome, checking, exec, readTextFile, settings, watchFolder } from "he
 import {
   engineArgs, engineLookup, isPlantUmlFile, isStaleRenderFolder, diagramOrder,
   renderErrorMessage, renderFolderName, renderFolderToDrop, svgNaturalSize,
-  fitFactor, widestDiagramWidth, scaledSize, zoomStep,
+  fitFactor, widestDiagramWidth, scaledSize, zoomStep, zoomCopyName, rescaledSvg,
   RENDER_ERROR_MAX_CHARS, RENDER_TIMEOUT_MESSAGE, RENDER_DEBOUNCE_MS, APPEARANCE_POLL_MS,
   PREVIEW_PADDING_PX,
 } from "./plantuml-preview-logic.js";
@@ -113,11 +113,16 @@ function previewZoomRow(view, t) {
 }
 
 // previewDiagrams(VIEW, PP): the picture area — every diagram of the file stacked in file order,
-// each image element sized by the current factor (a sized image scales the whole picture; an SVG
-// without a natural size stays unsized), scrollable in both directions. While the first render is
-// still running there is nothing to show but the label. The area reports its size through
-// on_size_change, so Fit follows the panel when it is resized. The area's padding is half
-// PREVIEW_PADDING_PX on each side: Fit computes against the panel width minus all of it.
+// each image element sized by the current factor, scrollable in both directions. The app's image
+// element downscales an SVG into a smaller box but never draws one above its stated size, so at a
+// factor past 100 % the shown file is the rescaled copy the zoom wrote into the render folder
+// (writeZoomCopies): its stated size is the element box's, and the picture grows. At or below
+// 100 % the original file downscales into the box. A diagram whose header stated no size stays
+// unsized, and one the folder could not rescale is shown unsized past 100 % — never a grown box
+// with the unscaled picture pushed aside in it. While the first render is still running there is
+// nothing to show but the label. The area reports its size through on_size_change, so Fit
+// follows the panel when it is resized. The area's padding is half PREVIEW_PADDING_PX on each
+// side: Fit computes against the panel width minus all of it.
 function previewDiagrams(view, pp, t) {
   if (pp.diagrams === null) {
     return div().id("puml-preview").flex_1().min_h(0).p(PREVIEW_PADDING_PX / 2).text_color(t.dim).child(RENDERING_LABEL);
@@ -125,8 +130,12 @@ function previewDiagrams(view, pp, t) {
   const factor = currentFactor(pp);
   const items = [];
   for (const diagram of pp.diagrams) {
-    let el = image(`${RENDER_ROOT}/${pp.folderName}/${diagram.name}`);
-    const size = scaledSize(diagram, factor);
+    let file = diagram.name, size = scaledSize(diagram, factor);
+    if (factor > 1 && size !== null) {
+      if (pp.unscalable.has(diagram.name)) size = null; // shown unsized, not pushed aside
+      else file = zoomCopyName(diagram.name, factor) ?? diagram.name;
+    }
+    let el = image(`${RENDER_ROOT}/${pp.folderName}/${file}`).flex_none();
     if (size !== null) el = el.w(size.width).h(size.height);
     items.push(el);
   }
@@ -157,19 +166,83 @@ function isLive(view, pp) {
 }
 
 // previewZoom(VIEW, CX, DIRECTION): one ladder step up (+1) or down (−1) from the factor in force
-// (in Fit mode that is the fit factor), clamped at the ends of the ladder.
+// (in Fit mode that is the fit factor), clamped at the ends of the ladder. A step at or below
+// 100 % moves the factor at once: the original file downscales into the smaller element box. A
+// step past 100 % is shown from rescaled copies the render folder may not have yet — they are
+// written first (writeZoomCopies) and the factor moves only once they are there: the app's image
+// element never draws an SVG above its stated size, so moving the factor first would show the
+// picture unscaled, pushed aside in a grown box. A write that fails leaves the factor where it
+// was. The zoomSeq token orders rapid clicks: a write that finishes after a newer zoom is
+// discarded, and so is one whose folder was swapped by a render under it.
 function previewZoom(view, cx, direction) {
   const pp = view.pp;
   if (!isLive(view, pp)) return;
-  pp.factor = zoomStep(currentFactor(pp), direction);
+  const factor = zoomStep(currentFactor(pp), direction);
+  pp.zoomSeq += 1;
+  const seq = pp.zoomSeq;
+  if (factor > 1 && !zoomCopiesReady(pp, factor)) {
+    cx.spawn(async taskCx => {
+      const folder = pp.folder;
+      if (!(await writeZoomCopies(view, pp, factor, folder, pp.diagrams))) return;
+      if (seq !== pp.zoomSeq || !isLive(view, pp) || pp.folder !== folder) return;
+      pp.factor = factor;
+      taskCx.notify();
+    });
+    return;
+  }
+  pp.factor = factor;
   cx.notify();
 }
 
+// zoomCopiesReady(PP, FACTOR): every diagram of the current render that needs a rescaled copy at
+// FACTOR already has one — a diagram without a known size needs none, a diagram marked unscalable
+// needs none — so the factor can move without writing anything (the second visit to a step is
+// instant; the folder keeps its copies for its whole life).
+function zoomCopiesReady(pp, factor) {
+  for (const diagram of pp.diagrams ?? []) {
+    if (diagram.width === null || pp.unscalable.has(diagram.name)) continue;
+    if (!pp.writtenCopies.has(zoomCopyName(diagram.name, factor))) return false;
+  }
+  return true;
+}
+
+// writeZoomCopies(VIEW, PP, FACTOR, FOLDER, DIAGRAMS): write the rescaled copies of DIAGRAMS at
+// FACTOR into FOLDER (the caller's render folder; the click path passes the live pp's, renderNow
+// the fresh one before it is shown) — every diagram with a known size that has no copy yet (the
+// folder keeps its copies; writtenCopies is the record, reset with each render folder). Each
+// source file is re-read and its header restated at the factor (rescaledSvg); a header that
+// states no size marks its diagram unscalable for the folder, and from then on it is shown
+// unsized past 100 %. True when every needed copy is there — written now, written earlier, or
+// not needed; false when a write failed or the preview is no longer live.
+async function writeZoomCopies(view, pp, factor, folder, diagrams) {
+  if (checking()) return false;
+  const wanted = [];
+  for (const diagram of Array.isArray(diagrams) ? diagrams : []) {
+    if (diagram.width === null || pp.unscalable.has(diagram.name)) continue;
+    const copy = zoomCopyName(diagram.name, factor);
+    if (copy !== null && !pp.writtenCopies.has(copy)) wanted.push({ name: diagram.name, copy });
+  }
+  try {
+    for (const { name, copy } of wanted) {
+      if (!isLive(view, pp)) return false;
+      const rescaled = rescaledSvg(await readTextFile(`${folder}/${name}`, { on: null }) ?? "", factor);
+      if (rescaled === null) { pp.unscalable.add(name); continue; }
+      await fs.writeFile(`${folder}/${copy}`, rescaled, "utf8");
+      pp.writtenCopies.add(copy);
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
 // previewZoomFit(VIEW, CX): back to Fit — the factor is recomputed from the panel width the next
-// time the body is built.
+// time the body is built. The token moves too, so a zoom write still in flight cannot put its
+// factor back after the person chose Fit.
 function previewZoomFit(view, cx) {
   const pp = view.pp;
   if (!isLive(view, pp)) return;
+  pp.zoomSeq += 1;
   pp.factor = null;
   cx.notify();
 }
@@ -207,6 +280,7 @@ function previewToggle(view, cx) {
       path: view.file, on: true, diagrams: null, folderName: null, error: null,
       busy: true, folder: previous ? previous.folder : null, seq: 0, // busy: the first render is requested next
       factor: previous ? previous.factor : null, panelWidth: previous ? previous.panelWidth : null,
+      writtenCopies: new Set(), unscalable: new Set(), zoomSeq: 0, // the zoom's copies: fresh (the render folder they belong to is not made yet)
       dark: settings()?.dark === true, dirty: false, watch: null, debounce: null, poll: null,
     };
     startRender(view, cx);
@@ -318,7 +392,9 @@ function startRender(view, cx) {
 
 // runRender(VIEW): one render, plus one more while changes arrived during it — each render
 // consumes the changes that arrived during its run, so the panel ends on the last state of the
-// file. The zoom survives: renderNow touches only the render's data, never the zoom state. The run
+// file. The zoom survives: renderNow touches only the render's data, never the zoom state — save
+// the fallback of a factor past 100 % whose copies could not be written for the new folder, which
+// becomes Fit. The run
 // is busy from before its first render to after its last: a change that arrives meanwhile is
 // remembered (rememberChange) by whoever sees it and never rendered in parallel — one engine
 // process at a time, and the picture is always the last state's.
@@ -449,7 +525,15 @@ async function renderNow(view) {
       const size = svgNaturalSize(header ?? "");
       diagrams.push({ name, width: size === null ? null : size.width, height: size === null ? null : size.height });
     }
-    // Shown: from here the previous render folder of this copy is the one that goes.
+    // Shown: from here the previous render folder of this copy is the one that goes. The zoom
+    // state survives into the new folder — save that a factor past 100 % needs its copies
+    // re-written for it (they belong to the folder they were written into): they are ensured
+    // BEFORE the new folder is shown (startRender notifies after this run; a rebuild mid-await
+    // still paints the old folder, never a copyless new one), and one that cannot be written
+    // falls back to Fit rather than point at files that are not there.
+    pp.writtenCopies = new Set();
+    pp.unscalable = new Set();
+    if (pp.factor !== null && pp.factor > 1 && !(await writeZoomCopies(view, pp, pp.factor, folder, diagrams))) pp.factor = null;
     previous = pp.folder;
     pp.folder = folder;
     pp.folderName = folder.split("/").pop();

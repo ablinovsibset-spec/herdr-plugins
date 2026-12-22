@@ -4,7 +4,8 @@
 // (plantuml-preview.js, next to this file) consult these functions; neither changes a decision here.
 //
 // In file order: the engine download (the pinned records) and the lookup at render time, the
-// engine call and its palette, the zoom ladder and fit, the live-refresh timings, the render
+// engine call and its palette, the zoom ladder and fit, the rescaled copies a zoom past 100 %
+// shows, the live-refresh timings, the render
 // folders, the order and the natural size of the diagrams, the engine's error message, and the
 // file extension.
 
@@ -190,6 +191,56 @@ export function scaledSize(size, factor) {
   if (!Number.isFinite(size.width) || !Number.isFinite(size.height)) return null;
   if (!Number.isFinite(factor) || factor <= 0) return null;
   return { width: size.width * factor, height: size.height * factor };
+}
+
+// zoomCopyName(NAME, FACTOR): the render-folder file name of a diagram's rescaled copy at FACTOR —
+// `<base>@<pct>.svg`, the factor in whole percents (`t.svg` → `t@125.svg`, `t_001.svg` →
+// `t_001@125.svg`). The copies sit beside the originals in the per-render folder and go with it
+// when it is swept or dropped; the `@` cannot collide with the engine's own `<base>_NNN.svg`
+// names. A NAME that is not an `.svg` name, or a FACTOR that is not a positive finite number,
+// has no copy: null.
+export function zoomCopyName(name, factor) {
+  if (typeof name !== "string" || !/\.svg$/i.test(name)) return null;
+  if (!Number.isFinite(factor) || factor <= 0) return null;
+  return `${name.slice(0, name.length - 4)}@${Math.round(factor * 100)}.svg`;
+}
+
+// rescaledSvg(TEXT, FACTOR): the text of an SVG restated at FACTOR — the opening <svg> tag's
+// stated size multiplied by the factor, in BOTH places a header states it: the width/height
+// attributes and the style rule (a CSS width wins over the presentation attribute, so one
+// without the other would leave the picture unscaled). The viewBox and every other byte are
+// untouched: the geometry stays, only the stated box grows. Why copies exist at all: the app's
+// image element never draws an SVG above its stated size, so a zoom past 100 % is shown from a
+// copy whose stated size is the target, not from the original. A header that states no size
+// (viewBox only, or half of the pair), a text without an <svg> tag, or a FACTOR that is not a
+// positive finite number restates nothing: null, and the caller keeps the original file.
+export function rescaledSvg(text, factor) {
+  if (typeof text !== "string") return null;
+  if (!Number.isFinite(factor) || factor <= 0) return null;
+  const tag = /<svg\b[^>]*>/i.exec(text);
+  if (!tag) return null;
+  let head = tag[0];
+  let widthFound = false, heightFound = false;
+  // Restated numbers keep 1/1000 px of precision: float noise (118 × 1.1) never reaches the file.
+  const number = (n) => String(Math.round(n * 1000) / 1000);
+  const unit = (u) => u ?? "";
+  const restyle = (rule) => rule.replace(/\b(width|height)\s*:\s*([\d.]+)\s*(px|pt)?/gi, (all, name, value, u) => {
+    if (name.toLowerCase() === "width") widthFound = true; else heightFound = true;
+    return `${name}:${number(Number(value) * factor)}${unit(u)}`;
+  });
+  const restate = (name) => {
+    head = head.replace(new RegExp(`(\\b${name}\\s*=\\s*")\\s*([\\d.]+)\\s*(px|pt)?\\s*(")`, "i"),
+      (all, pre, value, u, post) => {
+        if (name === "width") widthFound = true; else heightFound = true;
+        return `${pre}${number(Number(value) * factor)}${unit(u)}${post}`;
+      });
+  };
+  const style = /\bstyle\s*=\s*"([^"]*)"/i.exec(head);
+  if (style) head = head.slice(0, style.index) + `style="${restyle(style[1])}"` + head.slice(style.index + style[0].length);
+  restate("width");
+  restate("height");
+  if (!widthFound || !heightFound) return null;
+  return text.slice(0, tag.index) + head + text.slice(tag.index + tag[0].length);
 }
 
 // --- The live refresh -----------------------------------------------------------------------------

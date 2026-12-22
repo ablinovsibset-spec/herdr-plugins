@@ -6,7 +6,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
   ZOOM_LADDER, ZOOM_MIN, PREVIEW_PADDING_PX, RENDER_DEBOUNCE_MS, APPEARANCE_POLL_MS,
-  zoomStep, fitFactor, widestDiagramWidth, scaledSize,
+  zoomStep, fitFactor, widestDiagramWidth, scaledSize, zoomCopyName, rescaledSvg,
 } from "../../mods/my-files/plantuml-preview-logic.js";
 
 describe("ZOOM_LADDER", () => {
@@ -149,6 +149,82 @@ describe("scaledSize", () => {
     assert.equal(scaledSize({ width: 300, height: 200 }, NaN), null);
     assert.equal(scaledSize({ width: 300, height: 200 }, undefined), null);
     assert.equal(scaledSize({ width: 300, height: 200 }, Infinity), null);
+  });
+});
+
+describe("zoomCopyName", () => {
+  test("the copy of a diagram's svg at a factor: <base>@<pct>.svg", () => {
+    assert.equal(zoomCopyName("t.svg", 1.25), "t@125.svg");
+    assert.equal(zoomCopyName("t_001.svg", 2), "t_001@200.svg");
+    assert.equal(zoomCopyName("Diagram.svg", 4), "Diagram@400.svg");
+    assert.equal(zoomCopyName("t.svg", 1.5), "t@150.svg");
+    assert.equal(zoomCopyName("t.svg", 3), "t@300.svg");
+  });
+
+  test("the @ cannot collide with the engine's own diagram names", () => {
+    // The engine writes <base>.svg and <base>_NNN.svg; the copy of <base>_001.svg keeps its
+    // suffix and adds the @ before .svg, so diagramOrder's shape never sees a copy.
+    assert.equal(zoomCopyName("flow_001.svg", 1.25), "flow_001@125.svg");
+  });
+
+  test("a name that is not an svg name, or a bad factor, has no copy", () => {
+    for (const name of ["t.png", "t.svg.txt", "", null, undefined, 7]) {
+      assert.equal(zoomCopyName(name, 1.25), null, `name ${JSON.stringify(name)}`);
+    }
+    for (const bad of [0, -1, NaN, Infinity, undefined, null]) {
+      assert.equal(zoomCopyName("t.svg", bad), null, `factor ${bad}`);
+    }
+  });
+});
+
+describe("rescaledSvg", () => {
+  // The engine's own header shape (1.2026.10): style rule AND attributes, plus a viewBox.
+  const ENGINE_SVG = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>'
+    + '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" '
+    + 'data-diagram-type="SEQUENCE" style="width:118px;height:131px;" width="118px" height="131px" '
+    + 'viewBox="0 0 118 131" zoomAndPan="magnify" preserveAspectRatio="none">'
+    + '<g font-family="sans-serif"><text>hi</text></g></svg>';
+
+  test("restates the header at the factor: the style rule and the attributes, nothing else", () => {
+    const out = rescaledSvg(ENGINE_SVG, 1.25);
+    assert.ok(out.includes('style="width:147.5px;height:163.75px;"'), "the style rule restated (a CSS width wins over the attribute)");
+    assert.ok(out.includes('width="147.5px" height="163.75px"'), "the attributes restated");
+    assert.ok(out.includes('viewBox="0 0 118 131"'), "the viewBox untouched — the geometry stays");
+    assert.ok(out.startsWith('<?xml version="1.0"'), "everything before the svg tag is byte-identical");
+    assert.ok(out.endsWith('<g font-family="sans-serif"><text>hi</text></g></svg>'), "the body after the tag is byte-identical");
+  });
+
+  test("a header with attributes but no style rule, with or without units, restates too", () => {
+    const withUnits = rescaledSvg('<svg width="100px" height="50px" viewBox="0 0 100 50"><g/></svg>', 2);
+    assert.ok(withUnits.includes('width="200px" height="100px"'), "units kept");
+    const bare = rescaledSvg('<svg width="100" height="50" viewBox="0 0 100 50"><g/></svg>', 2);
+    assert.ok(bare.includes('width="200" height="100"'), "no units invented");
+  });
+
+  test("a header with only a style rule restates it", () => {
+    const out = rescaledSvg('<svg style="width:10px;height:10px" viewBox="0 0 10 10"/>', 3);
+    assert.ok(out.includes('style="width:30px;height:30px"'));
+  });
+
+  test("a header that states no size, or half of the pair, restates nothing", () => {
+    assert.equal(rescaledSvg('<svg viewBox="0 0 10 10"/>', 2), null, "viewBox only");
+    assert.equal(rescaledSvg('<svg width="10" viewBox="0 0 10 10"/>', 2), null, "width without height");
+    assert.equal(rescaledSvg('<svg height="10" viewBox="0 0 10 10"/>', 2), null, "height without width");
+    assert.equal(rescaledSvg('<svg style="width:10px" viewBox="0 0 10 10"/>', 2), null, "style half");
+  });
+
+  test("a text without an svg tag, or a bad factor, restates nothing", () => {
+    for (const text of ["not an svg", "", null, undefined, 42]) {
+      assert.equal(rescaledSvg(text, 2), null, `text ${JSON.stringify(text)}`);
+    }
+    for (const bad of [0, -1, NaN, Infinity, undefined, null]) {
+      assert.equal(rescaledSvg(ENGINE_SVG, bad), null, `factor ${bad}`);
+    }
+  });
+
+  test("float noise in the restated numbers is rounded away", () => {
+    const out = rescaledSvg('<svg width="118" height="131" viewBox="0 0 118 131"/>', 1.1);
+    assert.ok(out.includes('width="129.8"'), "118 × 1.1 restates as 129.8, not 129.80000000000001");
   });
 });
 
