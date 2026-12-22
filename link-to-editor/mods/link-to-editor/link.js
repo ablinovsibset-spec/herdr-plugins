@@ -2,9 +2,8 @@
 // terminal does. Herdr offers the mod every path its rules claim — mod.json's one rule claims
 // them all — and this module decides and performs. The decisions are logic.js's (decide() reads
 // the spec's table in order), the editors' data presets.js's; this module is only the reality
-// around them: it probes the clicked path (test -d / test -e, ticket #39: the mod runtime's
-// fs/promises has no stat, and every fs call is capability-gated behind read roots an arbitrary
-// clicked path cannot carry), reads the shared settings and the cached detection, resolves a
+// around them: it probes the clicked path (test -d / test -e — testPath's comment says why),
+// reads the shared settings and the cached detection, resolves a
 // custom command's {repo} when it is named, execs the chosen editor and toasts what a pass costs
 // the click (spec #32, ticket #34).
 //
@@ -99,9 +98,9 @@ function fail(body) {
 }
 
 // One question about a path, put to test(1): exit code 0 answers yes, a rejection or any other
-// code answers no. The mod runtime's fs/promises has no stat, and every fs call is gated behind
-// read roots an arbitrary clicked path cannot carry (probed, ticket #39) — exec is ungated, so
-// test(1) is the existence probe. It follows symlinks, as stat did.
+// code answers no. The mod runtime's fs/promises has no stat, and its calls are gated behind
+// read roots a probed path cannot carry (probed, ticket #39) — exec is ungated, so test(1) is
+// the existence probe. It follows symlinks, as stat did.
 async function testPath(flag, path) {
   try {
     return (await exec("test", [flag, path], { timeout: PROBE_TIMEOUT_MS })).code === 0;
