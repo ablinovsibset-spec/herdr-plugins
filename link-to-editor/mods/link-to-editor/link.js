@@ -2,18 +2,20 @@
 // terminal does. Herdr offers the mod every path its rules claim — mod.json's one rule claims
 // them all — and this module decides and performs. The decisions are logic.js's (decide() reads
 // the spec's table in order), the editors' data presets.js's; this module is only the reality
-// around them: it stats the clicked path, reads the shared settings and the cached detection,
-// resolves a custom command's {repo} when it is named, execs the chosen editor and toasts what a
-// pass costs the click (spec #32, ticket #34).
+// around them: it probes the clicked path (test -d / test -e, ticket #39: the mod runtime's
+// fs/promises has no stat, and every fs call is capability-gated behind read roots an arbitrary
+// clicked path cannot carry), reads the shared settings and the cached detection, resolves a
+// custom command's {repo} when it is named, execs the chosen editor and toasts what a pass costs
+// the click (spec #32, ticket #34).
 //
 // Mod hygiene: no side effects at module top level (the app's check command loads this module);
 // handleLink runs only on a real click — never during `herdr-app check` — and the two once-per-
 // run hints live in module state, reset when the app reloads the mod. Every asynchronous step is
 // awaited inside handleLink: a handler has 30 seconds to answer (herdr.d.ts).
 //
-// In file order: the order-hint self-check, the launcher hint, the fs answers for the clicked
+// In file order: the order-hint self-check, the launcher hint, the path answers for the clicked
 // path, the {repo} of a custom command, and handleLink — the decision table's rows, in order.
-import * as fs from "fs/promises";
+
 import { appHome, checking, exec, layout, notify, readTextFile, shared, window } from "herdr";
 import {
   COMMAND_KEY,
@@ -85,15 +87,24 @@ function launcherHintOnce(preset) {
   notify({ title: TITLE, body: launcherHint(preset.label), level: "info" });
 }
 
-// The clicked path, answered once: the two fs answers the decision table orders into pass rows —
-// a folder, and everything else existing (a missing or unreadable path is neither). stat follows
-// symlinks: a broken link is a missing file, a link to a folder is a folder. decide() is sync, so
-// the stats happen before it runs and arrive as sync predicates.
+// One question about a path, put to test(1): exit code 0 answers yes, a rejection or any other
+// code answers no. The mod runtime's fs/promises has no stat, and every fs call is gated behind
+// read roots an arbitrary clicked path cannot carry (probed, ticket #39) — exec is ungated, so
+// test(1) is the existence probe. It follows symlinks, as stat did.
+async function testPath(flag, path) {
+  try {
+    return (await exec("test", [flag, path], { timeout: PROBE_TIMEOUT_MS })).code === 0;
+  } catch { return false; }
+}
+
+// The clicked path, answered once: the two answers the decision table orders into pass rows —
+// a folder, and everything else existing (a missing or unreadable path is neither; a link to a
+// folder is a folder, a broken link a missing file — test follows symlinks). decide() is sync,
+// so the probes happen before it runs and arrive as sync predicates.
 async function pathAnswers(path) {
-  let st = null;
-  try { st = await fs.stat(path); } catch { /* missing or unreadable: nothing for an editor */ }
-  const isFolder = st?.isDirectory() ?? false;
-  return { isFolder, exists: Boolean(st) && !isFolder };
+  if (typeof path !== "string") return { isFolder: false, exists: false };
+  const isFolder = await testPath("-d", path);
+  return { isFolder, exists: !isFolder && (await testPath("-e", path)) };
 }
 
 // The state decide() decides from: the shared settings, the cached detection (the last one, at

@@ -67,9 +67,9 @@ export function pick(setting, found) {
  * what the handler knows: the `link-to-editor.mode` setting (`"herdr"` passes before anything
  * else is looked at), this machine spelled exactly as `source.machine` spells it, whether
  * `herdr-app check` runs (`checking()` — nothing is launched then), the `link-to-editor.editor`
- * setting, detect()'s cached output, the `link-to-editor.command` text, and the fs answers as
- * predicates (folder, known binary extension, exists) — the handler's reality, decided here only
- * by order.
+ * setting, detect()'s cached output, the `link-to-editor.command` text, and the path's answers
+ * as predicates (folder, known binary extension, exists) — the handler's reality, decided here
+ * only by order.
  *
  * `pass` hands the click on (the next mod, else the usual opener target); `configure` is the
  * spec's "no editor resolved" row — the handler toasts a pointer to the settings and passes;

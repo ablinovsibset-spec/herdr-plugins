@@ -7,16 +7,19 @@
 //
 // Mod hygiene: no side effects at module top level; `herdr-app check` renders this view for real
 // (init included) with no window behind it — probing is guarded by `checking()`, so a check
-// starts no editor and answers no probe. The probe is one exec per preset, run in one spawned
-// task; the view keeps no timer (the keyboard is never taken, so none is needed to get it back).
+// starts no editor and answers no probe. The probes are execs — test(1) for a bundle and its
+// launcher, `command -v` for a PATH command, OpenIDE's `--version` (ticket #39: the mod
+// runtime's fs/promises has no stat, and its calls are gated behind read roots the /Applications
+// bundles cannot carry) — run in one spawned task; the view keeps no timer (the keyboard is
+// never taken, so none is needed to get it back).
 //
 // The rows are the branches popup's shape: a check mark names the active choice, a click sets it,
 // Esc leaves — the app's own Esc closes the popup, and the key handler does the same for the
 // moments this copy holds the keyboard.
+
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { checking, closeOverlay, exec, props, setShared, shared, theme, window } from "herdr";
-import * as fs from "fs/promises";
 import {
   COMMAND_KEY,
   DETECTED_KEY,
@@ -30,8 +33,9 @@ import {
 import { PRESETS, TITLE, platformFind } from "./presets.js";
 
 // OpenIDE's editions count as found only when their launcher prints its version — the spec's
-// detection rule, and the one probe that execs anything (research #30 §5: the version print exits
-// without starting the IDE). Every other preset is found by existence.
+// detection rule, and the one probe that runs the launcher itself (research #30 §5: the version
+// print exits without starting the IDE). Every other probe only asks about existence — test(1)
+// or command -v, never the editor.
 const OPENIDE_IDS = new Set(["openide", "openide-pro"]);
 
 // The launcher a probe answers for: OpenIDE's editions only through their version print, every
@@ -42,12 +46,14 @@ async function launcherFound(preset, launcher) {
 
 // --- The probes ------------------------------------------------------------------------------
 
-async function statIsDirectory(path) {
-  try { return (await fs.stat(path)).isDirectory(); } catch { return false; }
-}
-
-async function statIsFile(path) {
-  try { return (await fs.stat(path)).isFile(); } catch { return false; }
+// One question about a path, put to test(1): exit code 0 answers yes, a rejection or any other
+// code answers no. The mod runtime's fs/promises has no stat, and its calls are gated behind
+// read roots the /Applications bundles cannot carry (probed, ticket #39) — exec is ungated, so
+// test(1) is the existence probe. It follows symlinks, as stat did.
+async function testPath(flag, path) {
+  try {
+    return (await exec("test", [flag, path], { timeout: PROBE_TIMEOUT_MS })).code === 0;
+  } catch { return false; }
 }
 
 // A preset's command on PATH, the sibling's fixed-string probe: the command names are developer
@@ -77,8 +83,8 @@ async function probePreset(preset, platform) {
   const spec = platformFind(preset, platform);
   try {
     if (spec.kind === "bundle") {
-      const app = await statIsDirectory(spec.bundle);
-      const launcher = app && (await statIsFile(spec.launcherPath)) &&
+      const app = await testPath("-d", spec.bundle);
+      const launcher = app && (await testPath("-e", spec.launcherPath)) &&
         (await launcherFound(preset, spec.launcherPath));
       // The resolved launcher path travels in the probe (ticket #39): decide() builds the launch
       // argv from it, so a click execs the bundle's own launcher — not a command word that may
