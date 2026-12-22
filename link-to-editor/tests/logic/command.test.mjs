@@ -56,6 +56,10 @@ describe("command: the shell-like split", () => {
   test("content after a standalone {repo} — even one escaped character — keeps the token", () => {
     assert.deepEqual(command("tool {repo}\\", at({ repo: null })), ["tool", "\\"]);
   });
+
+  test("a literal { after a standalone {repo} keeps the token", () => {
+    assert.deepEqual(command("{repo}{ {path}", at({ path: "/p", repo: null })), ["{", "/p"]);
+  });
 });
 
 describe("command: the placeholders", () => {

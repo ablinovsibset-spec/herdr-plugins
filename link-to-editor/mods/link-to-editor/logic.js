@@ -202,6 +202,7 @@ export function command(text, click) {
       return i + m[0].length;
     }
     token += text[i];
+    standalone = null; // literal text: the token is no longer a bare {repo}
     return i + 1;
   };
 

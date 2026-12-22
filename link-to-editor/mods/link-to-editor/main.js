@@ -8,9 +8,8 @@
 // Mod hygiene: no side effects at module top level; `herdr-app check` renders this view for real
 // (init included) with no window behind it — probing is guarded by `checking()`, so a check
 // starts no editor and answers no probe. The probes are execs — test(1) for a bundle and its
-// launcher, `command -v` for a PATH command, OpenIDE's `--version` (ticket #39: the mod
-// runtime's fs/promises has no stat, and its calls are gated behind read roots the /Applications
-// bundles cannot carry) — run in one spawned task; the view keeps no timer (the keyboard is
+// launcher (testPath's comment says why), `command -v` for a PATH command, OpenIDE's
+// `--version` — run in one spawned task; the view keeps no timer (the keyboard is
 // never taken, so none is needed to get it back).
 //
 // The rows are the branches popup's shape: a check mark names the active choice, a click sets it,
@@ -48,8 +47,8 @@ async function launcherFound(preset, launcher) {
 
 // One question about a path, put to test(1): exit code 0 answers yes, a rejection or any other
 // code answers no. The mod runtime's fs/promises has no stat, and its calls are gated behind
-// read roots the /Applications bundles cannot carry (probed, ticket #39) — exec is ungated, so
-// test(1) is the existence probe. It follows symlinks, as stat did.
+// read roots a probed path cannot carry (probed, ticket #39) — exec is ungated, so test(1) is
+// the existence probe. It follows symlinks, as stat did.
 async function testPath(flag, path) {
   try {
     return (await exec("test", [flag, path], { timeout: PROBE_TIMEOUT_MS })).code === 0;
@@ -84,7 +83,7 @@ async function probePreset(preset, platform) {
   try {
     if (spec.kind === "bundle") {
       const app = await testPath("-d", spec.bundle);
-      const launcher = app && (await testPath("-e", spec.launcherPath)) &&
+      const launcher = app && (await testPath("-f", spec.launcherPath)) &&
         (await launcherFound(preset, spec.launcherPath));
       // The resolved launcher path travels in the probe (ticket #39): decide() builds the launch
       // argv from it, so a click execs the bundle's own launcher — not a command word that may
