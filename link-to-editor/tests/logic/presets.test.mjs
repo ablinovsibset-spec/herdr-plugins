@@ -4,7 +4,7 @@
 // literally from the spec's table — an expected value is never recomputed by the test.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { PRESETS, platformFind } from "../../mods/link-to-editor/presets.js";
+import { PRESETS, platformFind, urlOpenArgv } from "../../mods/link-to-editor/presets.js";
 import { preset } from "./fixtures.mjs";
 
 describe("PRESETS", () => {
@@ -261,5 +261,52 @@ describe("platformFind", () => {
   test("any other platform reads find.other — the command on PATH", () => {
     assert.deepEqual(platformFind(preset("zed"), "linux"), { kind: "command", command: "zed" });
     assert.deepEqual(platformFind(preset("idea"), "win32"), { kind: "command", command: "idea" });
+  });
+});
+
+describe("urlOpenArgv", () => {
+  // The spec's fallback for the four URL presets: when only the app was found (no launcher), the
+  // scheme opens the file at the position the missing launcher would have carried —
+  // `<scheme>://file/<path>[:<line>[:<col>]]`, opened with `open` on macOS, `xdg-open` elsewhere.
+  test("the URL carries the path, the line and the column", () => {
+    assert.deepEqual(urlOpenArgv(preset("vscode"), { path: "/a/b.ts", line: 42, col: 7 }, "darwin"),
+      ["open", "vscode://file/a/b.ts:42:7"]);
+    assert.deepEqual(urlOpenArgv(preset("vscode-insiders"), { path: "/a/b.ts", line: 42, col: 7 }, "darwin"),
+      ["open", "vscode-insiders://file/a/b.ts:42:7"]);
+    assert.deepEqual(urlOpenArgv(preset("cursor"), { path: "/a/b.ts", line: 42, col: 7 }, "darwin"),
+      ["open", "cursor://file/a/b.ts:42:7"]);
+    assert.deepEqual(urlOpenArgv(preset("windsurf"), { path: "/a/b.ts", line: 42, col: 7 }, "darwin"),
+      ["open", "windsurf://file/a/b.ts:42:7"]);
+  });
+
+  test("a line without a column: the line only", () => {
+    assert.deepEqual(urlOpenArgv(preset("vscode"), { path: "/a/b.ts", line: 42 }, "darwin"),
+      ["open", "vscode://file/a/b.ts:42"]);
+  });
+
+  test("no position: the plain file URL", () => {
+    assert.deepEqual(urlOpenArgv(preset("cursor"), { path: "/a/b.ts" }, "darwin"),
+      ["open", "cursor://file/a/b.ts"]);
+  });
+
+  test("a column without a line is no position, as in every argv", () => {
+    assert.deepEqual(urlOpenArgv(preset("vscode"), { path: "/a/b.ts", col: 7 }, "darwin"),
+      ["open", "vscode://file/a/b.ts"]);
+  });
+
+  test("a null position is an absent one — the handler passes the link's fields as they came", () => {
+    assert.deepEqual(urlOpenArgv(preset("vscode"), { path: "/a/b.ts", line: null, col: null }, "darwin"),
+      ["open", "vscode://file/a/b.ts"]);
+  });
+
+  test("anywhere but macOS the URL opens with xdg-open", () => {
+    assert.deepEqual(urlOpenArgv(preset("vscode"), { path: "/a/b.ts", line: 42 }, "linux"),
+      ["xdg-open", "vscode://file/a/b.ts:42"]);
+  });
+
+  test("presets without a scheme have no URL: null — the caller opens the app itself", () => {
+    for (const id of ["openide-pro", "openide", "zed", "sublime", "idea"]) {
+      assert.equal(urlOpenArgv(preset(id), { path: "/a/b.ts", line: 42, col: 7 }, "darwin"), null, id);
+    }
   });
 });
