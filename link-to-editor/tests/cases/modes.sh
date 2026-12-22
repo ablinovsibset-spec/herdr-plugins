@@ -1,5 +1,6 @@
 # Tests of refresh (the same copy, check and order scan), of the installer's never-write promise
-# (no mode touches a layout), and of the script finding its own folder wherever it is run from.
+# (no mode touches a layout), of the script finding its own folder wherever it is run from, and of
+# a failed scratch-dir creation being reported, never a silent exit, in every mode.
 
 test_refresh_repeats_the_copy_the_check_and_the_scan() {
   new_home
@@ -19,7 +20,7 @@ test_refresh_repeats_the_copy_the_check_and_the_scan() {
   assert_stdout "check passed: $(mod_dir)"
   assert_stdout 'refreshed mods/link-to-editor'
   # The order scan runs again at the end of a refresh: the hint is printed as on install.
-  assert_sentence "$(fixture_sentence "$(grep -F $'editor-links\tlink-to-editor' "$ORDER_FIXTURE" | head -n 1)")"
+  assert_sentence "$(hint_sentence)"
   assert_sentence "$PASTE_LINE"
   assert_stub_calls 'check ' 2
 }
@@ -59,6 +60,23 @@ test_install_runs_from_any_directory_without_executable_bit() {
     assert_same_file "$(mod_dir)/$f" "$copy/mods/link-to-editor/$f"
   done
   assert_stdout "check passed: $(mod_dir)"
+}
+
+# A mode that cannot even get its scratch space says so and stops: mktemp failing (a full or
+# read-only TMPDIR) is an error the person hears — the run ends with install.sh's error line, not a
+# silent exit. The scratch dir is asked for before any mode runs, so every mode reports it.
+test_every_mode_reports_a_failed_scratch_dir_creation() {
+  new_home
+  printf '#!/bin/sh\nexit 1\n' > "$TEST_ROOT/bin/mktemp"
+  chmod +x "$TEST_ROOT/bin/mktemp"
+  run_install install
+  assert_nonzero
+  assert_out 'install.sh: error'
+  assert_out 'temporary directory'
+  run_install uninstall
+  assert_nonzero
+  assert_out 'install.sh: error'
+  assert_out 'temporary directory'
 }
 
 # snapshot_layouts: checksums of every layout file, in a stable order.

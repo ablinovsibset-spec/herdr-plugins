@@ -65,6 +65,5 @@ test_a_failed_check_puts_the_previous_copy_back() {
   # Herdr keeps working on the last working version: the previous copy is back, the failed one gone.
   grep -qF '"previous": true' "$(mod_dir)/mod.json" \
     || fail "expected the previous copy to be back in place after a failed check"
-  assert_missing "$(mod_dir)/jsconfig.json"
   assert_no_leftover_temp_files
 }

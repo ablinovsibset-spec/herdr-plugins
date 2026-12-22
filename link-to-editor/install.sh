@@ -151,29 +151,29 @@ check_mod() {
   [ "$rc" -eq 0 ] || fail "Herdr's check of the installed mod failed (herdr-app check exited $rc): the previous copy of mods/$MOD_ID is put back"
 }
 
-# uninstall_mod: remove the mod folder and nothing else — the mod's settings in the app's shared
-# store stay (the plugin's README says so), and so does every layout.
-uninstall_mod() {
-  if [ -e "$MOD_DIR" ]; then
-    rm -rf "$MOD_DIR"
-    echo "removed mods/$MOD_ID (its settings in the shared store stay)"
-  else
-    echo "nothing to remove: mods/$MOD_ID is not installed"
-  fi
-}
-
 # --- The layout scan ----------------------------------------------------------------------------
 # At the end of install and refresh the layouts are read (never written): where the order puts this
 # mod decides who sees a file click first. Layouts are JSON, parsed without jq — pretty-printed as
 # Herdr re-serialises them, or compact as a hand edit may leave them.
 
-# layout_handlers FILE: the string entries of the ROOT "link_handlers" array, one per line. Walks
-# the JSON text character by character, strings and escapes tracked, so only the root-level field
-# answers: a "link_handlers" nested in some block deeper down is that block's business, and a string
-# that merely contains braces or quotes is text. Non-string entries and the empty string are not
-# names (link.js filters both out).
-layout_handlers() {
+# json_events FILE: the JSON of FILE as event lines, the one walk every reader of this scan shares
+# (tab-separated): "key DEPTH NAME" (a string a colon follows — a field name), "str DEPTH TEXT" (a
+# value string), "obj DEPTH" / "arr DEPTH" (a block or an array opened, now at DEPTH), "end DEPTH"
+# (one closed, back at DEPTH). The text is walked character by character, strings and escapes
+# tracked, so nothing inside a string is an event — a value that merely contains braces or quotes
+# is text. A string that closed is held until the next significant character says which it was: a
+# colon makes it a key, anything else a value (whitespace never decides; a pending string at the
+# end of the file is a value). DEPTH is the block nesting after the event — the root block is 1.
+# The JSON Herdr writes or a person hand-edits is valid; the walk does not promise more.
+json_events() {
   awk '
+    BEGIN { OFS = "\t" }
+    function emit(ev, d, t) { print ev, d, t }
+    function flushpend(iskey) {
+      if (!pend) return
+      emit(iskey ? "key" : "str", penddepth, pendtok)
+      pend = 0
+    }
     {
       line = $0 "\n"
       for (c = 1; c <= length(line); c++) {
@@ -183,38 +183,40 @@ layout_handlers() {
           if (ch == "\\") { esc = 1; continue }
           if (ch == "\"") {
             instr = 0
-            if (capturing && depth == capdepth) print tok
-            laststr = tok; lastdepth = depth; lastis = 1
+            pend = 1; penddepth = depth; pendtok = tok
             continue
           }
           tok = tok ch
           continue
         }
-        if (ch == "\"") { instr = 1; esc = 0; tok = ""; continue }
+        if (ch == "\"") { flushpend(0); instr = 1; esc = 0; tok = ""; continue }
         if (ch == " " || ch == "\t" || ch == "\n" || ch == "\r") continue
-        if (ch == ":") {
-          # A string the colon follows was a key; at depth 1 it is a root field.
-          if (lastis && lastdepth == depth && depth == 1 && laststr == "link_handlers") expectarray = 1
-          lastis = 0
-          continue
-        }
-        if (expectarray && ch != "[") expectarray = 0
-        if (ch == "{" || ch == "[") {
-          depth++
-          if (expectarray && ch == "[") { capdepth = depth; capturing = 1 }
-          expectarray = 0
-          lastis = 0
-          continue
-        }
-        if (ch == "}" || ch == "]") {
-          depth--
-          if (capturing && depth < capdepth) capturing = 0
-          lastis = 0
-          continue
-        }
-        lastis = 0
+        if (ch == ":") { flushpend(1); continue }
+        flushpend(0)
+        if (ch == "{" || ch == "[") { depth++; emit(ch == "{" ? "obj" : "arr", depth, ""); continue }
+        if (ch == "}" || ch == "]") { depth--; emit("end", depth, ""); continue }
       }
-    }' "$1" 2>/dev/null
+    }
+    END { flushpend(0) }' "$1" 2>/dev/null
+}
+
+# layout_handlers FILE: the string entries of the ROOT "link_handlers" array, one per line — the
+# json_events stream filtered to the one array that matters: the key "link_handlers" at depth 1
+# opens the hunt, the array that follows it is the one read, and its direct string entries are the
+# names. A "link_handlers" nested in some block deeper down never passes depth 1, so it is that
+# block's business. Non-string entries and the empty string are not names (link.js filters both
+# out).
+layout_handlers() {
+  json_events "$1" | awk -F '\t' '
+    {
+      if ($1 == "key" && $2 == 1 && $3 == "link_handlers") { expect = 1; next }
+      if (expect) {
+        if ($1 == "arr") { arrdepth = $2; capturing = 1 }
+        expect = 0
+      }
+      if ($1 == "str" && capturing && $2 == arrdepth) print $3
+      if ($1 == "end" && capturing && $2 < arrdepth) capturing = 0
+    }'
 }
 
 # layout_cloned_from FILE: the layout FILE was cloned from (cloned_from.name), when it is a personal
@@ -274,64 +276,31 @@ names_ahead_of_mod() {
 
 # mod_has_file_rules NAME: whether the installed mod NAME declares a file link rule — the only mods
 # the order hint counts, since a URL-only mod ahead of this one never sees a file link. Answered
-# from the mod's own mod.json the way link.js's hasFileRules parses it: the ROOT "link_handlers"
-# array, and an entry counts when its own "kind" key is "file" — a "link_handlers" or a "kind"
-# nested deeper in some block is that block's business, and a string that merely contains them is
-# text. The walk is the layout parser's (layout_handlers), tuned for rule objects instead of names.
-# This mod's rule claims every path. Text-level, no jq.
+# from the mod's own mod.json the way link.js's hasFileRules parses it, over the same json_events
+# walk the layout read uses: the ROOT "link_handlers" array (the key at depth 1, the array that
+# follows it), and an entry counts when its own "kind" key — at the top level of the entry object,
+# the depth just inside the array — is immediately followed by the value "file". A
+# "link_handlers" or a "kind" nested deeper in some block is that block's business, and a string
+# that merely contains them is text. This mod's rule claims every path. Text-level, no jq.
 mod_has_file_rules() {
   [ "$1" = "$MOD_ID" ] && return 0
   local spec="$HERDR_HOME/mods/$1/mod.json"
   [ -f "$spec" ] || return 1
-  awk '
+  json_events "$spec" | awk -F '\t' '
     {
-      line = $0 "\n"
-      for (c = 1; c <= length(line); c++) {
-        ch = substr(line, c, 1)
-        if (instr) {
-          if (esc) { esc = 0; tok = tok ch; continue }
-          if (ch == "\\") { esc = 1; continue }
-          if (ch == "\"") {
-            instr = 0
-            if (incapture && kindkey && depth == entrydepth && tok == "file") found = 1
-            kindkey = 0
-            laststr = tok; lastdepth = depth; lastis = 1
-            continue
-          }
-          tok = tok ch
-          continue
-        }
-        if (ch == "\"") { instr = 1; esc = 0; tok = ""; continue }
-        if (ch == " " || ch == "\t" || ch == "\n" || ch == "\r") continue
-        if (ch == ":") {
-          # A string the colon follows was a key; "link_handlers" at depth 1 is the root field,
-          # "kind" at the top level of an entry object awaits its value.
-          if (lastis && lastdepth == depth && depth == 1 && laststr == "link_handlers") expectarray = 1
-          else if (incapture && lastis && lastdepth == depth && depth == entrydepth && laststr == "kind") kindkey = 1
-          lastis = 0
-          continue
-        }
-        if (expectarray && ch != "[") expectarray = 0
-        if (ch == "{" || ch == "[") {
-          depth++
-          if (expectarray && ch == "[") { arrdepth = depth; entrydepth = depth + 1; incapture = 1 }
-          expectarray = 0
-          lastis = 0
-          kindkey = 0
-          continue
-        }
-        if (ch == "}" || ch == "]") {
-          depth--
-          if (incapture && depth < arrdepth) incapture = 0
-          lastis = 0
-          kindkey = 0
-          continue
-        }
-        lastis = 0
+      if ($1 == "key" && $2 == 1 && $3 == "link_handlers") { expect = 1; next }
+      if (expect) {
+        if ($1 == "arr") { arrdepth = $2; entrydepth = $2 + 1; incapture = 1 }
+        expect = 0
+      }
+      if ($1 == "key" && incapture && $2 == entrydepth && $3 == "kind") { kindkey = 1; next }
+      if (kindkey) {
+        if ($1 == "str" && incapture && $2 == entrydepth && $3 == "file") found = 1
         kindkey = 0
       }
+      if ($1 == "end" && incapture && $2 < arrdepth) incapture = 0
     }
-    END { exit found ? 0 : 1 }' "$spec" 2>/dev/null
+    END { exit found ? 0 : 1 }'
 }
 
 # join_commas NAMES...: the names joined with ", " into JOINED — the one join the hint sentence and
@@ -404,25 +373,49 @@ scan_layouts() {
 
 # --- The modes ----------------------------------------------------------------------------------
 
-WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-link-to-editor.XXXXXX") || exit 1
+# install_or_refresh VERB: what the install and refresh modes share — herdr-app on PATH, the Herdr
+# home in place, the plugin folder whole, the copy swapped in and checked (a failed check puts the
+# previous copy back, above), the announcement, the layout scan. VERB is the announcement's first
+# word: installed or refreshed.
+install_or_refresh() {
+  local verb="$1"
+  command -v herdr-app > /dev/null 2>&1 \
+    || fail "herdr-app is not on PATH: install Herdr desktop or add it to PATH"
+  [ -d "$HERDR_HOME" ] \
+    || fail "Herdr home $HERDR_HOME does not exist (HERDR_APP_HOME): start Herdr desktop once, or point HERDR_APP_HOME at its home"
+  verify_plugin_files
+  install_mod
+  check_mod
+  echo "$verb mods/$MOD_ID"
+  scan_layouts
+}
+
+# install_link_to_editor: the default mode — copy the mod in, check it, scan the layouts (above).
+install_link_to_editor() { install_or_refresh installed; }
+
+# refresh_link_to_editor: after a plugin update — the same copy, check and order scan.
+refresh_link_to_editor() { install_or_refresh refreshed; }
+
+# uninstall_link_to_editor: remove the mod folder and nothing else — the mod's settings in the
+# app's shared store stay (the plugin's README says so), and so does every layout.
+uninstall_link_to_editor() {
+  if [ -e "$MOD_DIR" ]; then
+    rm -rf "$MOD_DIR"
+    echo "removed mods/$MOD_ID (its settings in the shared store stay)"
+  else
+    echo "nothing to remove: mods/$MOD_ID is not installed"
+  fi
+}
+
+# --- main ---------------------------------------------------------------------------------------
+# Scratch outside the Herdr home, which Herdr watches; the traps above remove it on the way out.
+# Asked for before any mode runs, so a mode that cannot get it says so through fail — in every
+# mode, never a silent exit.
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-link-to-editor.XXXXXX") \
+  || fail "cannot create a temporary directory"
 
 case "$MODE" in
-  install | refresh)
-    command -v herdr-app > /dev/null 2>&1 \
-      || fail "herdr-app is not on PATH: install Herdr desktop or add it to PATH"
-    [ -d "$HERDR_HOME" ] \
-      || fail "Herdr home $HERDR_HOME does not exist (HERDR_APP_HOME): start Herdr desktop once, or point HERDR_APP_HOME at its home"
-    verify_plugin_files
-    install_mod
-    check_mod
-    if [ "$MODE" = refresh ]; then
-      echo "refreshed mods/$MOD_ID"
-    else
-      echo "installed mods/$MOD_ID"
-    fi
-    scan_layouts
-    ;;
-  uninstall)
-    uninstall_mod
-    ;;
+  install) install_link_to_editor ;;
+  refresh) refresh_link_to_editor ;;
+  uninstall) uninstall_link_to_editor ;;
 esac
