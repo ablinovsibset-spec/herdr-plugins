@@ -167,13 +167,24 @@ uninstall_mod() {
 # mod decides who sees a file click first. Layouts are JSON, parsed without jq — pretty-printed as
 # Herdr re-serialises them, or compact as a hand edit may leave them.
 
-# layout_handlers FILE: the string entries of the ROOT "link_handlers" array, one per line. Walks
-# the JSON text character by character, strings and escapes tracked, so only the root-level field
-# answers: a "link_handlers" nested in some block deeper down is that block's business, and a string
-# that merely contains braces or quotes is text. Non-string entries and the empty string are not
-# names (link.js filters both out).
-layout_handlers() {
+# json_events FILE: the JSON of FILE as event lines, the one walk every reader of this scan shares
+# (tab-separated): "key DEPTH NAME" (a string a colon follows — a field name), "str DEPTH TEXT" (a
+# value string), "obj DEPTH" / "arr DEPTH" (a block or an array opened, now at DEPTH), "end DEPTH"
+# (one closed, back at DEPTH). The text is walked character by character, strings and escapes
+# tracked, so nothing inside a string is an event — a value that merely contains braces or quotes
+# is text. A string that closed is held until the next significant character says which it was: a
+# colon makes it a key, anything else a value (whitespace never decides; a pending string at the
+# end of the file is a value). DEPTH is the block nesting after the event — the root block is 1.
+# The JSON Herdr writes or a person hand-edits is valid; the walk does not promise more.
+json_events() {
   awk '
+    BEGIN { OFS = "\t" }
+    function emit(ev, d, t) { print ev, d, t }
+    function flushpend(iskey) {
+      if (!pend) return
+      emit(iskey ? "key" : "str", penddepth, pendtok)
+      pend = 0
+    }
     {
       line = $0 "\n"
       for (c = 1; c <= length(line); c++) {
@@ -183,38 +194,40 @@ layout_handlers() {
           if (ch == "\\") { esc = 1; continue }
           if (ch == "\"") {
             instr = 0
-            if (capturing && depth == capdepth) print tok
-            laststr = tok; lastdepth = depth; lastis = 1
+            pend = 1; penddepth = depth; pendtok = tok
             continue
           }
           tok = tok ch
           continue
         }
-        if (ch == "\"") { instr = 1; esc = 0; tok = ""; continue }
+        if (ch == "\"") { flushpend(0); instr = 1; esc = 0; tok = ""; continue }
         if (ch == " " || ch == "\t" || ch == "\n" || ch == "\r") continue
-        if (ch == ":") {
-          # A string the colon follows was a key; at depth 1 it is a root field.
-          if (lastis && lastdepth == depth && depth == 1 && laststr == "link_handlers") expectarray = 1
-          lastis = 0
-          continue
-        }
-        if (expectarray && ch != "[") expectarray = 0
-        if (ch == "{" || ch == "[") {
-          depth++
-          if (expectarray && ch == "[") { capdepth = depth; capturing = 1 }
-          expectarray = 0
-          lastis = 0
-          continue
-        }
-        if (ch == "}" || ch == "]") {
-          depth--
-          if (capturing && depth < capdepth) capturing = 0
-          lastis = 0
-          continue
-        }
-        lastis = 0
+        if (ch == ":") { flushpend(1); continue }
+        flushpend(0)
+        if (ch == "{" || ch == "[") { depth++; emit(ch == "{" ? "obj" : "arr", depth, ""); continue }
+        if (ch == "}" || ch == "]") { depth--; emit("end", depth, ""); continue }
       }
-    }' "$1" 2>/dev/null
+    }
+    END { flushpend(0) }' "$1" 2>/dev/null
+}
+
+# layout_handlers FILE: the string entries of the ROOT "link_handlers" array, one per line — the
+# json_events stream filtered to the one array that matters: the key "link_handlers" at depth 1
+# opens the hunt, the array that follows it is the one read, and its direct string entries are the
+# names. A "link_handlers" nested in some block deeper down never passes depth 1, so it is that
+# block's business. Non-string entries and the empty string are not names (link.js filters both
+# out).
+layout_handlers() {
+  json_events "$1" | awk -F '\t' '
+    {
+      if ($1 == "key" && $2 == 1 && $3 == "link_handlers") { expect = 1; next }
+      if (expect) {
+        if ($1 == "arr") { arrdepth = $2; capturing = 1 }
+        expect = 0
+      }
+      if ($1 == "str" && capturing && $2 == arrdepth) print $3
+      if ($1 == "end" && capturing && $2 < arrdepth) capturing = 0
+    }'
 }
 
 # layout_cloned_from FILE: the layout FILE was cloned from (cloned_from.name), when it is a personal
@@ -274,64 +287,31 @@ names_ahead_of_mod() {
 
 # mod_has_file_rules NAME: whether the installed mod NAME declares a file link rule — the only mods
 # the order hint counts, since a URL-only mod ahead of this one never sees a file link. Answered
-# from the mod's own mod.json the way link.js's hasFileRules parses it: the ROOT "link_handlers"
-# array, and an entry counts when its own "kind" key is "file" — a "link_handlers" or a "kind"
-# nested deeper in some block is that block's business, and a string that merely contains them is
-# text. The walk is the layout parser's (layout_handlers), tuned for rule objects instead of names.
-# This mod's rule claims every path. Text-level, no jq.
+# from the mod's own mod.json the way link.js's hasFileRules parses it, over the same json_events
+# walk the layout read uses: the ROOT "link_handlers" array (the key at depth 1, the array that
+# follows it), and an entry counts when its own "kind" key — at the top level of the entry object,
+# the depth just inside the array — is immediately followed by the value "file". A
+# "link_handlers" or a "kind" nested deeper in some block is that block's business, and a string
+# that merely contains them is text. This mod's rule claims every path. Text-level, no jq.
 mod_has_file_rules() {
   [ "$1" = "$MOD_ID" ] && return 0
   local spec="$HERDR_HOME/mods/$1/mod.json"
   [ -f "$spec" ] || return 1
-  awk '
+  json_events "$spec" | awk -F '\t' '
     {
-      line = $0 "\n"
-      for (c = 1; c <= length(line); c++) {
-        ch = substr(line, c, 1)
-        if (instr) {
-          if (esc) { esc = 0; tok = tok ch; continue }
-          if (ch == "\\") { esc = 1; continue }
-          if (ch == "\"") {
-            instr = 0
-            if (incapture && kindkey && depth == entrydepth && tok == "file") found = 1
-            kindkey = 0
-            laststr = tok; lastdepth = depth; lastis = 1
-            continue
-          }
-          tok = tok ch
-          continue
-        }
-        if (ch == "\"") { instr = 1; esc = 0; tok = ""; continue }
-        if (ch == " " || ch == "\t" || ch == "\n" || ch == "\r") continue
-        if (ch == ":") {
-          # A string the colon follows was a key; "link_handlers" at depth 1 is the root field,
-          # "kind" at the top level of an entry object awaits its value.
-          if (lastis && lastdepth == depth && depth == 1 && laststr == "link_handlers") expectarray = 1
-          else if (incapture && lastis && lastdepth == depth && depth == entrydepth && laststr == "kind") kindkey = 1
-          lastis = 0
-          continue
-        }
-        if (expectarray && ch != "[") expectarray = 0
-        if (ch == "{" || ch == "[") {
-          depth++
-          if (expectarray && ch == "[") { arrdepth = depth; entrydepth = depth + 1; incapture = 1 }
-          expectarray = 0
-          lastis = 0
-          kindkey = 0
-          continue
-        }
-        if (ch == "}" || ch == "]") {
-          depth--
-          if (incapture && depth < arrdepth) incapture = 0
-          lastis = 0
-          kindkey = 0
-          continue
-        }
-        lastis = 0
+      if ($1 == "key" && $2 == 1 && $3 == "link_handlers") { expect = 1; next }
+      if (expect) {
+        if ($1 == "arr") { arrdepth = $2; entrydepth = $2 + 1; incapture = 1 }
+        expect = 0
+      }
+      if ($1 == "key" && incapture && $2 == entrydepth && $3 == "kind") { kindkey = 1; next }
+      if (kindkey) {
+        if ($1 == "str" && incapture && $2 == entrydepth && $3 == "file") found = 1
         kindkey = 0
       }
+      if ($1 == "end" && incapture && $2 < arrdepth) incapture = 0
     }
-    END { exit found ? 0 : 1 }' "$spec" 2>/dev/null
+    END { exit found ? 0 : 1 }'
 }
 
 # join_commas NAMES...: the names joined with ", " into JOINED — the one join the hint sentence and
