@@ -90,6 +90,14 @@ function launcherHintOnce(preset) {
   notify({ title: TITLE, body: launcherHint(preset.label), level: "info" });
 }
 
+// A failure the click survives: the toast — this mod's title, the body as given, the error level —
+// and "pass", so the stock opener takes the click (the branch-switch overlay's fail() pattern).
+// One home for the three toast-then-pass rows of the launch-failure path.
+function fail(body) {
+  notify({ title: TITLE, body, level: "error" });
+  return "pass";
+}
+
 // One question about a path, put to test(1): exit code 0 answers yes, a rejection or any other
 // code answers no. The mod runtime's fs/promises has no stat, and every fs call is gated behind
 // read roots an arbitrary clicked path cannot carry (probed, ticket #39) — exec is ungated, so
@@ -190,8 +198,7 @@ export async function handleLink(click) {
   } catch (e) {
     // A broken custom command (an unknown placeholder, an unclosed quote): the launch-failure
     // row's toast, and the stock opener takes the click.
-    notify({ title: TITLE, body: clipMessage(e?.message), level: "error" });
-    return "pass";
+    return fail(clipMessage(e?.message));
   }
 
   if (result.action === "pass") return "pass";
@@ -215,16 +222,10 @@ export async function handleLink(click) {
   } catch (e) {
     // Not even started (the launcher gone between probe and click, the machine refusing): the
     // rejection's message is what the toast has.
-    notify({ title: TITLE, body: clipMessage(e?.message), level: "error" });
-    return "pass";
+    return fail(clipMessage(e?.message));
   }
   if (r.code !== 0) {
-    notify({
-      title: TITLE,
-      body: clipMessage(r.stderr || r.stdout) || `The editor exited with code ${r.code}.`,
-      level: "error",
-    });
-    return "pass";
+    return fail(clipMessage(r.stderr || r.stdout) || `The editor exited with code ${r.code}.`);
   }
   // The launcher hint names what the click actually cost: only an app-only find without a URL
   // scheme opened the file without a line — the URL presets opened at the position, so the

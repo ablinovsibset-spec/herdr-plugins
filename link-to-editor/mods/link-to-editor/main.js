@@ -160,7 +160,7 @@ export default class Settings extends View {
     return pick(shared(EDITOR_KEY), this.found);
   }
 
-  marks(effective, id) {
+  isMarked(effective, id) {
     if (!effective) return false;
     return effective.custom ? id === "custom" : effective.id === id;
   }
@@ -170,9 +170,10 @@ export default class Settings extends View {
     closeOverlay(props()?.overlay);
   }
 
-  key(e, cx) {
-    if (e.key === "escape") return this.dismiss();
-    return;
+  // Esc leaves: the app's own Esc closes the popup, and this copy does the same for the moments
+  // it holds the keyboard (the row clicks never do).
+  key(e) {
+    if (e.key === "escape") this.dismiss();
   }
 
   section(t, text) {
@@ -215,7 +216,7 @@ export default class Settings extends View {
       .min_h(0)
       .overflow_y_scrollbar()
       .children(this.found.map((e) =>
-        this.row(t, `editor-${e.id}`, e.preset.label, this.marks(chosen, e.id), (cx) => this.pinEditor(e.id, cx))));
+        this.row(t, `editor-${e.id}`, e.preset.label, this.isMarked(chosen, e.id), (cx) => this.pinEditor(e.id, cx))));
   }
 
   commandField(t) {
@@ -266,7 +267,7 @@ export default class Settings extends View {
       .gap(4)
       .bg(t.popover)
       .text_size(12.8)
-      .on_key_down((e, cx) => this.key(e, cx))
+      .on_key_down((e) => this.key(e))
       .child(
         h_flex().flex_none().items_center().gap(8).px(8)
           .child(svg("mods/workspace-chrome/settings.svg").size(14).flex_none().text_color(t.dim))
@@ -277,7 +278,7 @@ export default class Settings extends View {
       .child(this.row(t, "mode-herdr", "Herdr", mode === "herdr", (cx) => this.setMode("herdr", cx)))
       .child(this.section(t, "Editors found"))
       .child(this.foundList(t, chosen))
-      .child(this.row(t, "editor-custom", "Custom command", this.marks(chosen, "custom"), (cx) => this.pinEditor("custom", cx)))
+      .child(this.row(t, "editor-custom", "Custom command", this.isMarked(chosen, "custom"), (cx) => this.pinEditor("custom", cx)))
       .child(this.commandField(t))
       .child(div().flex_none().px(8).text_size(10.5).text_color(t.dim)
         .child("{path} {line} {col} {repo} — the command line a click runs"))
