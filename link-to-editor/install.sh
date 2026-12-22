@@ -404,7 +404,8 @@ scan_layouts() {
 
 # --- The modes ----------------------------------------------------------------------------------
 
-WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-link-to-editor.XXXXXX") || exit 1
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-link-to-editor.XXXXXX") \
+  || fail "cannot create a temporary directory"
 
 case "$MODE" in
   install | refresh)
