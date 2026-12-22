@@ -151,17 +151,6 @@ check_mod() {
   [ "$rc" -eq 0 ] || fail "Herdr's check of the installed mod failed (herdr-app check exited $rc): the previous copy of mods/$MOD_ID is put back"
 }
 
-# uninstall_mod: remove the mod folder and nothing else — the mod's settings in the app's shared
-# store stay (the plugin's README says so), and so does every layout.
-uninstall_mod() {
-  if [ -e "$MOD_DIR" ]; then
-    rm -rf "$MOD_DIR"
-    echo "removed mods/$MOD_ID (its settings in the shared store stay)"
-  else
-    echo "nothing to remove: mods/$MOD_ID is not installed"
-  fi
-}
-
 # --- The layout scan ----------------------------------------------------------------------------
 # At the end of install and refresh the layouts are read (never written): where the order puts this
 # mod decides who sees a file click first. Layouts are JSON, parsed without jq — pretty-printed as
@@ -384,26 +373,49 @@ scan_layouts() {
 
 # --- The modes ----------------------------------------------------------------------------------
 
+# install_or_refresh VERB: what the install and refresh modes share — herdr-app on PATH, the Herdr
+# home in place, the plugin folder whole, the copy swapped in and checked (a failed check puts the
+# previous copy back, above), the announcement, the layout scan. VERB is the announcement's first
+# word: installed or refreshed.
+install_or_refresh() {
+  local verb="$1"
+  command -v herdr-app > /dev/null 2>&1 \
+    || fail "herdr-app is not on PATH: install Herdr desktop or add it to PATH"
+  [ -d "$HERDR_HOME" ] \
+    || fail "Herdr home $HERDR_HOME does not exist (HERDR_APP_HOME): start Herdr desktop once, or point HERDR_APP_HOME at its home"
+  verify_plugin_files
+  install_mod
+  check_mod
+  echo "$verb mods/$MOD_ID"
+  scan_layouts
+}
+
+# install_link_to_editor: the default mode — copy the mod in, check it, scan the layouts (above).
+install_link_to_editor() { install_or_refresh installed; }
+
+# refresh_link_to_editor: after a plugin update — the same copy, check and order scan.
+refresh_link_to_editor() { install_or_refresh refreshed; }
+
+# uninstall_link_to_editor: remove the mod folder and nothing else — the mod's settings in the
+# app's shared store stay (the plugin's README says so), and so does every layout.
+uninstall_link_to_editor() {
+  if [ -e "$MOD_DIR" ]; then
+    rm -rf "$MOD_DIR"
+    echo "removed mods/$MOD_ID (its settings in the shared store stay)"
+  else
+    echo "nothing to remove: mods/$MOD_ID is not installed"
+  fi
+}
+
+# --- main ---------------------------------------------------------------------------------------
+# Scratch outside the Herdr home, which Herdr watches; the traps above remove it on the way out.
+# Asked for before any mode runs, so a mode that cannot get it says so through fail — in every
+# mode, never a silent exit.
 WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/herdr-link-to-editor.XXXXXX") \
   || fail "cannot create a temporary directory"
 
 case "$MODE" in
-  install | refresh)
-    command -v herdr-app > /dev/null 2>&1 \
-      || fail "herdr-app is not on PATH: install Herdr desktop or add it to PATH"
-    [ -d "$HERDR_HOME" ] \
-      || fail "Herdr home $HERDR_HOME does not exist (HERDR_APP_HOME): start Herdr desktop once, or point HERDR_APP_HOME at its home"
-    verify_plugin_files
-    install_mod
-    check_mod
-    if [ "$MODE" = refresh ]; then
-      echo "refreshed mods/$MOD_ID"
-    else
-      echo "installed mods/$MOD_ID"
-    fi
-    scan_layouts
-    ;;
-  uninstall)
-    uninstall_mod
-    ;;
+  install) install_link_to_editor ;;
+  refresh) refresh_link_to_editor ;;
+  uninstall) uninstall_link_to_editor ;;
 esac
