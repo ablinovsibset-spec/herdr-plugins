@@ -14,10 +14,11 @@
 //                           the runtime's platform value — `window()?.platform` is "macos",
 //                           never "darwin" (herdr.d.ts) — and platformFind picks it.
 //   argv({path,line,col})   the argv the launcher takes, per the spec's table. argv[0] is the
-//                           `find.other.command` word; when detection found the launcher inside
-//                           the macOS bundle the caller execs that path instead of argv[0]
-//                           (same words, absolute path — `exec(launcherPath, argv.slice(1))`).
-//                           A column travels only with a line — a column never goes alone.
+//                           `find.other.command` word; decide() (logic.js) replaces it with the
+//                           launcher path detection resolved inside the macOS bundle when it
+//                           found one (same words, absolute path), and the handler execs argv[0]
+//                           as it receives it. A column travels only with a line — a column
+//                           never goes alone.
 //   canOpenWithoutPosition  whether the file can still be opened when only the app was found
 //                           (no launcher): the spec opens it without a position then
 //   urlScheme               the URL scheme that opens the file even without the launcher

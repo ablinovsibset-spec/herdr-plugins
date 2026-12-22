@@ -80,7 +80,13 @@ async function probePreset(preset, platform) {
       const app = await statIsDirectory(spec.bundle);
       const launcher = app && (await statIsFile(spec.launcherPath)) &&
         (await launcherFound(preset, spec.launcherPath));
-      return { id: preset.id, app, launcher };
+      // The resolved launcher path travels in the probe (ticket #39): decide() builds the launch
+      // argv from it, so a click execs the bundle's own launcher — not a command word that may
+      // not be on PATH. Without a found launcher there is no path to carry; the command branch
+      // leaves the field unset — there the command word is the launcher.
+      return launcher
+        ? { id: preset.id, app, launcher, launcherPath: spec.launcherPath }
+        : { id: preset.id, app, launcher };
     }
     const onPath = await commandOnPath(spec.command);
     const launcher = onPath && (await launcherFound(preset, spec.command));

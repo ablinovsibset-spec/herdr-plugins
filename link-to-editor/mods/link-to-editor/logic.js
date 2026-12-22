@@ -11,16 +11,17 @@ import { PRESETS } from "./presets.js";
 
 /**
  * The presets found on this machine, in the spec's preference order. The input is the probe
- * results as the detection runner (link.js, #34) produced them, in whatever order it probed:
- * one `{ id, app, launcher }` per preset — whether the app (the macOS bundle, on Linux the
- * command itself) and the launcher (the command, or the launcher inside the bundle) were found.
+ * results as the detection runner (main.js, #34) produced them, in whatever order it probed:
+ * one `{ id, app, launcher, launcherPath? }` per preset — whether the app (the macOS bundle, on
+ * Linux the command itself) and the launcher (the command, or the launcher inside the bundle)
+ * were found, and, for a bundle find whose launcher was found, the launcher path it resolved.
  * Extra fields are ignored and unknown ids are dropped. A preset is found when its launcher was
  * found, or when only its app was found and the preset can open without a position (the spec
  * opens the file without a position then); an app-only find of a preset that cannot, counts as
  * not found.
  *
- * @param {Array<{ id: string, app?: boolean, launcher?: boolean }>} probes
- * @returns {Array<{ id: string, app: boolean, launcher: boolean, preset: object }>}
+ * @param {Array<{ id: string, app?: boolean, launcher?: boolean, launcherPath?: string }>} probes
+ * @returns {Array<{ id: string, app: boolean, launcher: boolean, launcherPath?: string, preset: object }>}
  */
 export function detect(probes) {
   const byId = new Map((Array.isArray(probes) ? probes : []).map((p) => [p.id, p]));
@@ -31,7 +32,13 @@ export function detect(probes) {
     const app = probed.app === true;
     const launcher = probed.launcher === true;
     if (launcher || (app && preset.canOpenWithoutPosition)) {
-      found.push({ id: preset.id, app, launcher, preset });
+      // The launcher path the probe resolved, when it found a bundle's launcher: decide() builds
+      // the launch argv from it. A probe without it — a command find, a cache older than the
+      // field — leaves it unset, and decide() falls back to the preset's command word.
+      const launcherPath = launcher && typeof probed.launcherPath === "string"
+        ? probed.launcherPath
+        : undefined;
+      found.push({ id: preset.id, app, launcher, launcherPath, preset });
     }
   }
   return found;
@@ -110,10 +117,16 @@ export function decide(click, state) {
     };
   }
   if (editor.launcher) {
+    // The argv the preset's grammar builds, its command word replaced by the launcher path
+    // detection resolved inside the bundle when it did (the substitution the presets' field map
+    // documents: same words, absolute path — the click execs the bundle's own launcher, whose
+    // path may contain spaces; a command find or an older cache carries no path, and the word
+    // stands). The handler execs argv[0] as it receives it.
+    const [command, ...rest] = editor.preset.argv({ path, line, col });
     return {
       action: "launch",
       reason: "editor",
-      target: { editor, argv: editor.preset.argv({ path, line, col }), appOnly: false },
+      target: { editor, argv: [editor.launcherPath ?? command, ...rest], appOnly: false },
     };
   }
   return { action: "launch", reason: "editor", target: { editor, argv: null, appOnly: true } };
@@ -350,9 +363,10 @@ export const EDITOR_KEY = "link-to-editor.editor";
 export const COMMAND_KEY = "link-to-editor.command";
 export const DETECTED_KEY = "link-to-editor.detected";
 
-// The detection cache's shape: { at: <epoch ms>, probes: [{ id, app, launcher }] }. The overlay
-// re-probes when the cache outlives the TTL; the handler keeps serving the last detection at any
-// age — a click must not pay for a refresh.
+// The detection cache's shape: { at: <epoch ms>, probes: [{ id, app, launcher, launcherPath? }] }
+// (the launcher path rides along for a bundle find, so decide() can build the launch argv from
+// it). The overlay re-probes when the cache outlives the TTL; the handler keeps serving the last
+// detection at any age — a click must not pay for a refresh.
 export const DETECTION_TTL_MS = 30 * 60 * 1000;
 
 // The exec timeouts: the launch gives the editor ten seconds (the ticket's number); probes and

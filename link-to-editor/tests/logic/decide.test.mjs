@@ -84,6 +84,29 @@ describe("decide: launch", () => {
     assert.deepEqual(result.target.argv, ["code", "-g", "/Users/me/proj/src/app.ts:42:7"]);
   });
 
+  test("the launch argv starts with the launcher path detection resolved inside the bundle", () => {
+    const s = state({ found: detectFound([{ id: "vscode",
+      launcherPath: "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" }]) });
+    const result = decide(click(), s);
+    assert.deepEqual(result.target.argv,
+      ["/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+        "-g", "/Users/me/proj/src/app.ts:42:7"]);
+  });
+
+  test("a launcher path with a space in it stays one argv[0] (OpenIDE Pro)", () => {
+    const s = state({ found: detectFound([{ id: "openide-pro",
+      launcherPath: "/Applications/OpenIDE Pro.app/Contents/MacOS/openide" }]) });
+    const result = decide(click(), s);
+    assert.deepEqual(result.target.argv,
+      ["/Applications/OpenIDE Pro.app/Contents/MacOS/openide",
+        "--line", "42", "--column", "7", "/Users/me/proj/src/app.ts"]);
+  });
+
+  test("without a resolved launcher path — a command find, an older cache — argv[0] stays the command word", () => {
+    const result = decide(click(), state({ found: detectFound("vscode") }));
+    assert.equal(result.target.argv[0], "code");
+  });
+
   test("the custom command launches through the grammar", () => {
     const s = state({ setting: "custom", commandText: "subl {path}:{line}:{col}" });
     const result = decide(click(), s);
