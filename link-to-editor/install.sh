@@ -273,14 +273,64 @@ ahead_of() {
 
 # mod_has_file_rules NAME: whether the installed mod NAME declares a file link rule — the only mods
 # the order hint counts, since a URL-only mod ahead of this one never sees a file link. Answered
-# from the mod's own mod.json the way link.js's hasFileRules answers it: this mod's rule claims
-# every path; anyone else needs "link_handlers" with a file rule in it. Text-level, no jq.
+# from the mod's own mod.json the way link.js's hasFileRules parses it: the ROOT "link_handlers"
+# array, and an entry counts when its own "kind" key is "file" — a "link_handlers" or a "kind"
+# nested deeper in some block is that block's business, and a string that merely contains them is
+# text. The walk is the layout parser's (layout_handlers), tuned for rule objects instead of names.
+# This mod's rule claims every path. Text-level, no jq.
 mod_has_file_rules() {
   [ "$1" = "$MOD_ID" ] && return 0
   local spec="$HERDR_HOME/mods/$1/mod.json"
   [ -f "$spec" ] || return 1
-  grep -q '"link_handlers"' "$spec" 2>/dev/null || return 1
-  grep -Eq '"kind"[[:space:]]*:[[:space:]]*"file"' "$spec" 2>/dev/null
+  awk '
+    {
+      line = $0 "\n"
+      for (c = 1; c <= length(line); c++) {
+        ch = substr(line, c, 1)
+        if (instr) {
+          if (esc) { esc = 0; tok = tok ch; continue }
+          if (ch == "\\") { esc = 1; continue }
+          if (ch == "\"") {
+            instr = 0
+            if (incapture && kindkey && depth == entrydepth && tok == "file") found = 1
+            kindkey = 0
+            laststr = tok; lastdepth = depth; lastis = 1
+            continue
+          }
+          tok = tok ch
+          continue
+        }
+        if (ch == "\"") { instr = 1; esc = 0; tok = ""; continue }
+        if (ch == " " || ch == "\t" || ch == "\n" || ch == "\r") continue
+        if (ch == ":") {
+          # A string the colon follows was a key; "link_handlers" at depth 1 is the root field,
+          # "kind" at the top level of an entry object awaits its value.
+          if (lastis && lastdepth == depth && depth == 1 && laststr == "link_handlers") expectarray = 1
+          else if (incapture && lastis && lastdepth == depth && depth == entrydepth && laststr == "kind") kindkey = 1
+          lastis = 0
+          continue
+        }
+        if (expectarray && ch != "[") expectarray = 0
+        if (ch == "{" || ch == "[") {
+          depth++
+          if (expectarray && ch == "[") { arrdepth = depth; entrydepth = depth + 1; incapture = 1 }
+          expectarray = 0
+          lastis = 0
+          kindkey = 0
+          continue
+        }
+        if (ch == "}" || ch == "]") {
+          depth--
+          if (incapture && depth < arrdepth) incapture = 0
+          lastis = 0
+          kindkey = 0
+          continue
+        }
+        lastis = 0
+        kindkey = 0
+      }
+    }
+    END { exit found ? 0 : 1 }' "$spec" 2>/dev/null
 }
 
 # order_hint NAMES...: the sentence logic.js's orderHint() returns for these handlers — the wording
