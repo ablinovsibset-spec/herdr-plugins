@@ -160,12 +160,13 @@ check_mod() {
 # (tab-separated) — root_array_events below filters it for layout_handlers and mod_has_file_rules;
 # layout_cloned_from stays its own one-purpose text scan, by design. Events: "key DEPTH NAME" (a
 # string a colon follows — a field name), "str DEPTH TEXT" (a value string), "obj DEPTH" /
-# "arr DEPTH" (a block or an array opened, now at DEPTH), "end DEPTH" (one closed, back at DEPTH). The text is walked character by character, strings and escapes
-# tracked, so nothing inside a string is an event — a value that merely contains braces or quotes
-# is text. A string that closed is held until the next significant character says which it was: a
-# colon makes it a key, anything else a value (whitespace never decides; a pending string at the
-# end of the file is a value). DEPTH is the block nesting after the event — the root block is 1.
-# The JSON Herdr writes or a person hand-edits is valid; the walk does not promise more.
+# "arr DEPTH" (a block or an array opened, now at DEPTH), "end DEPTH" (one closed, back at DEPTH).
+# The text is walked character by character, strings and escapes tracked, so nothing inside a string
+# is an event — a value that merely contains braces or quotes is text. A string that closed is held
+# until the next significant character says which it was: a colon makes it a key, anything else a
+# value (whitespace never decides; a pending string at the end of the file is a value). DEPTH is the
+# block nesting after the event — the root block is 1. The JSON Herdr writes or a person hand-edits
+# is valid; the walk does not promise more.
 json_events() {
   awk '
     BEGIN { OFS = "\t" }
@@ -203,11 +204,12 @@ json_events() {
 
 # root_array_events NAME: the events of the ROOT "NAME" array — the key NAME at depth 1 opens the
 # hunt, the array that follows it is the one read — as a filter over the event stream on stdin:
-# "open DEPTH" when that array opens (DEPTH is its own depth), then its events verbatim, "end
-# DEPTH" when it closes; nothing outside the array passes. The one root-array capture, shared by
-# the two stream readers below — a third reader calls the filter, it does not copy the capture
-# block. A NAME nested in some block deeper down never passes depth 1, so it is that block's
-# business, and a value that is not an array (a string, a block) never opens a capture.
+# "open DEPTH" when that array opens, then its events verbatim, "end DEPTH" when it closes — both
+# events carrying the array's own depth (not the depth after the close, as the inner end events
+# report); nothing outside the array passes. The one root-array capture, shared by the two stream
+# readers below — a third reader calls the filter, it does not copy the capture block. A NAME nested
+# in some block deeper down never passes depth 1, so it is that block's business, and a value that
+# is not an array (a string, a block) never opens a capture.
 root_array_events() {
   awk -F '\t' -v want="$1" '
     BEGIN { OFS = "\t" }
@@ -218,7 +220,7 @@ root_array_events() {
         if ($1 == "arr") { arrdepth = $2; print "open", arrdepth; next }
       }
       if (arrdepth) {
-        if ($1 == "end" && $2 < arrdepth) { arrdepth = 0; print "end", $2; next }
+        if ($1 == "end" && $2 < arrdepth) { print "end", arrdepth; arrdepth = 0; next }
         print
       }
     }'
