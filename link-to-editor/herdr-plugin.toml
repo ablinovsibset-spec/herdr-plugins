@@ -1,0 +1,30 @@
+# TUI `herdr` plugin manifest (https://herdr.dev/tui/docs/plugins/).
+#
+# A thin wrapper over install.sh: Herdr desktop knows nothing about plugins, the script works on its
+# own (`bash install.sh`). The actions run with the plugin root as cwd, argv-style, no shell.
+# Nothing here runs at TUI start, nothing is built.
+
+id = "link-to-editor"
+name = "link-to-editor"
+version = "0.1.0"
+description = "Cmd-click (Ctrl-click) a file path in any Herdr desktop terminal and it opens in the person's editor at the line and column the path ends with — the editor comes from presets found on the machine by themselves or from a custom command; a settings overlay switches links back to Herdr. Installed, refreshed and uninstalled by install.sh, which never edits a layout. Needs Herdr desktop 0.1.21 or newer (the terminal link handlers)."
+min_herdr_version = "0.9.0"
+platforms = ["macos", "linux"]
+
+[[actions]]
+id = "install"
+title = "Link-to-editor: install"
+description = "Copy mods/link-to-editor into the Herdr home (an older copy is replaced) and run herdr-app check on it. Then read the layouts: when another file-link mod stands ahead of link-to-editor in a layout's link_handlers, the order hint is printed — one sentence and a line to paste to your agent. On a layout Herdr ships, it says instead that Herdr adds the mod itself at the next start and that the order must be checked then. Idempotent."
+command = ["bash", "install.sh", "install"]
+
+[[actions]]
+id = "refresh"
+title = "Link-to-editor: refresh"
+description = "After a plugin update: replace the installed mod with the plugin's copy, run herdr-app check on it, and print the order hint again."
+command = ["bash", "install.sh", "refresh"]
+
+[[actions]]
+id = "uninstall"
+title = "Link-to-editor: uninstall"
+description = "Delete mods/link-to-editor and nothing else. The mod's settings in the app's shared store stay, so a later install finds them; layouts and keys are left alone."
+command = ["bash", "install.sh", "uninstall"]
