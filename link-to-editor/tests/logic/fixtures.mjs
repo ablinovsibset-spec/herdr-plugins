@@ -13,11 +13,12 @@ export function preset(id) {
 }
 
 /**
- * One probe result as the detection runner (link.js, #34) hands it in: what was found of a
- * preset on this machine. Defaults to both found; the caller spells the misses.
+ * One probe result as the detection runner (main.js, #34) hands it in: what was found of a
+ * preset on this machine, and — for a bundle find — the launcher path it resolved (the argv[0]
+ * decide() builds). Defaults to both found; the caller spells the misses.
  */
-export function probe(id, { app = true, launcher = true } = {}) {
-  return { id, app, launcher };
+export function probe(id, { app = true, launcher = true, launcherPath } = {}) {
+  return { id, app, launcher, launcherPath };
 }
 
 /** detect() over the named presets, all found unless a probe spec says otherwise. */

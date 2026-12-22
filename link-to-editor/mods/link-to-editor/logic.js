@@ -1,26 +1,29 @@
 // Pure decisions for link-to-editor, the plugin that opens a clicked file path in the person's
-// editor at the line. No imports, no I/O, nothing from "herdr": every function here is a function
-// of its input, so it runs unchanged in Herdr's QuickJS mod runtime and under `node --test`
-// (tests/logic/*.test.mjs). The handler module (link.js, ticket #34) performs these decisions —
-// it probes the machine, runs detect() on the probe results, and execs the argv decide() aims at;
-// the installer (#35) prints the order hint this module words.
+// editor at the line. No I/O, nothing from "herdr": every function here is a function of its
+// input — the one import is the preset data (presets.js) the decisions read — so it runs
+// unchanged in Herdr's QuickJS mod runtime and under `node --test` (tests/logic/*.test.mjs). The
+// handler (link.js, ticket #34) and the settings overlay (main.js) perform these decisions: the
+// overlay probes the machine and caches detect()'s output, the handler execs the argv decide()
+// builds; the installer (#35) prints the order hint this module words.
 //
 // In file order: detection and the pick, the handler's decision table, the custom command
 // grammar, and the handler-order hint.
+
 import { PRESETS } from "./presets.js";
 
 /**
  * The presets found on this machine, in the spec's preference order. The input is the probe
- * results as the detection runner (link.js, #34) produced them, in whatever order it probed:
- * one `{ id, app, launcher }` per preset — whether the app (the macOS bundle, on Linux the
- * command itself) and the launcher (the command, or the launcher inside the bundle) were found.
+ * results as the detection runner (main.js, #34) produced them, in whatever order it probed:
+ * one `{ id, app, launcher, launcherPath? }` per preset — whether the app (the macOS bundle, on
+ * Linux the command itself) and the launcher (the command, or the launcher inside the bundle)
+ * were found, and, for a bundle find whose launcher was found, the launcher path it resolved.
  * Extra fields are ignored and unknown ids are dropped. A preset is found when its launcher was
  * found, or when only its app was found and the preset can open without a position (the spec
  * opens the file without a position then); an app-only find of a preset that cannot, counts as
  * not found.
  *
- * @param {Array<{ id: string, app?: boolean, launcher?: boolean }>} probes
- * @returns {Array<{ id: string, app: boolean, launcher: boolean, preset: object }>}
+ * @param {Array<{ id: string, app?: boolean, launcher?: boolean, launcherPath?: string }>} probes
+ * @returns {Array<{ id: string, app: boolean, launcher: boolean, launcherPath?: string, preset: object }>}
  */
 export function detect(probes) {
   const byId = new Map((Array.isArray(probes) ? probes : []).map((p) => [p.id, p]));
@@ -31,7 +34,13 @@ export function detect(probes) {
     const app = probed.app === true;
     const launcher = probed.launcher === true;
     if (launcher || (app && preset.canOpenWithoutPosition)) {
-      found.push({ id: preset.id, app, launcher, preset });
+      // The launcher path the probe resolved, when it found a bundle's launcher: decide() builds
+      // the launch argv from it. A probe without it — a command find, a cache older than the
+      // field — leaves it unset, and decide() falls back to the preset's command word.
+      const launcherPath = launcher && typeof probed.launcherPath === "string"
+        ? probed.launcherPath
+        : undefined;
+      found.push({ id: preset.id, app, launcher, launcherPath, preset });
     }
   }
   return found;
@@ -60,23 +69,27 @@ export function pick(setting, found) {
  * what the handler knows: the `link-to-editor.mode` setting (`"herdr"` passes before anything
  * else is looked at), this machine spelled exactly as `source.machine` spells it, whether
  * `herdr-app check` runs (`checking()` — nothing is launched then), the `link-to-editor.editor`
- * setting, detect()'s cached output, the `link-to-editor.command` text, and the fs answers as
- * predicates (folder, known binary extension, exists) — the handler's reality, decided here only
- * by order.
+ * setting, detect()'s cached output, the `link-to-editor.command` text, and the path's answers
+ * as predicates (folder, known binary extension, exists) — the handler's reality, decided here
+ * only by order.
  *
  * `pass` hands the click on (the next mod, else the usual opener target); `configure` is the
  * spec's "no editor resolved" row — the handler toasts a pointer to the settings and passes;
- * `launch` carries the target: `{ editor, argv, appOnly }`, where argv is what to exec (built
- * from the preset's grammar, or the custom command through command()) and `appOnly` marks an
- * app-only find — no launcher argv exists; the handler opens without a position and hints at the
- * launcher once. The table's launch-failure row is runtime, the handler's: an error thrown here
- * (a broken custom command, command() naming the placeholder) is that row's toast-then-pass.
+ * `launch` carries one discriminated target: `{ kind: "argv", argv, editor }` — argv is what to
+ * exec, built from the preset's grammar (argv[0] the launcher path detection resolved inside a
+ * bundle, when it did) or the custom command through command() — or `{ kind: "appOnly", editor }`
+ * — only the app was found, no launcher argv exists; the handler opens without a position (at
+ * the position the preset's URL scheme carries, when it has one) and hints at the launcher once.
+ * The table's launch-failure row is runtime, the handler's: an error thrown here (a broken
+ * custom command, command() naming the placeholder) is that row's toast-then-pass.
  *
  * @param {{ link?: object, source?: object }} click
  * @param {{ mode?: string, machine?: *, checking?: boolean, setting?: string|null,
  *           found?: Array, commandText?: string|null, exists: (p: string) => boolean,
  *           isFolder: (p: string) => boolean, isBinary: (p: string) => boolean }} state
- * @returns {{ action: "pass"|"configure"|"launch", reason: string, target: object|null }}
+ * @returns {{ action: "pass"|"configure"|"launch", reason: string,
+ *             target: { kind: "argv", argv: string[], editor: object } |
+ *                      { kind: "appOnly", editor: object } | null }}
  */
 export function decide(click, state) {
   const link = click?.link ?? {};
@@ -106,17 +119,27 @@ export function decide(click, state) {
     return {
       action: "launch",
       reason: "editor",
-      target: { editor, argv: command(state.commandText, { link: { ...link, line, col } }), appOnly: false },
+      target: {
+        kind: "argv",
+        editor,
+        argv: command(state.commandText, { link: { ...link, line, col } }),
+      },
     };
   }
   if (editor.launcher) {
+    // The argv the preset's grammar builds, its command word replaced by the launcher path
+    // detection resolved inside the bundle when it did (the substitution the presets' field map
+    // documents: same words, absolute path — the click execs the bundle's own launcher, whose
+    // path may contain spaces; a command find or an older cache carries no path, and the word
+    // stands). The handler execs argv[0] as it receives it.
+    const [commandWord, ...rest] = editor.preset.argv({ path, line, col });
     return {
       action: "launch",
       reason: "editor",
-      target: { editor, argv: editor.preset.argv({ path, line, col }), appOnly: false },
+      target: { kind: "argv", editor, argv: [editor.launcherPath ?? commandWord, ...rest] },
     };
   }
-  return { action: "launch", reason: "editor", target: { editor, argv: null, appOnly: true } };
+  return { action: "launch", reason: "editor", target: { kind: "appOnly", editor } };
 }
 
 // The placeholders the custom command grammar knows; anything else `{word}` is an error.
@@ -169,6 +192,18 @@ export function command(text, click) {
     standalone = token === "" && !quoted ? name : null;
     token += value(name);
   };
+  // A "{" at i: a placeholder shape expands wherever this brace stands, any other brace is
+  // literal text (awk's "{print" — review's dedup: the block was written twice, bare and inside
+  // double quotes). Returns the index past what it consumed.
+  const brace = (i) => {
+    const m = /^\{(\w+)\}/.exec(text.slice(i));
+    if (m) {
+      expand(m[1]);
+      return i + m[0].length;
+    }
+    token += text[i];
+    return i + 1;
+  };
 
   while (i < text.length) {
     const c = text[i];
@@ -193,14 +228,7 @@ export function command(text, click) {
           i++;
           break;
         } else if (text[i] === "{") {
-          const m = /^\{(\w+)\}/.exec(text.slice(i));
-          if (m) {
-            expand(m[1]);
-            i += m[0].length;
-          } else {
-            token += text[i];
-            i++;
-          }
+          i = brace(i);
         } else {
           token += text[i];
           i++;
@@ -220,14 +248,7 @@ export function command(text, click) {
       endToken();
       i++;
     } else if (c === "{") {
-      const m = /^\{(\w+)\}/.exec(text.slice(i));
-      if (m) {
-        expand(m[1]);
-        i += m[0].length;
-      } else {
-        token += c;
-        i++;
-      }
+      i = brace(i);
     } else {
       token += c;
       standalone = null;
@@ -239,25 +260,38 @@ export function command(text, click) {
 }
 
 /**
- * The handler-order hint, from the shown layout's `link_handlers` — the ordered list of mods the
- * layout gives Ctrl-clicks (Cmd-clicks on macOS) to. Null when link-to-editor stands first in it
- * (nothing is ahead of it), or when the array is missing, empty or not an array. Otherwise one
- * sentence naming every mod ahead of it, in layout order — the SAME sentence the installer prints
- * at the end of install (#35), because both print this function's return; the wording has no
- * other home. When link-to-editor is not in the array at all — the installer's case, before
- * Herdr has added the mod to the layout — every entry counts as ahead of it, so the hint still
- * fires while a file-link mod shares the layout.
+ * The mods a layout's link_handlers puts ahead of `mod` — the slice the order hint and the
+ * handler's self-check share (the installer's bash mirror computes the same slice; the shared
+ * fixture pins the sentence both print). When `mod` is not in the array at all — the installer's
+ * case, before Herdr has added the mod to the layout — every entry counts as ahead, so the hint
+ * still fires while a file-link mod shares the layout. A missing, empty or non-array input has
+ * nothing ahead.
  *
  * The caller decides which entries are file-link mods at all; this function only reads positions.
+ *
+ * @param {string[]|null|undefined} handlers   the layout's link_handlers
+ * @param {string} mod                         this mod's id ("link-to-editor")
+ * @returns {string[]}                         the names ahead of it, in layout order
+ */
+export function namesAhead(handlers, mod) {
+  if (!Array.isArray(handlers)) return [];
+  const at = handlers.indexOf(mod);
+  return (at === -1 ? handlers : handlers.slice(0, at)).filter((name) => name !== mod);
+}
+
+/**
+ * The handler-order hint, from the shown layout's `link_handlers` — the ordered list of mods the
+ * layout gives Ctrl-clicks (Cmd-clicks on macOS) to. Null when nothing sits ahead of the mod
+ * (namesAhead() answers that), otherwise one sentence naming every mod ahead of it, in layout
+ * order — the SAME sentence the installer prints at the end of install (#35), because both print
+ * this function's return; the wording has no other home.
  *
  * @param {string[]|null|undefined} handlers   the layout's link_handlers
  * @param {string} mod                         this mod's id ("link-to-editor")
  * @returns {string|null}                      the hint sentence, or null: nothing is ahead
  */
 export function orderHint(handlers, mod) {
-  if (!Array.isArray(handlers) || handlers.length === 0) return null;
-  const at = handlers.indexOf(mod);
-  const ahead = (at === -1 ? handlers : handlers.slice(0, at)).filter((name) => name !== mod);
+  const ahead = namesAhead(handlers, mod);
   if (ahead.length === 0) return null;
   const names = ahead.join(", ");
   const verb = ahead.length === 1 ? "passes" : "pass";
@@ -350,9 +384,10 @@ export const EDITOR_KEY = "link-to-editor.editor";
 export const COMMAND_KEY = "link-to-editor.command";
 export const DETECTED_KEY = "link-to-editor.detected";
 
-// The detection cache's shape: { at: <epoch ms>, probes: [{ id, app, launcher }] }. The overlay
-// re-probes when the cache outlives the TTL; the handler keeps serving the last detection at any
-// age — a click must not pay for a refresh.
+// The detection cache's shape: { at: <epoch ms>, probes: [{ id, app, launcher, launcherPath? }] }
+// (the launcher path rides along for a bundle find, so decide() can build the launch argv from
+// it). The overlay re-probes when the cache outlives the TTL; the handler keeps serving the last
+// detection at any age — a click must not pay for a refresh.
 export const DETECTION_TTL_MS = 30 * 60 * 1000;
 
 // The exec timeouts: the launch gives the editor ten seconds (the ticket's number); probes and

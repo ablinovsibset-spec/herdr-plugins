@@ -2,7 +2,10 @@
 // everything the stock opener or another mod must keep doing, configure when no editor resolved,
 // launch with the argv the chosen editor takes. Pinned here: the "herdr" mode passes before
 // anything else is looked at; the pass filters run before any editor is resolved; while
-// herdr-app check runs nothing is launched; the target carries the argv (or the app-only marker).
+// herdr-app check runs nothing is launched; the target is one discriminated object —
+// { kind: "argv", argv, editor } when there is a launch line to exec (argv[0] already the
+// launcher path detection resolved, when a bundle's launcher was found), { kind: "appOnly",
+// editor } when only the app was found and the handler builds the argv itself.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { decide } from "../../mods/link-to-editor/logic.js";
@@ -73,8 +76,8 @@ describe("decide: launch", () => {
     const result = decide(click(), state({ found: detectFound("zed") }));
     assert.equal(result.action, "launch");
     assert.equal(result.reason, "editor");
+    assert.equal(result.target.kind, "argv");
     assert.equal(result.target.editor.id, "zed");
-    assert.equal(result.target.appOnly, false);
     assert.deepEqual(result.target.argv, ["zed", "--line", "42:7", "/Users/me/proj/src/app.ts"]);
   });
 
@@ -84,22 +87,45 @@ describe("decide: launch", () => {
     assert.deepEqual(result.target.argv, ["code", "-g", "/Users/me/proj/src/app.ts:42:7"]);
   });
 
+  test("the launch argv starts with the launcher path detection resolved inside the bundle", () => {
+    const s = state({ found: detectFound({ id: "vscode",
+      launcherPath: "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" }) });
+    const result = decide(click(), s);
+    assert.deepEqual(result.target.argv,
+      ["/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+        "-g", "/Users/me/proj/src/app.ts:42:7"]);
+  });
+
+  test("a launcher path with a space in it stays one argv[0] (OpenIDE Pro)", () => {
+    const s = state({ found: detectFound({ id: "openide-pro",
+      launcherPath: "/Applications/OpenIDE Pro.app/Contents/MacOS/openide" }) });
+    const result = decide(click(), s);
+    assert.deepEqual(result.target.argv,
+      ["/Applications/OpenIDE Pro.app/Contents/MacOS/openide",
+        "--line", "42", "--column", "7", "/Users/me/proj/src/app.ts"]);
+  });
+
+  test("without a resolved launcher path — a command find, an older cache — argv[0] stays the command word", () => {
+    const result = decide(click(), state({ found: detectFound("vscode") }));
+    assert.equal(result.target.argv[0], "code");
+  });
+
   test("the custom command launches through the grammar", () => {
     const s = state({ setting: "custom", commandText: "subl {path}:{line}:{col}" });
     const result = decide(click(), s);
+    assert.equal(result.target.kind, "argv");
     assert.deepEqual(result.target.editor, { custom: true });
-    assert.equal(result.target.appOnly, false);
     assert.deepEqual(result.target.argv, ["subl", "/Users/me/proj/src/app.ts:42:7"]);
   });
 
-  test("an app-only find launches without a position: no argv, the appOnly marker set", () => {
+  test("an app-only find launches the app itself: the appOnly target, no argv field", () => {
     const s = state({ found: detectFound({ id: "idea", app: true, launcher: false }) });
     const result = decide(click(), s);
     assert.equal(result.action, "launch");
     assert.equal(result.reason, "editor");
+    assert.equal(result.target.kind, "appOnly");
     assert.equal(result.target.editor.id, "idea");
-    assert.equal(result.target.appOnly, true);
-    assert.equal(result.target.argv, null);
+    assert.equal("argv" in result.target, false);
   });
 
   test("a link without a line launches without a position", () => {

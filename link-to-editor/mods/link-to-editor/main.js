@@ -7,16 +7,19 @@
 //
 // Mod hygiene: no side effects at module top level; `herdr-app check` renders this view for real
 // (init included) with no window behind it — probing is guarded by `checking()`, so a check
-// starts no editor and answers no probe. The probe is one exec per preset, run in one spawned
-// task; the view keeps no timer (the keyboard is never taken, so none is needed to get it back).
+// starts no editor and answers no probe. The probes are execs — test(1) for a bundle and its
+// launcher, `command -v` for a PATH command, OpenIDE's `--version` (ticket #39: the mod
+// runtime's fs/promises has no stat, and its calls are gated behind read roots the /Applications
+// bundles cannot carry) — run in one spawned task; the view keeps no timer (the keyboard is
+// never taken, so none is needed to get it back).
 //
 // The rows are the branches popup's shape: a check mark names the active choice, a click sets it,
 // Esc leaves — the app's own Esc closes the popup, and the key handler does the same for the
 // moments this copy holds the keyboard.
+
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { checking, closeOverlay, exec, props, setShared, shared, theme } from "herdr";
-import * as fs from "fs/promises";
+import { checking, closeOverlay, exec, props, setShared, shared, theme, window } from "herdr";
 import {
   COMMAND_KEY,
   DETECTED_KEY,
@@ -27,11 +30,12 @@ import {
   detectionFresh,
   pick,
 } from "./logic.js";
-import { PLATFORM, PRESETS, TITLE, platformFind } from "./presets.js";
+import { PRESETS, TITLE, platformFind } from "./presets.js";
 
 // OpenIDE's editions count as found only when their launcher prints its version — the spec's
-// detection rule, and the one probe that execs anything (research #30 §5: the version print exits
-// without starting the IDE). Every other preset is found by existence.
+// detection rule, and the one probe that runs the launcher itself (research #30 §5: the version
+// print exits without starting the IDE). Every other probe only asks about existence — test(1)
+// or command -v, never the editor.
 const OPENIDE_IDS = new Set(["openide", "openide-pro"]);
 
 // The launcher a probe answers for: OpenIDE's editions only through their version print, every
@@ -42,12 +46,14 @@ async function launcherFound(preset, launcher) {
 
 // --- The probes ------------------------------------------------------------------------------
 
-async function statIsDirectory(path) {
-  try { return (await fs.stat(path)).isDirectory(); } catch { return false; }
-}
-
-async function statIsFile(path) {
-  try { return (await fs.stat(path)).isFile(); } catch { return false; }
+// One question about a path, put to test(1): exit code 0 answers yes, a rejection or any other
+// code answers no. The mod runtime's fs/promises has no stat, and its calls are gated behind
+// read roots the /Applications bundles cannot carry (probed, ticket #39) — exec is ungated, so
+// test(1) is the existence probe. It follows symlinks, as stat did.
+async function testPath(flag, path) {
+  try {
+    return (await exec("test", [flag, path], { timeout: PROBE_TIMEOUT_MS })).code === 0;
+  } catch { return false; }
 }
 
 // A preset's command on PATH, the sibling's fixed-string probe: the command names are developer
@@ -70,15 +76,23 @@ async function versionPrints(launcher) {
 // One probe per preset: what was found of it — the app (the bundle on macOS, the command
 // elsewhere) and the launcher (the launcher inside the bundle, the command elsewhere). OpenIDE's
 // editions are found only through their version print; an app without a working launcher stays
-// an app-only find, and the handler opens without a position and hints at the launcher.
-async function probePreset(preset) {
-  const spec = platformFind(preset, PLATFORM);
+// an app-only find, and the handler opens without a position and hints at the launcher. The
+// platform is `window()?.platform` — the vocabulary the runtime speaks ("macos", never
+// "darwin"); null while a check runs, when nothing probes (find.other is the graceful read).
+async function probePreset(preset, platform) {
+  const spec = platformFind(preset, platform);
   try {
     if (spec.kind === "bundle") {
-      const app = await statIsDirectory(spec.bundle);
-      const launcher = app && (await statIsFile(spec.launcherPath)) &&
+      const app = await testPath("-d", spec.bundle);
+      const launcher = app && (await testPath("-e", spec.launcherPath)) &&
         (await launcherFound(preset, spec.launcherPath));
-      return { id: preset.id, app, launcher };
+      // The resolved launcher path travels in the probe (ticket #39): decide() builds the launch
+      // argv from it, so a click execs the bundle's own launcher — not a command word that may
+      // not be on PATH. Without a found launcher there is no path to carry; the command branch
+      // leaves the field unset — there the command word is the launcher.
+      return launcher
+        ? { id: preset.id, app, launcher, launcherPath: spec.launcherPath }
+        : { id: preset.id, app, launcher };
     }
     const onPath = await commandOnPath(spec.command);
     const launcher = onPath && (await launcherFound(preset, spec.command));
@@ -120,7 +134,8 @@ export default class Settings extends View {
     if (this.probing || checking()) return;
     this.probing = true;
     cx.notify();
-    const probes = await Promise.all(PRESETS.map((p) => probePreset(p)));
+    const platform = window()?.platform;
+    const probes = await Promise.all(PRESETS.map((p) => probePreset(p, platform)));
     this.probing = false;
     // The shared cache is what the link handler reads; setShared re-renders this copy with it.
     setShared(DETECTED_KEY, { at: Date.now(), probes });
@@ -145,7 +160,7 @@ export default class Settings extends View {
     return pick(shared(EDITOR_KEY), this.found);
   }
 
-  marks(effective, id) {
+  isMarked(effective, id) {
     if (!effective) return false;
     return effective.custom ? id === "custom" : effective.id === id;
   }
@@ -155,9 +170,10 @@ export default class Settings extends View {
     closeOverlay(props()?.overlay);
   }
 
-  key(e, cx) {
-    if (e.key === "escape") return this.dismiss();
-    return;
+  // Esc leaves: the app's own Esc closes the popup, and this copy does the same for the moments
+  // it holds the keyboard (the row clicks never do).
+  key(e) {
+    if (e.key === "escape") this.dismiss();
   }
 
   section(t, text) {
@@ -200,7 +216,7 @@ export default class Settings extends View {
       .min_h(0)
       .overflow_y_scrollbar()
       .children(this.found.map((e) =>
-        this.row(t, `editor-${e.id}`, e.preset.label, this.marks(chosen, e.id), (cx) => this.pinEditor(e.id, cx))));
+        this.row(t, `editor-${e.id}`, e.preset.label, this.isMarked(chosen, e.id), (cx) => this.pinEditor(e.id, cx))));
   }
 
   commandField(t) {
@@ -217,7 +233,9 @@ export default class Settings extends View {
       .child(Input.new(this.command).flex_1().h_full().text_size(12).text_color(t.foreground));
   }
 
-  // "Detect again": the probe run's one button, a spinner while it runs.
+  // "Detect again": the probe run's one button, a spinner while it runs. The click's context
+  // spawns the run and hands it a context of its own — the app's rule is to never keep a cx and
+  // use it later, and the probes run for seconds before probe() notifies (init does the same).
   detectRow(t) {
     return h_flex()
       .id("detect-again")
@@ -229,7 +247,7 @@ export default class Settings extends View {
       .rounded(7)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => this.probe(cx))
+      .on_click((_e, cx) => cx.spawn(async (cx) => this.probe(cx)))
       .child(this.probing
         ? svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.dim).spin(900)
         : div().w(12).flex_none())
@@ -249,7 +267,7 @@ export default class Settings extends View {
       .gap(4)
       .bg(t.popover)
       .text_size(12.8)
-      .on_key_down((e, cx) => this.key(e, cx))
+      .on_key_down((e) => this.key(e))
       .child(
         h_flex().flex_none().items_center().gap(8).px(8)
           .child(svg("mods/workspace-chrome/settings.svg").size(14).flex_none().text_color(t.dim))
@@ -260,7 +278,7 @@ export default class Settings extends View {
       .child(this.row(t, "mode-herdr", "Herdr", mode === "herdr", (cx) => this.setMode("herdr", cx)))
       .child(this.section(t, "Editors found"))
       .child(this.foundList(t, chosen))
-      .child(this.row(t, "editor-custom", "Custom command", this.marks(chosen, "custom"), (cx) => this.pinEditor("custom", cx)))
+      .child(this.row(t, "editor-custom", "Custom command", this.isMarked(chosen, "custom"), (cx) => this.pinEditor("custom", cx)))
       .child(this.commandField(t))
       .child(div().flex_none().px(8).text_size(10.5).text_color(t.dim)
         .child("{path} {line} {col} {repo} — the command line a click runs"))

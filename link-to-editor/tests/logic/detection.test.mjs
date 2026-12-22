@@ -29,6 +29,24 @@ describe("detect", () => {
       ["zed"]);
   });
 
+  test("the launcher path a bundle probe resolved travels in the found entry", () => {
+    const found = detect([probe("vscode", {
+      launcherPath: "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
+    })]);
+    assert.equal(found[0].launcherPath,
+      "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code");
+  });
+
+  test("a found entry without a resolved launcher path — a command find, an older cache — carries none", () => {
+    assert.equal(detect([probe("zed")])[0].launcherPath, undefined);
+  });
+
+  test("a launcher path without a found launcher is not carried — the app-only find has no argv", () => {
+    const found = detect([probe("vscode", { app: true, launcher: false, launcherPath: "/nope" })]);
+    assert.equal(found[0].launcher, false);
+    assert.equal(found[0].launcherPath, undefined);
+  });
+
   test("ids no preset knows are ignored; nothing found gives an empty list", () => {
     assert.deepEqual(detect([probe("notepad")]), []);
     assert.deepEqual(detect([]), []);
