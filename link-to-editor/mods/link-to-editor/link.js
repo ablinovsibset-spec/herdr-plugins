@@ -123,6 +123,8 @@ function handlerState(link, answers) {
   return {
     mode: shared(MODE_KEY),
     machine: THIS_MACHINE,
+    // Always false in practice — handleLink has already answered a check; the row is kept for the
+    // awaits in between, and decide()'s checking row is pinned by tests/logic/decide.test.mjs.
     checking: checking(),
     setting: shared(EDITOR_KEY),
     found: detect(shared(DETECTED_KEY)?.probes),
