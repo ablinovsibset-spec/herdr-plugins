@@ -2,7 +2,10 @@
 // everything the stock opener or another mod must keep doing, configure when no editor resolved,
 // launch with the argv the chosen editor takes. Pinned here: the "herdr" mode passes before
 // anything else is looked at; the pass filters run before any editor is resolved; while
-// herdr-app check runs nothing is launched; the target carries the argv (or the app-only marker).
+// herdr-app check runs nothing is launched; the target is one discriminated object —
+// { kind: "argv", argv, editor } when there is a launch line to exec (argv[0] already the
+// launcher path detection resolved, when a bundle's launcher was found), { kind: "appOnly",
+// editor } when only the app was found and the handler builds the argv itself.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { decide } from "../../mods/link-to-editor/logic.js";
@@ -73,8 +76,8 @@ describe("decide: launch", () => {
     const result = decide(click(), state({ found: detectFound("zed") }));
     assert.equal(result.action, "launch");
     assert.equal(result.reason, "editor");
+    assert.equal(result.target.kind, "argv");
     assert.equal(result.target.editor.id, "zed");
-    assert.equal(result.target.appOnly, false);
     assert.deepEqual(result.target.argv, ["zed", "--line", "42:7", "/Users/me/proj/src/app.ts"]);
   });
 
@@ -110,19 +113,19 @@ describe("decide: launch", () => {
   test("the custom command launches through the grammar", () => {
     const s = state({ setting: "custom", commandText: "subl {path}:{line}:{col}" });
     const result = decide(click(), s);
+    assert.equal(result.target.kind, "argv");
     assert.deepEqual(result.target.editor, { custom: true });
-    assert.equal(result.target.appOnly, false);
     assert.deepEqual(result.target.argv, ["subl", "/Users/me/proj/src/app.ts:42:7"]);
   });
 
-  test("an app-only find launches without a position: no argv, the appOnly marker set", () => {
+  test("an app-only find launches the app itself: the appOnly target, no argv field", () => {
     const s = state({ found: detectFound({ id: "idea", app: true, launcher: false }) });
     const result = decide(click(), s);
     assert.equal(result.action, "launch");
     assert.equal(result.reason, "editor");
+    assert.equal(result.target.kind, "appOnly");
     assert.equal(result.target.editor.id, "idea");
-    assert.equal(result.target.appOnly, true);
-    assert.equal(result.target.argv, null);
+    assert.equal("argv" in result.target, false);
   });
 
   test("a link without a line launches without a position", () => {

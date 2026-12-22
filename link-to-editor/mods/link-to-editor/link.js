@@ -188,12 +188,13 @@ export async function handleLink(click) {
     return "pass";
   }
 
-  // launch: the argv the chosen editor takes, from the terminal's folder. An app-only find builds
-  // its argv here — the URL scheme when the preset has one, the app itself otherwise.
-  const { argv, appOnly, editor } = result.target;
-  const launchArgv = appOnly
+  // launch. An argv target is exec'd as it stands — argv[0] already the launcher path detection
+  // resolved inside a bundle, when it did; an appOnly target builds its argv here — the URL
+  // scheme when the preset has one, the app itself otherwise — from the terminal's folder.
+  const { editor } = result.target;
+  const launchArgv = result.target.kind === "appOnly"
     ? appOnlyArgv(editor, { path: link.path, line: link.line, col: link.col }, window()?.platform)
-    : argv;
+    : result.target.argv;
   let r = null;
   try {
     r = await exec(launchArgv[0], launchArgv.slice(1), { cwd: source.cwd ?? undefined, timeout: LAUNCH_TIMEOUT_MS });
@@ -214,6 +215,8 @@ export async function handleLink(click) {
   // The launcher hint names what the click actually cost: only an app-only find without a URL
   // scheme opened the file without a line — the URL presets opened at the position, so the
   // sentence would be false there.
-  if (appOnly && editor.preset.urlScheme === undefined) launcherHintOnce(editor.preset);
+  if (result.target.kind === "appOnly" && editor.preset.urlScheme === undefined) {
+    launcherHintOnce(editor.preset);
+  }
   return "handled";
 }

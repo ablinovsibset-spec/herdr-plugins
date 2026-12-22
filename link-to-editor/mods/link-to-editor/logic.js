@@ -73,17 +73,21 @@ export function pick(setting, found) {
  *
  * `pass` hands the click on (the next mod, else the usual opener target); `configure` is the
  * spec's "no editor resolved" row — the handler toasts a pointer to the settings and passes;
- * `launch` carries the target: `{ editor, argv, appOnly }`, where argv is what to exec (built
- * from the preset's grammar, or the custom command through command()) and `appOnly` marks an
- * app-only find — no launcher argv exists; the handler opens without a position and hints at the
- * launcher once. The table's launch-failure row is runtime, the handler's: an error thrown here
- * (a broken custom command, command() naming the placeholder) is that row's toast-then-pass.
+ * `launch` carries one discriminated target: `{ kind: "argv", argv, editor }` — argv is what to
+ * exec, built from the preset's grammar (argv[0] the launcher path detection resolved inside a
+ * bundle, when it did) or the custom command through command() — or `{ kind: "appOnly", editor }`
+ * — only the app was found, no launcher argv exists; the handler opens without a position (at
+ * the position the preset's URL scheme carries, when it has one) and hints at the launcher once.
+ * The table's launch-failure row is runtime, the handler's: an error thrown here (a broken
+ * custom command, command() naming the placeholder) is that row's toast-then-pass.
  *
  * @param {{ link?: object, source?: object }} click
  * @param {{ mode?: string, machine?: *, checking?: boolean, setting?: string|null,
  *           found?: Array, commandText?: string|null, exists: (p: string) => boolean,
  *           isFolder: (p: string) => boolean, isBinary: (p: string) => boolean }} state
- * @returns {{ action: "pass"|"configure"|"launch", reason: string, target: object|null }}
+ * @returns {{ action: "pass"|"configure"|"launch", reason: string,
+ *             target: { kind: "argv", argv: string[], editor: object } |
+ *                      { kind: "appOnly", editor: object } | null }}
  */
 export function decide(click, state) {
   const link = click?.link ?? {};
@@ -113,7 +117,11 @@ export function decide(click, state) {
     return {
       action: "launch",
       reason: "editor",
-      target: { editor, argv: command(state.commandText, { link: { ...link, line, col } }), appOnly: false },
+      target: {
+        kind: "argv",
+        editor,
+        argv: command(state.commandText, { link: { ...link, line, col } }),
+      },
     };
   }
   if (editor.launcher) {
@@ -122,14 +130,14 @@ export function decide(click, state) {
     // documents: same words, absolute path — the click execs the bundle's own launcher, whose
     // path may contain spaces; a command find or an older cache carries no path, and the word
     // stands). The handler execs argv[0] as it receives it.
-    const [command, ...rest] = editor.preset.argv({ path, line, col });
+    const [commandWord, ...rest] = editor.preset.argv({ path, line, col });
     return {
       action: "launch",
       reason: "editor",
-      target: { editor, argv: [editor.launcherPath ?? command, ...rest], appOnly: false },
+      target: { kind: "argv", editor, argv: [editor.launcherPath ?? commandWord, ...rest] },
     };
   }
-  return { action: "launch", reason: "editor", target: { editor, argv: null, appOnly: true } };
+  return { action: "launch", reason: "editor", target: { kind: "appOnly", editor } };
 }
 
 // The placeholders the custom command grammar knows; anything else `{word}` is an error.
