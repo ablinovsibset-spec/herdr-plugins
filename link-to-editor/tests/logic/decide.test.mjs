@@ -85,8 +85,8 @@ describe("decide: launch", () => {
   });
 
   test("the launch argv starts with the launcher path detection resolved inside the bundle", () => {
-    const s = state({ found: detectFound([{ id: "vscode",
-      launcherPath: "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" }]) });
+    const s = state({ found: detectFound({ id: "vscode",
+      launcherPath: "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" }) });
     const result = decide(click(), s);
     assert.deepEqual(result.target.argv,
       ["/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code",
@@ -94,8 +94,8 @@ describe("decide: launch", () => {
   });
 
   test("a launcher path with a space in it stays one argv[0] (OpenIDE Pro)", () => {
-    const s = state({ found: detectFound([{ id: "openide-pro",
-      launcherPath: "/Applications/OpenIDE Pro.app/Contents/MacOS/openide" }]) });
+    const s = state({ found: detectFound({ id: "openide-pro",
+      launcherPath: "/Applications/OpenIDE Pro.app/Contents/MacOS/openide" }) });
     const result = decide(click(), s);
     assert.deepEqual(result.target.argv,
       ["/Applications/OpenIDE Pro.app/Contents/MacOS/openide",
