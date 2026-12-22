@@ -84,9 +84,11 @@ test_every_mode_reports_a_failed_scratch_dir_creation() {
     assert_out 'install.sh: error'
     assert_out 'temporary directory'
   done
-  # The stub never reached anywhere the run's own PATH resolves mktemp from — this case's PATH at
-  # the end is what the harness keeps for the later cases (a failed case's temp dir is kept): a
-  # real mktemp must still work after these runs.
+  # run_install_with_path must have put this case's own PATH back after each of these runs: the stub
+  # was first in PATH for the install.sh calls alone, and once they are over a real mktemp must
+  # resolve again. The check sees this case's PATH and nothing wider — a case runs in a subshell
+  # (run.sh), so its PATH never reaches the later cases; what the run keeps is the harness's own
+  # $tmp/bin prepend, the reason the stub never sits there.
   local scratch
   scratch=$(mktemp -d "${TMPDIR:-/tmp}/herdr-link-to-editor-case.XXXXXX") \
     || fail "a real mktemp stopped working: the stub leaked onto the run's PATH"

@@ -2,10 +2,9 @@
 // terminal does. Herdr offers the mod every path its rules claim — mod.json's one rule claims
 // them all — and this module decides and performs. The decisions are logic.js's (decide() reads
 // the spec's table in order), the editors' data presets.js's; this module is only the reality
-// around them: it probes the clicked path (test -d / test -e — testPath's comment says why),
-// reads the shared settings and the cached detection, resolves a
-// custom command's {repo} when it is named, execs the chosen editor and toasts what a pass costs
-// the click (spec #32, ticket #34).
+// around them: it probes the clicked path (test -d / test -e — testPath's comment says why), reads
+// the shared settings and the cached detection, resolves a custom command's {repo} when it is
+// named, execs the chosen editor and toasts what a pass costs the click (spec #32, ticket #34).
 //
 // Mod hygiene: no side effects at module top level (the app's check command loads this module);
 // handleLink runs only on a real click — never during `herdr-app check` — and the two once-per-
@@ -60,7 +59,7 @@ async function hasFileRules(name) {
   return has;
 }
 
-// The spec's self-check, run whenever the handler is called: when the shown layout's
+// The spec's self-check, run on every call of the handler outside a check: when the shown layout's
 // link_handlers puts a file-link mod ahead of this one, the order hint is toasted — once per app
 // run, the same sentence the installer prints (#35). The layout is read live; the mods' rules are
 // cached above. Only the names namesAhead() puts ahead of this mod are probed — when this mod
