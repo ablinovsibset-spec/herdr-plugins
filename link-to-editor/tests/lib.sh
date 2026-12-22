@@ -152,24 +152,28 @@ fixture_names() {
 # fixture_sentence LINE: the case line's sentence (after the last tab); "-" means null.
 fixture_sentence() { printf '%s\n' "${1##*$'\t'}"; }
 
-# fixture_names_as_input LINE: the case's names joined ", " (for failure messages).
-fixture_names_as_input() {
-  local out="" name
+# join_commas: the non-empty lines on stdin joined with ", " into JOINED — the one ", "-join the
+# fixture builders share. Called with stdin redirected from a process substitution, never down a
+# pipe: a pipeline segment runs in a subshell and JOINED would not survive it (set -u).
+join_commas() {
+  JOINED=""
+  local name
   while IFS= read -r name; do
     [ -n "$name" ] || continue
-    if [ -z "$out" ]; then out="$name"; else out="$out, $name"; fi
-  done < <(fixture_names "$1")
-  printf '%s\n' "$out"
+    if [ -z "$JOINED" ]; then JOINED="$name"; else JOINED="$JOINED, $name"; fi
+  done
+}
+
+# fixture_names_as_input LINE: the case's names joined ", " (for failure messages).
+fixture_names_as_input() {
+  join_commas < <(fixture_names "$1")
+  printf '%s\n' "$JOINED"
 }
 
 # fixture_case_names LINE: the case line's names as a JSON array literal, for write_layout.
 fixture_case_names() {
-  local out="" name
-  while IFS= read -r name; do
-    [ -n "$name" ] || continue
-    if [ -z "$out" ]; then out="\"$name\""; else out="$out, \"$name\""; fi
-  done < <(fixture_names "$1")
-  printf '[%s]' "$out"
+  join_commas < <(fixture_names "$1" | sed 's/.*/"&"/')
+  printf '[%s]' "$JOINED"
 }
 
 # seed_fixture_mods LINE: a mod with a file rule for every case name that is not the plugin's own
