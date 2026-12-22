@@ -176,7 +176,10 @@ function appOnlyArgv(editor, position, platform) {
  * @returns {Promise<"handled" | "pass">}
  */
 export async function handleLink(click) {
-  // The self-check runs whenever the handler is called, before anything decides.
+  // While a check runs the handler answers "pass" without launching anything (#34) — first,
+  // before the self-check and the path probes, so a click mid-check runs nothing at all.
+  if (checking()) return "pass";
+  // The self-check runs on every click that is not mid-check, before anything decides.
   await orderSelfCheck();
 
   const source = click?.source ?? {};
