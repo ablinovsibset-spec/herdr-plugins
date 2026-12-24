@@ -4,10 +4,11 @@
 // (plantuml-preview.js, next to this file) consult these functions; neither changes a decision here.
 //
 // In file order: the engine download (the pinned records) and the lookup at render time, the
-// engine call and its palette, the zoom ladder and fit, the rescaled copies a zoom past 100 %
-// shows (the file a diagram is shown from, which copies are still missing, what a render does
-// once it ensured them), the live-refresh timings, the render folders, the order and the natural
-// size of the diagrams, the engine's error message, and the file extension.
+// engine call and its palette, the zoom ladder and fit (the factor a click steps from included),
+// the rescaled copies a zoom past 100 % shows (the file a diagram is shown from, which copies are
+// still missing, what a render does once it ensured them and what a click does once it wrote
+// them), the live-refresh timings, the render folders, the order and the natural size of the
+// diagrams, the engine's error message, and the file extension.
 
 // --- The engine download (pinned; research notes on spec #18, section 4) ------------------------
 
@@ -154,6 +155,17 @@ export function zoomStep(factor, direction) {
   return ZOOM_LADDER[0];
 }
 
+// stepOrigin(IN_FORCE, TARGET): the factor a click's ladder step starts from. TARGET is the factor
+// the latest click asked for while its copies are still being written (the glue's zoomTarget; null
+// when no click is unanswered): the next click steps from there, not from IN_FORCE — the factor in
+// force has not moved yet, and from it `+,+` would be one step and `+,−` one step down. Each new
+// click makes the target its own; a click that moves at once, Fit, and the landing or the giving-up
+// of the write clear it. So a step starts from IN_FORCE — a chosen step, or the fit factor —
+// whenever nothing is unanswered.
+export function stepOrigin(inForce, target) {
+  return target ?? inForce;
+}
+
 // fitFactor(NATURAL_WIDTH, PANEL_WIDTH): the factor Fit shows a diagram of that natural width at —
 // the largest factor up to 100 % at which it fits the panel width minus the padding. A diagram
 // narrower than the panel fits at exactly 100 % (small diagrams are never blown up); the factor
@@ -268,10 +280,10 @@ export function rescaledSvg(text, factor) {
   return text.slice(0, tag.index) + head + text.slice(tag.index + tag[0].length);
 }
 
-// past100(FACTOR): whether the zoom FACTOR shows a diagram is past 100 % — the only zoom that has
-// copies at all. At or below 100 % the original file downscales into the box; 100 % itself is not
-// past it. The one place the threshold is decided: shownCopy, shownPicture and — through them —
-// copiesNeeded read it, and the glue guards nothing.
+// past100(FACTOR): whether the zoom at FACTOR is past 100 % — the only zoom that has copies at all.
+// At or below 100 % the original file downscales into the box; 100 % itself is not past it. The
+// one place the threshold is decided: shownCopy, shownPicture and — through them — copiesNeeded
+// read it, and the glue guards nothing.
 function past100(factor) {
   return factor > 1;
 }
@@ -295,10 +307,10 @@ function shownCopy(diagram, factor, record) {
 // a write. RECORD is one folder's record, `{ written, unscalable }` — two Sets, the copies already
 // in the folder and the diagrams whose header could not be restated. A diagram needs a copy when a
 // zoom past 100 % shows it from one (shownCopy: with a known size, not unscalable, a name that
-// gives a copy) and the record does not hold it yet (a step's second visit is instant); at or
-// below 100 % — a null factor, Fit, included — nothing needs one, as shownCopy decides. DIAGRAMS
-// that are not an array read as empty; a FACTOR that is not a positive finite number needs no copy
-// of anything.
+// gives a copy) and the record does not hold it yet (a step's second visit is instant). At or below
+// 100 % nothing needs one — shownCopy decides where 100 % is. DIAGRAMS that are not an array read
+// as empty; a FACTOR that is not a positive finite number — null, the glue's Fit, included — needs
+// no copy of anything.
 export function copiesNeeded(diagrams, factor, record) {
   const needed = [];
   for (const diagram of Array.isArray(diagrams) ? diagrams : []) {
@@ -332,6 +344,25 @@ export function afterEnsure({ live, written, ensured, now }) {
   if (now !== ensured) return "again";
   if (!written) return "fit";
   return "show";
+}
+
+// afterZoomClick({ live, current, sameRender, written }): what a click does once the task that
+// wrote its copies returned — LIVE: the preview is still the one on show; CURRENT: no newer click
+// and no Fit came since (the click token still orders it); SAMERENDER: the folder the copies were
+// written into is still the one on show; WRITTEN: every copy the click needs is in the folder.
+// Three answers, each read on its own. move: all four hold — the factor goes to the click's target
+// and the target is cleared. release: the click is still the latest one and will not move, its
+// write having failed or the folder under it having been swapped — the factor stays exactly where
+// it was (never Fit) and the target is cleared, so the next click steps from the factor in force.
+// takeBack: the preview is live and the folder under the write was swapped — the copies this task
+// wrote are orphans in a folder on its way out, and it takes them back. A preview that is no
+// longer live gets all three false, whatever became of the write and the folder: a write it left
+// behind moves nothing, releases nothing and deletes nothing, and the factor in force is the next
+// Preview's to inherit. A click that is no longer the latest is never released: the target is the
+// newer click's.
+export function afterZoomClick({ live, current, sameRender, written }) {
+  const move = live && current && sameRender && written;
+  return { move, release: live && current && !move, takeBack: live && !sameRender };
 }
 
 // --- The live refresh -----------------------------------------------------------------------------

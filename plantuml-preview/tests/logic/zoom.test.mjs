@@ -1,15 +1,16 @@
-// The zoom and fit decisions the glue module consults: the ladder the −/+ buttons walk, the fit
-// factor the Fit mode computes from the widest diagram and the panel width, the element size
-// a diagram is shown at for a factor, and the rescaled copies a zoom past 100 % shows (which
-// diagrams still need one, a copy's name, its restated header, the file a diagram is shown from,
-// and what a render does after it ensured them). The decisions live in the logic module; the glue
-// only performs them (reads the panel width, sets the image element's w/h, writes the copies).
+// The zoom and fit decisions the glue module consults: the ladder the −/+ buttons walk (and the
+// factor a click steps from), the fit factor the Fit mode computes from the widest diagram and
+// the panel width, the element size a diagram is shown at for a factor, and the rescaled copies
+// a zoom past 100 % shows (which diagrams still need one, a copy's name, its restated header,
+// the file a diagram is shown from, what a render does after it ensured them, and what a click
+// does after it wrote them). The decisions live in the logic module; the glue only performs them
+// (reads the panel width, sets the image element's w/h, writes the copies).
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
   ZOOM_LADDER, ZOOM_MIN, PREVIEW_PADDING_PX, RENDER_DEBOUNCE_MS, APPEARANCE_POLL_MS,
-  zoomStep, fitFactor, widestDiagramWidth, scaledSize, zoomCopyName, rescaledSvg, copiesNeeded,
-  shownPicture, afterEnsure,
+  zoomStep, stepOrigin, fitFactor, widestDiagramWidth, scaledSize, zoomCopyName, rescaledSvg, copiesNeeded,
+  shownPicture, afterEnsure, afterZoomClick,
 } from "../../mods/my-files/plantuml-preview-logic.js";
 
 describe("ZOOM_LADDER", () => {
@@ -60,6 +61,20 @@ describe("zoomStep", () => {
     assert.equal(zoomStep(undefined, -1), 0.75);
     assert.equal(zoomStep(Infinity, 1), 1.25);
     assert.equal(zoomStep(Infinity, -1), 0.75);
+  });
+});
+
+describe("stepOrigin", () => {
+  test("a click during an unanswered click steps from the factor that click asked for, not from the factor in force", () => {
+    // `+` at 100 % asked for 125 % and its copy is still being written: the factor in force is
+    // still 100 %, yet the next `+` is the second step (150 %) and the next `−` the way back
+    // (100 %).
+    assert.equal(stepOrigin(1, 1.25), 1.25);
+  });
+
+  test("no unanswered click: the factor in force — a chosen step or the fit factor, not 100 % by default", () => {
+    assert.equal(stepOrigin(1.5, null), 1.5);
+    assert.equal(stepOrigin(0.37, null), 0.37);
   });
 });
 
@@ -372,6 +387,71 @@ describe("afterEnsure", () => {
     // The person's last click is honoured when its copies can be written; a failure that persists
     // meets an unmoved factor on the next pass and ends in Fit all the same.
     assert.equal(after({ written: false, now: 2 }), "again");
+  });
+});
+
+describe("afterZoomClick", () => {
+  // What a click's task sees when its write returned: whether the preview is still live, whether
+  // its click is still the latest (no newer click, no Fit), whether the folder it wrote into is
+  // still the one on show, and whether every copy it needs is in the folder. Three answers come
+  // back, and the glue reads each on its own.
+  const after = (fields) => afterZoomClick({ live: true, current: true, sameRender: true, written: true, ...fields });
+
+  test("live, still the latest click, the same folder on show, every copy written: the factor moves", () => {
+    assert.deepEqual(after({}), { move: true, release: false, takeBack: false });
+  });
+
+  test("a newer click or Fit came: nothing happens — the target belongs to the newer click", () => {
+    // The last click wins, a Fit included: this click's factor is not put back over it, and the
+    // factor the newer click asked for is not released by an older task's return.
+    const nothing = { move: false, release: false, takeBack: false };
+    assert.deepEqual(after({ current: false }), nothing);
+    assert.deepEqual(after({ current: false, written: false }), nothing);
+  });
+
+  test("the preview is no longer live: nothing is touched and nothing is taken back, whatever became of the write", () => {
+    // Source was pressed while the write awaited: the factor stays for the next Preview to inherit
+    // (never Fit), and a preview that is merely not live deletes nothing — its folder is carried.
+    const nothing = { move: false, release: false, takeBack: false };
+    assert.deepEqual(after({ live: false }), nothing);
+    assert.deepEqual(after({ live: false, written: false }), nothing);
+    assert.deepEqual(after({ live: false, sameRender: false }), nothing);
+  });
+
+  test("the write failed: the factor stays where it was — never Fit — and the target is released", () => {
+    // A failed write is told apart from an abandoned one (above) where it matters: nothing here
+    // turns the zoom to Fit, and the next click steps from the factor in force, not from a target
+    // nobody will reach.
+    const failed = after({ written: false });
+    assert.equal(failed.move, false);
+    assert.equal(failed.release, true);
+  });
+
+  test("the folder was swapped under the write: the factor stays and the target is released", () => {
+    // The click is given up for good: the folder its copies went into is on its way out, and the
+    // next click is the new folder's own — it steps from the factor in force.
+    const swapped = after({ sameRender: false });
+    assert.equal(swapped.move, false);
+    assert.equal(swapped.release, true);
+  });
+
+  test("the folder was swapped under the write: the copies that landed in it are taken back", () => {
+    // The old folder of a live preview is on its way out, and a copy landing in it under the drop
+    // would keep the folder on disk until the ten-minute sweep: the task that wrote it removes it.
+    // What became of the rest of the write does not matter: what landed is taken back all the same.
+    assert.equal(after({ sameRender: false }).takeBack, true);
+    assert.equal(after({ sameRender: false, written: false }).takeBack, true);
+  });
+
+  test("a newer click on top of a swapped folder: the target is the newer click's, the copies are still taken back", () => {
+    // Two rules cross here and neither eats the other: the target is not released (the newer click
+    // steps from it), and the older task still cleans up after itself.
+    assert.deepEqual(after({ current: false, sameRender: false }), { move: false, release: false, takeBack: true });
+  });
+
+  test("nothing is taken back from the folder on show: a failed write's landed copies stay", () => {
+    // The next click finds them and writes only the rest.
+    assert.equal(after({ written: false }).takeBack, false);
   });
 });
 
