@@ -5,9 +5,9 @@
 //
 // In file order: the engine download (the pinned records) and the lookup at render time, the
 // engine call and its palette, the zoom ladder and fit, the rescaled copies a zoom past 100 %
-// shows (the file a diagram is shown from, which copies are still missing), the live-refresh
-// timings, the render folders, the order and the natural size of the diagrams, the engine's error
-// message, and the file extension.
+// shows (the file a diagram is shown from, which copies are still missing, what a render does
+// once it ensured them), the live-refresh timings, the render folders, the order and the natural
+// size of the diagrams, the engine's error message, and the file extension.
 
 // --- The engine download (pinned; research notes on spec #18, section 4) ------------------------
 
@@ -296,6 +296,20 @@ export function shownPicture(diagram, factor, record) {
   const copy = shownCopy(diagram, factor, record);
   if (copy === null) return { file: diagram.name, size: null };
   return { file: copy, size: scaledSize(diagram, factor) };
+}
+
+// afterEnsure({ live, written, ensured, now }): what a render does once it ensured a folder's copies
+// at ENSURED and its await returned — LIVE: the preview is still the one on show; WRITTEN: every
+// copy is in the folder; NOW: the factor in force at that moment. "show": the folder is shown;
+// "leave": the preview is no longer live, whatever became of the write — the zoom state is not
+// touched; "again": the factor moved while the write awaited — the factor now in force is ensured
+// before the folder is shown; "fit": the write failed — the zoom falls back to Fit rather than
+// show a folder without the copies of its factor.
+export function afterEnsure({ live, written, ensured, now }) {
+  if (!live) return "leave";
+  if (now !== ensured) return "again";
+  if (!written) return "fit";
+  return "show";
 }
 
 // --- The live refresh -----------------------------------------------------------------------------
