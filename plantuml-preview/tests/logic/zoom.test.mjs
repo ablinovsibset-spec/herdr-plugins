@@ -1,14 +1,15 @@
 // The zoom and fit decisions the glue module consults: the ladder the −/+ buttons walk, the fit
 // factor the Fit mode computes from the widest diagram and the panel width, the element size
 // a diagram is shown at for a factor, and the rescaled copies a zoom past 100 % shows (which
-// diagrams still need one, a copy's name, its restated header). The decisions live in the logic
-// module; the glue only performs them (reads the panel width, sets the image element's w/h,
-// writes the copies).
+// diagrams still need one, a copy's name, its restated header, the file a diagram is shown from).
+// The decisions live in the logic module; the glue only performs them (reads the panel width, sets
+// the image element's w/h, writes the copies).
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
   ZOOM_LADDER, ZOOM_MIN, PREVIEW_PADDING_PX, RENDER_DEBOUNCE_MS, APPEARANCE_POLL_MS,
   zoomStep, fitFactor, widestDiagramWidth, scaledSize, zoomCopyName, rescaledSvg, copiesNeeded,
+  shownPicture,
 } from "../../mods/my-files/plantuml-preview-logic.js";
 
 describe("ZOOM_LADDER", () => {
@@ -283,6 +284,49 @@ describe("copiesNeeded", () => {
     for (const bad of [0, -1, NaN, Infinity, undefined, null, "1.25"]) {
       assert.deepEqual(copiesNeeded([{ name: "t.svg", width: 118, height: 131 }], bad, fresh()), [], `factor ${bad}`);
     }
+  });
+});
+
+describe("shownPicture", () => {
+  // One folder's record before a copy was written into it, and a diagram of a known size.
+  const fresh = () => ({ written: new Set(), unscalable: new Set() });
+  const diagram = { name: "t.svg", width: 118, height: 131 };
+
+  test("at or below 100 % the original file is shown, sized by the factor", () => {
+    assert.deepEqual(shownPicture(diagram, 1, fresh()), { file: "t.svg", size: { width: 118, height: 131 } });
+    assert.deepEqual(shownPicture(diagram, 0.5, fresh()), { file: "t.svg", size: { width: 59, height: 65.5 } });
+  });
+
+  test("past 100 % the rescaled copy is shown, sized by the factor — the picture grows", () => {
+    assert.deepEqual(shownPicture(diagram, 1.25, fresh()), { file: "t@125.svg", size: { width: 147.5, height: 163.75 } });
+    assert.deepEqual(shownPicture(diagram, 2, fresh()), { file: "t@200.svg", size: { width: 236, height: 262 } });
+  });
+
+  test("past 100 % a diagram without a known size is shown from its original file, unsized", () => {
+    const unsized = { name: "t.svg", width: null, height: null }; // a header that states no size and no viewBox
+    assert.deepEqual(shownPicture(unsized, 1.25, fresh()), { file: "t.svg", size: null });
+  });
+
+  test("past 100 % a diagram the record marks unscalable is shown from its original file, unsized", () => {
+    // The header could not be restated, so no copy exists: never the unscaled picture in a grown box.
+    const record = fresh();
+    record.unscalable.add("t.svg");
+    assert.deepEqual(shownPicture(diagram, 1.25, record), { file: "t.svg", size: null });
+  });
+
+  test("past 100 % a diagram whose name gives no copy is shown from its original file, unsized", () => {
+    // Not reachable from the glue today (a render keeps .svg names); were it reached, a sized box
+    // around the unscaled original would be the very bug the copies exist to fix.
+    const png = { name: "t.png", width: 118, height: 131 };
+    assert.deepEqual(shownPicture(png, 1.25, fresh()), { file: "t.png", size: null });
+  });
+
+  test("at or below 100 % the record's unscalable mark changes nothing — the original still downsizes into the box", () => {
+    // The mark is for a zoom past 100 % alone: at or below it nothing is written and no copy is needed.
+    const record = fresh();
+    record.unscalable.add("t.svg");
+    assert.deepEqual(shownPicture(diagram, 0.75, record), { file: "t.svg", size: { width: 88.5, height: 98.25 } });
+    assert.deepEqual(shownPicture(diagram, 1, record), { file: "t.svg", size: { width: 118, height: 131 } });
   });
 });
 
