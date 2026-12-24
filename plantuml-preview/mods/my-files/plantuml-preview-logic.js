@@ -5,9 +5,8 @@
 //
 // In file order: the engine download (the pinned records) and the lookup at render time, the
 // engine call and its palette, the zoom ladder and fit, the rescaled copies a zoom past 100 %
-// shows, the live-refresh timings, the render
-// folders, the order and the natural size of the diagrams, the engine's error message, and the
-// file extension.
+// shows, the live-refresh timings, the render folders, the order and the natural size of the
+// diagrams, the engine's error message, and the file extension.
 
 // --- The engine download (pinned; research notes on spec #18, section 4) ------------------------
 
@@ -193,6 +192,8 @@ export function scaledSize(size, factor) {
   return { width: size.width * factor, height: size.height * factor };
 }
 
+// --- The rescaled copies ------------------------------------------------------------------------
+
 // zoomCopyName(NAME, FACTOR): the render-folder file name of a diagram's rescaled copy at FACTOR —
 // `<base>@<pct>.svg`, the factor in whole percents (`t.svg` → `t@125.svg`, `t_001.svg` →
 // `t_001@125.svg`). The copies sit beside the originals in the per-render folder and go with it
@@ -203,6 +204,16 @@ export function zoomCopyName(name, factor) {
   if (typeof name !== "string" || !/\.svg$/i.test(name)) return null;
   if (!Number.isFinite(factor) || factor <= 0) return null;
   return `${name.slice(0, name.length - 4)}@${Math.round(factor * 100)}.svg`;
+}
+
+// sizeAttributePattern(ATTR): the pattern of a size attribute as the opening <svg> tag states it —
+// `width="118px"`, `height="131"`; the unit (px or pt) is optional and whitespace may sit inside
+// the quotes — with the parts captured apart, in this order: the attribute up to its opening
+// quote, the number, the unit, the closing quote. The two readers of a header's stated size share
+// it, so they agree on what a stated size is; the viewBox is svgNaturalSize's fallback alone — a
+// copy can only multiply a size the header states.
+function sizeAttributePattern(attr) {
+  return new RegExp(`(\\b${attr}\\s*=\\s*")\\s*([\\d.]+)\\s*(px|pt)?\\s*(")`, "i");
 }
 
 // rescaledSvg(TEXT, FACTOR): the text of an SVG restated at FACTOR — the opening <svg> tag's
@@ -223,24 +234,48 @@ export function rescaledSvg(text, factor) {
   let widthFound = false, heightFound = false;
   // Restated numbers keep 1/1000 px of precision: float noise (118 × 1.1) never reaches the file.
   const number = (n) => String(Math.round(n * 1000) / 1000);
-  const unit = (u) => u ?? "";
-  const restyle = (rule) => rule.replace(/\b(width|height)\s*:\s*([\d.]+)\s*(px|pt)?/gi, (all, name, value, u) => {
+  // scale(VALUE, UNIT, NAME): one size restated — the header's VALUE, as text, times the factor, in
+  // its unit — and the note that the dimension NAME was found.
+  const scale = (value, u, name) => {
     if (name.toLowerCase() === "width") widthFound = true; else heightFound = true;
-    return `${name}:${number(Number(value) * factor)}${unit(u)}`;
-  });
-  const restate = (name) => {
-    head = head.replace(new RegExp(`(\\b${name}\\s*=\\s*")\\s*([\\d.]+)\\s*(px|pt)?\\s*(")`, "i"),
-      (all, pre, value, u, post) => {
-        if (name === "width") widthFound = true; else heightFound = true;
-        return `${pre}${number(Number(value) * factor)}${unit(u)}${post}`;
-      });
+    return `${number(Number(value) * factor)}${u ?? ""}`;
+  };
+  // The style rule's values and the header's two attributes: each restated in its own place.
+  const scaleStyleValue = (rule) => rule.replace(/\b(width|height)\s*:\s*([\d.]+)\s*(px|pt)?/gi,
+    (all, name, value, u) => `${name}:${scale(value, u, name)}`);
+  const scaleAttribute = (name) => {
+    head = head.replace(sizeAttributePattern(name),
+      (all, pre, value, u, post) => `${pre}${scale(value, u, name)}${post}`);
   };
   const style = /\bstyle\s*=\s*"([^"]*)"/i.exec(head);
-  if (style) head = head.slice(0, style.index) + `style="${restyle(style[1])}"` + head.slice(style.index + style[0].length);
-  restate("width");
-  restate("height");
+  if (style) head = head.slice(0, style.index) + `style="${scaleStyleValue(style[1])}"` + head.slice(style.index + style[0].length);
+  scaleAttribute("width");
+  scaleAttribute("height");
   if (!widthFound || !heightFound) return null;
   return text.slice(0, tag.index) + head + text.slice(tag.index + tag[0].length);
+}
+
+// copiesNeeded(DIAGRAMS, FACTOR, RECORD): the rescaled copies of DIAGRAMS still missing at FACTOR,
+// in DIAGRAMS' order — for each `{ name, copy }`: the diagram's file in the folder (the source the
+// glue reads) and the copy's name (the file it writes). An empty answer: the factor moves without
+// a write. RECORD is one folder's record, `{ written, unscalable }` — two Sets, the copies already
+// in the folder and the diagrams whose header could not be restated. A diagram needs a copy when a
+// zoom past 100 % shows it from one and the folder has it not yet; FACTOR is asked for such a zoom
+// (the glue's own guard) — at or below 100 % the original file downscales into the box. A diagram
+// without a known size (nothing for scaledSize to size — the glue shows it unsized) needs none;
+// one the record marks unscalable needs none (shown unsized too); one whose copy the record
+// holds needs none (a step's second visit is instant); one whose name gives no copy (zoomCopyName
+// → null) needs none — there is no file to show it from. DIAGRAMS that are not an array read as
+// empty; a FACTOR that is not a positive finite number needs no copy of anything.
+export function copiesNeeded(diagrams, factor, record) {
+  const needed = [];
+  for (const diagram of Array.isArray(diagrams) ? diagrams : []) {
+    if (scaledSize(diagram, factor) === null) continue; // no known size: shown unsized
+    if (record.unscalable.has(diagram.name)) continue;
+    const copy = zoomCopyName(diagram.name, factor);
+    if (copy !== null && !record.written.has(copy)) needed.push({ name: diagram.name, copy });
+  }
+  return needed;
 }
 
 // --- The live refresh -----------------------------------------------------------------------------
@@ -329,8 +364,8 @@ export function svgNaturalSize(text) {
   if (!tag) return null;
   const head = tag[0];
   const dim = (attr) => {
-    const m = new RegExp(`\\b${attr}\\s*=\\s*"\\s*([\\d.]+)\\s*(?:px|pt)?\\s*"`, "i").exec(head);
-    return m ? Number(m[1]) : null;
+    const m = sizeAttributePattern(attr).exec(head);
+    return m ? Number(m[2]) : null; // 2: the pattern's number group
   };
   const width = dim("width");
   const height = dim("height");
