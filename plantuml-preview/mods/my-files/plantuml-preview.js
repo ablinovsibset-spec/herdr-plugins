@@ -133,6 +133,15 @@ function previewDiagrams(view, pp, t) {
   const items = [];
   for (const diagram of pp.render.diagrams) {
     const { file, size } = shownPicture(diagram, factor, pp.render.record);
+    // .flex_none() keeps the image at exactly the box .w/.h give it: gpui-kit.d.ts describes it
+    // as preventing "a flex item from growing or shrinking". The stock pane mod and the win98 kit
+    // size their icons this way (mods/pane/main.js, icon: `image(p.icon).w(size).h(size)
+    // .flex_none()`; mods/win98/kit.js, icon), though other stock images leave it out. #17's
+    // probes record that image(path) scales the whole picture into .w(px).h(px) and draws an
+    // unsized one at its natural pixel size — so a box the layout enlarged would take the picture
+    // up with it, past the chosen factor. It acts at every factor, not only past 100 %: the
+    // picture area is a flex column. That Herdr's layout would in fact resize this image without
+    // it was never probed; that part is a guess.
     let el = image(`${RENDER_ROOT}/${pp.render.name}/${file}`).flex_none();
     if (size !== null) el = el.w(size.width).h(size.height);
     items.push(el);
