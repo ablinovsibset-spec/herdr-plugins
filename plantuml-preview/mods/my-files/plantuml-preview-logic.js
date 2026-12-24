@@ -4,10 +4,11 @@
 // (plantuml-preview.js, next to this file) consult these functions; neither changes a decision here.
 //
 // In file order: the engine download (the pinned records) and the lookup at render time, the
-// engine call and its palette, the zoom ladder and fit, the rescaled copies a zoom past 100 %
-// shows (the file a diagram is shown from, which copies are still missing, what a render does
-// once it ensured them), the live-refresh timings, the render folders, the order and the natural
-// size of the diagrams, the engine's error message, and the file extension.
+// engine call and its palette, the zoom ladder and fit (the factor a click steps from included),
+// the rescaled copies a zoom past 100 % shows (the file a diagram is shown from, which copies are
+// still missing, what a render does once it ensured them and what a click does once it wrote
+// them), the live-refresh timings, the render folders, the order and the natural size of the
+// diagrams, the engine's error message, and the file extension.
 
 // --- The engine download (pinned; research notes on spec #18, section 4) ------------------------
 
@@ -154,6 +155,17 @@ export function zoomStep(factor, direction) {
   return ZOOM_LADDER[0];
 }
 
+// stepOrigin(IN_FORCE, TARGET): the factor a click's ladder step starts from. TARGET is the factor
+// the latest click asked for while its copies are still being written (the glue's zoomTarget; null
+// when no click is unanswered): the next click steps from there, not from IN_FORCE — the factor in
+// force has not moved yet, and from it `+,+` would be one step and `+,−` one step down. Each new
+// click makes the target its own; a click that moves at once, Fit, and the landing or the giving-up
+// of the write clear it. So a step starts from IN_FORCE — a chosen step, or the fit factor —
+// whenever nothing is unanswered.
+export function stepOrigin(inForce, target) {
+  return target ?? inForce;
+}
+
 // fitFactor(NATURAL_WIDTH, PANEL_WIDTH): the factor Fit shows a diagram of that natural width at —
 // the largest factor up to 100 % at which it fits the panel width minus the padding. A diagram
 // narrower than the panel fits at exactly 100 % (small diagrams are never blown up); the factor
@@ -207,6 +219,14 @@ export function zoomCopyName(name, factor) {
   return `${name.slice(0, name.length - 4)}@${Math.round(factor * 100)}.svg`;
 }
 
+// svgTag(TEXT): the opening <svg …> tag of an SVG text — the pattern match (`[0]` is the tag's
+// text, `.index` where it starts) — or null when there is none. The two readers of an SVG header
+// find the tag through this one pattern, so they agree on what the opening tag is: rescaledSvg,
+// which restates it, and svgNaturalSize, which reads it.
+function svgTag(text) {
+  return /<svg\b[^>]*>/i.exec(text);
+}
+
 // sizeAttributePattern(ATTR): the pattern of a size attribute as the opening <svg> tag states it —
 // `width="118px"`, `height="131"`; the unit (px or pt) is optional and whitespace may sit inside
 // the quotes — with the parts captured apart, in this order: the attribute up to its opening
@@ -229,39 +249,53 @@ function sizeAttributePattern(attr) {
 export function rescaledSvg(text, factor) {
   if (typeof text !== "string") return null;
   if (!Number.isFinite(factor) || factor <= 0) return null;
-  const tag = /<svg\b[^>]*>/i.exec(text);
+  const tag = svgTag(text);
   if (!tag) return null;
   let head = tag[0];
-  let widthFound = false, heightFound = false;
-  // Restated numbers keep 1/1000 px of precision: float noise (118 × 1.1) never reaches the file.
-  const number = (n) => String(Math.round(n * 1000) / 1000);
-  // scale(VALUE, UNIT, NAME): one size restated — the header's VALUE, as text, times the factor, in
-  // its unit — and the note that the dimension NAME was found.
-  const scale = (value, u, name) => {
-    if (name.toLowerCase() === "width") widthFound = true; else heightFound = true;
-    return `${number(Number(value) * factor)}${u ?? ""}`;
-  };
-  // The style rule's values and the header's two attributes: each restated in its own place.
+  const found = new Set(); // the dimensions the header states: "width", "height"
+  // A restated number keeps 1/1000 px of precision: float noise (118 × 1.1) never reaches the file.
+  const roundedToThousandth = (n) => String(Math.round(n * 1000) / 1000);
+  // scale(VALUE, UNIT): one stated size — the header's VALUE, as text, times the factor, in its
+  // unit. Nothing else: which dimension it restated is the caller's to note.
+  const scale = (value, unit) => `${roundedToThousandth(Number(value) * factor)}${unit ?? ""}`;
+  // The style rule's values and the header's two attributes: each restated in its own place, and
+  // each noting the dimension it restated.
   const scaleStyleValue = (rule) => rule.replace(/\b(width|height)\s*:\s*([\d.]+)\s*(px|pt)?/gi,
-    (all, name, value, u) => `${name}:${scale(value, u, name)}`);
+    (all, name, value, unit) => {
+      found.add(name.toLowerCase());
+      return `${name}:${scale(value, unit)}`;
+    });
   const scaleAttribute = (name) => {
     head = head.replace(sizeAttributePattern(name),
-      (all, pre, value, u, post) => `${pre}${scale(value, u, name)}${post}`);
+      (all, pre, value, unit, post) => {
+        found.add(name);
+        return `${pre}${scale(value, unit)}${post}`;
+      });
   };
   const style = /\bstyle\s*=\s*"([^"]*)"/i.exec(head);
   if (style) head = head.slice(0, style.index) + `style="${scaleStyleValue(style[1])}"` + head.slice(style.index + style[0].length);
   scaleAttribute("width");
   scaleAttribute("height");
-  if (!widthFound || !heightFound) return null;
+  if (!found.has("width") || !found.has("height")) return null;
   return text.slice(0, tag.index) + head + text.slice(tag.index + tag[0].length);
 }
 
+// past100(FACTOR): whether the zoom at FACTOR is past 100 % — the only zoom that has copies at all.
+// At or below 100 % the original file downscales into the box; 100 % itself is not past it. The
+// one place the threshold is decided: shownCopy, shownPicture and — through them — copiesNeeded
+// read it, and the glue guards nothing.
+function past100(factor) {
+  return factor > 1;
+}
+
 // shownCopy(DIAGRAM, FACTOR, RECORD): the copy a zoom at FACTOR shows a diagram from, or null when
-// the diagram is never shown from one — without a known size (nothing for scaledSize to size), one
-// the record marks unscalable (its header could not be restated), one whose name gives no copy
-// (zoomCopyName → null: there is no file to show it from). The one rule copiesNeeded and
-// shownPicture share: what is shown from a copy is what needs a copy.
+// the diagram is never shown from one — at or below 100 % (past100: nothing is written there);
+// without a known size (nothing for scaledSize to size); when the record marks it unscalable (its
+// header could not be restated); when its name gives no copy (zoomCopyName → null: there is no file
+// to show it from). The one rule copiesNeeded and shownPicture share: what is shown from a copy is
+// what needs a copy.
 function shownCopy(diagram, factor, record) {
+  if (!past100(factor)) return null;
   if (scaledSize(diagram, factor) === null) return null;
   if (record.unscalable.has(diagram.name)) return null;
   return zoomCopyName(diagram.name, factor);
@@ -273,10 +307,10 @@ function shownCopy(diagram, factor, record) {
 // a write. RECORD is one folder's record, `{ written, unscalable }` — two Sets, the copies already
 // in the folder and the diagrams whose header could not be restated. A diagram needs a copy when a
 // zoom past 100 % shows it from one (shownCopy: with a known size, not unscalable, a name that
-// gives a copy) and the record does not hold it yet (a step's second visit is instant); FACTOR is
-// asked for such a zoom (the glue's own guard) — at or below 100 % the original file downscales
-// into the box. DIAGRAMS that are not an array read as empty; a FACTOR that is not a positive
-// finite number needs no copy of anything.
+// gives a copy) and the record does not hold it yet (a step's second visit is instant). At or below
+// 100 % nothing needs one — shownCopy decides where 100 % is. DIAGRAMS that are not an array read
+// as empty; a FACTOR that is not a positive finite number — null, the glue's Fit, included — needs
+// no copy of anything.
 export function copiesNeeded(diagrams, factor, record) {
   const needed = [];
   for (const diagram of Array.isArray(diagrams) ? diagrams : []) {
@@ -292,7 +326,7 @@ export function copiesNeeded(diagrams, factor, record) {
 // the copy shownCopy names, sized by the factor — or the original file unsized when there is none
 // to show from: never a grown box around the unscaled picture.
 export function shownPicture(diagram, factor, record) {
-  if (!(factor > 1)) return { file: diagram.name, size: scaledSize(diagram, factor) };
+  if (!past100(factor)) return { file: diagram.name, size: scaledSize(diagram, factor) };
   const copy = shownCopy(diagram, factor, record);
   if (copy === null) return { file: diagram.name, size: null };
   return { file: copy, size: scaledSize(diagram, factor) };
@@ -310,6 +344,25 @@ export function afterEnsure({ live, written, ensured, now }) {
   if (now !== ensured) return "again";
   if (!written) return "fit";
   return "show";
+}
+
+// afterZoomClick({ live, current, sameRender, written }): what a click does once the task that
+// wrote its copies returned — LIVE: the preview is still the one on show; CURRENT: no newer click
+// and no Fit came since (the click token still orders it); SAMERENDER: the folder the copies were
+// written into is still the one on show; WRITTEN: every copy the click needs is in the folder.
+// Three answers, each read on its own. move: all four hold — the factor goes to the click's target
+// and the target is cleared. release: the click is still the latest one and will not move, its
+// write having failed or the folder under it having been swapped — the factor stays exactly where
+// it was (never Fit) and the target is cleared, so the next click steps from the factor in force.
+// takeBack: the preview is live and the folder under the write was swapped — the copies this task
+// wrote are orphans in a folder on its way out, and it takes them back. A preview that is no
+// longer live gets all three false, whatever became of the write and the folder: a write it left
+// behind moves nothing, releases nothing and deletes nothing, and the factor in force is the next
+// Preview's to inherit. A click that is no longer the latest is never released: the target is the
+// newer click's.
+export function afterZoomClick({ live, current, sameRender, written }) {
+  const move = live && current && sameRender && written;
+  return { move, release: live && current && !move, takeBack: live && !sameRender };
 }
 
 // --- The live refresh -----------------------------------------------------------------------------
@@ -394,7 +447,7 @@ export function diagramOrder(names) {
 // which draws it at its natural pixel size).
 export function svgNaturalSize(text) {
   if (typeof text !== "string") return null;
-  const tag = /<svg\b[^>]*>/i.exec(text);
+  const tag = svgTag(text);
   if (!tag) return null;
   const head = tag[0];
   const dim = (attr) => {
