@@ -254,6 +254,29 @@ export function rescaledSvg(text, factor) {
   return text.slice(0, tag.index) + head + text.slice(tag.index + tag[0].length);
 }
 
+// copiesNeeded(DIAGRAMS, FACTOR, RECORD): the rescaled copies of DIAGRAMS still missing at FACTOR,
+// in DIAGRAMS' order — for each `{ name, copy }`: the diagram's file in the folder (the source the
+// glue reads) and the copy's name (the file it writes). An empty answer: the factor moves without
+// a write. RECORD is one folder's record, `{ written, unscalable }` — two Sets, the copies already
+// in the folder and the diagrams whose header could not be restated. A diagram needs a copy when a
+// zoom past 100 % shows it from one and the folder has it not yet; FACTOR is asked for such a zoom
+// (the glue's own guard) — at or below 100 % the original file downscales into the box. A diagram
+// without a known size (nothing for scaledSize to size — the glue shows it unsized) needs none;
+// one the record marks unscalable needs none (shown unsized too); one whose copy the record
+// holds needs none (a step's second visit is instant); one whose name gives no copy (zoomCopyName
+// → null) needs none — there is no file to show it from. DIAGRAMS that are not an array read as
+// empty; a FACTOR that is not a positive finite number needs no copy of anything.
+export function copiesNeeded(diagrams, factor, record) {
+  const needed = [];
+  for (const diagram of Array.isArray(diagrams) ? diagrams : []) {
+    if (scaledSize(diagram, factor) === null) continue; // no known size: shown unsized
+    if (record.unscalable.has(diagram.name)) continue;
+    const copy = zoomCopyName(diagram.name, factor);
+    if (copy !== null && !record.written.has(copy)) needed.push({ name: diagram.name, copy });
+  }
+  return needed;
+}
+
 // --- The live refresh -----------------------------------------------------------------------------
 
 // A file change is rendered this long after the last event of its burst: the watch reports edits

@@ -6,7 +6,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
   ZOOM_LADDER, ZOOM_MIN, PREVIEW_PADDING_PX, RENDER_DEBOUNCE_MS, APPEARANCE_POLL_MS,
-  zoomStep, fitFactor, widestDiagramWidth, scaledSize, zoomCopyName, rescaledSvg,
+  zoomStep, fitFactor, widestDiagramWidth, scaledSize, zoomCopyName, rescaledSvg, copiesNeeded,
 } from "../../mods/my-files/plantuml-preview-logic.js";
 
 describe("ZOOM_LADDER", () => {
@@ -225,6 +225,62 @@ describe("rescaledSvg", () => {
   test("float noise in the restated numbers is rounded away", () => {
     const out = rescaledSvg('<svg width="118" height="131" viewBox="0 0 118 131"/>', 1.1);
     assert.ok(out.includes('width="129.8"'), "118 × 1.1 restates as 129.8, not 129.80000000000001");
+  });
+});
+
+describe("copiesNeeded", () => {
+  // One folder's record before a copy was written into it.
+  const fresh = () => ({ written: new Set(), unscalable: new Set() });
+
+  test("a diagram with a known size whose copy the folder lacks needs one: the file to read, the copy to write", () => {
+    const diagrams = [{ name: "t.svg", width: 118, height: 131 }, { name: "t_001.svg", width: 640, height: 480 }];
+    assert.deepEqual(copiesNeeded(diagrams, 1.25, fresh()), [
+      { name: "t.svg", copy: "t@125.svg" },
+      { name: "t_001.svg", copy: "t_001@125.svg" },
+    ]);
+  });
+
+  test("a diagram without a known size needs none — the glue shows it unsized", () => {
+    const unsized = { name: "t.svg", width: null, height: null }; // a header that states no size and no viewBox
+    assert.deepEqual(copiesNeeded([unsized, { name: "t_001.svg", width: 640, height: 480 }], 1.25, fresh()), [
+      { name: "t_001.svg", copy: "t_001@125.svg" },
+    ]);
+  });
+
+  test("a diagram the record marks unscalable needs none — it is shown unsized past 100 %", () => {
+    const record = fresh();
+    record.unscalable.add("t.svg");
+    assert.deepEqual(copiesNeeded([{ name: "t.svg", width: 118, height: 131 }], 1.25, record), []);
+  });
+
+  test("a diagram whose copy the record holds needs none — the second visit to a step writes nothing", () => {
+    const record = fresh();
+    record.written.add("t@125.svg"); // written on the first visit to 125 %
+    const diagrams = [{ name: "t.svg", width: 118, height: 131 }, { name: "t_001.svg", width: 640, height: 480 }];
+    assert.deepEqual(copiesNeeded(diagrams, 1.25, record), [{ name: "t_001.svg", copy: "t_001@125.svg" }]);
+    // At another step the same diagram needs that step's copy.
+    assert.deepEqual(copiesNeeded(diagrams, 1.5, record), [
+      { name: "t.svg", copy: "t@150.svg" }, { name: "t_001.svg", copy: "t_001@150.svg" },
+    ]);
+  });
+
+  test("a diagram whose name gives no copy needs none — there is no file to show it from", () => {
+    // Not reachable from the glue today (the render keeps .svg names); the rule holds anyway.
+    const diagrams = [{ name: "t.png", width: 118, height: 131 }, { name: "t.svg", width: 640, height: 480 }];
+    assert.deepEqual(copiesNeeded(diagrams, 1.25, fresh()), [{ name: "t.svg", copy: "t@125.svg" }]);
+  });
+
+  test("an empty list, or diagrams that are not a list, needs nothing", () => {
+    assert.deepEqual(copiesNeeded([], 1.25, fresh()), []);
+    for (const notAList of [undefined, null, "t.svg", 7]) {
+      assert.deepEqual(copiesNeeded(notAList, 1.25, fresh()), [], String(notAList));
+    }
+  });
+
+  test("a factor that is not a positive finite number needs no copy of anything", () => {
+    for (const bad of [0, -1, NaN, Infinity, undefined, null, "1.25"]) {
+      assert.deepEqual(copiesNeeded([{ name: "t.svg", width: 118, height: 131 }], bad, fresh()), [], `factor ${bad}`);
+    }
   });
 });
 
