@@ -17,7 +17,8 @@ import { appHome, checking, exec, readTextFile, settings, watchFolder } from "he
 import {
   engineArgs, engineLookup, isPlantUmlFile, isStaleRenderFolder, diagramOrder,
   renderErrorMessage, renderFolderName, renderFolderToDrop, svgNaturalSize,
-  fitFactor, widestDiagramWidth, scaledSize, zoomStep,
+  fitFactor, widestDiagramWidth, zoomStep, stepOrigin, copiesNeeded, shownPicture, rescaledSvg,
+  afterEnsure, afterZoomClick,
   RENDER_ERROR_MAX_CHARS, RENDER_TIMEOUT_MESSAGE, RENDER_DEBOUNCE_MS, APPEARANCE_POLL_MS,
   PREVIEW_PADDING_PX,
 } from "./plantuml-preview-logic.js";
@@ -112,21 +113,37 @@ function previewZoomRow(view, t) {
     .child(button("puml-zoom-fit", "Fit", previewZoomFit));
 }
 
-// previewDiagrams(VIEW, PP): the picture area — every diagram of the file stacked in file order,
-// each image element sized by the current factor (a sized image scales the whole picture; an SVG
-// without a natural size stays unsized), scrollable in both directions. While the first render is
-// still running there is nothing to show but the label. The area reports its size through
-// on_size_change, so Fit follows the panel when it is resized. The area's padding is half
-// PREVIEW_PADDING_PX on each side: Fit computes against the panel width minus all of it.
+// previewDiagrams(VIEW, PP): the picture area — every diagram of the render on show stacked in
+// file order, each image the file shownPicture picks for the factor in force and sized to the box
+// it gives, scrollable in both directions. At or below 100 % the original file downscales into the
+// box; past 100 % the shown file is the rescaled copy written into the render folder (the app's
+// image element never draws an SVG above its stated size, so the copy's stated size is the element
+// box's, and the picture grows). A diagram with no known size, one the folder could not rescale,
+// or one with no copy to show from stays unsized — never a grown box with the unscaled picture
+// pushed aside in it. The copies of the factor in force are in the folder before it is shown
+// (adoptZoomCopies) and before a click moves the factor (previewZoom), so the file is always
+// there. While the first render is still running there is nothing to show but the label. The
+// area reports its size through on_size_change, so Fit follows the panel when it is resized. The
+// area's padding is half PREVIEW_PADDING_PX on each side: Fit computes against the panel width
+// minus all of it.
 function previewDiagrams(view, pp, t) {
-  if (pp.diagrams === null) {
+  if (pp.render === null) {
     return div().id("puml-preview").flex_1().min_h(0).p(PREVIEW_PADDING_PX / 2).text_color(t.dim).child(RENDERING_LABEL);
   }
   const factor = currentFactor(pp);
   const items = [];
-  for (const diagram of pp.diagrams) {
-    let el = image(`${RENDER_ROOT}/${pp.folderName}/${diagram.name}`);
-    const size = scaledSize(diagram, factor);
+  for (const diagram of pp.render.diagrams) {
+    const { file, size } = shownPicture(diagram, factor, pp.render.record);
+    // .flex_none() keeps the image at exactly the box .w/.h give it: gpui-kit.d.ts describes it
+    // as preventing "a flex item from growing or shrinking". The stock pane mod and the win98 kit
+    // size their icons this way (mods/pane/main.js, icon: `image(p.icon).w(size).h(size)
+    // .flex_none()`; mods/win98/kit.js, icon), though other stock images leave it out. #17's
+    // probes record that image(path) scales the whole picture into .w(px).h(px) and draws an
+    // unsized one at its natural pixel size — so a box the layout enlarged would take the picture
+    // up with it, past the chosen factor. It acts at every factor, not only past 100 %: the
+    // picture area is a flex column. That Herdr's layout would in fact resize this image without
+    // it was never probed; that part is a guess.
+    let el = image(`${RENDER_ROOT}/${pp.render.name}/${file}`).flex_none();
     if (size !== null) el = el.w(size.width).h(size.height);
     items.push(el);
   }
@@ -141,7 +158,7 @@ function previewDiagrams(view, pp, t) {
 // to fit against: 100 %.
 function currentFactor(pp) {
   if (pp.factor !== null) return pp.factor;
-  const widest = widestDiagramWidth(pp.diagrams ?? []);
+  const widest = widestDiagramWidth(pp.render?.diagrams ?? []);
   if (widest === null || pp.panelWidth === null) return 1;
   return fitFactor(widest, pp.panelWidth);
 }
@@ -156,21 +173,126 @@ function isLive(view, pp) {
   return !!pp && pp.on === true && view.pp === pp && pp.path === view.file;
 }
 
-// previewZoom(VIEW, CX, DIRECTION): one ladder step up (+1) or down (−1) from the factor in force
-// (in Fit mode that is the fit factor), clamped at the ends of the ladder.
+// previewZoom(VIEW, CX, DIRECTION): one ladder step up (+1) or down (−1), clamped at the ends of
+// the ladder. The step starts from the factor the latest unanswered click asked for (zoomTarget),
+// or from the factor in force while no click is unanswered (stepOrigin; in Fit mode that is the
+// fit factor) — so `+,+` is two steps and `+,−` the way back even while the first click's copies
+// are still being written. A step the folder on show is ready for (copiesReady) moves the factor
+// at once and clears the target. A step past 100 % that it is not ready for is shown from
+// rescaled copies the render folder may not have yet: they are written first, into the render on
+// show and its own record, and the factor moves only once they are there — the app's image
+// element never draws an SVG above its stated size, so moving the factor first would show the
+// picture unscaled, pushed aside in a grown box. The task captured the render at the click, and
+// writes into that object only: whatever happened meanwhile, a copy lands in one folder's record
+// or in none, never in another folder's. When the write returns, the logic module decides
+// (afterZoomClick: live, current, sameRender, written) and the glue performs its three answers.
+// move: the factor goes to the click's target and the target is cleared. release: the click is
+// the latest one and will not move — the factor stays where it was, to Fit least of all, and the
+// target is cleared. takeBack: the folder under the write was swapped, and the copies this task
+// wrote into it are taken back. A preview that is no longer live gets all three false and does
+// nothing at all.
 function previewZoom(view, cx, direction) {
   const pp = view.pp;
   if (!isLive(view, pp)) return;
-  pp.factor = zoomStep(currentFactor(pp), direction);
+  const factor = zoomStep(stepOrigin(currentFactor(pp), pp.zoomTarget), direction);
+  pp.zoomSeq += 1;
+  const clickToken = pp.zoomSeq;
+  const render = pp.render;
+  if (!copiesReady(pp, factor)) {
+    pp.zoomTarget = factor;
+    cx.spawn(async taskCx => {
+      const { copies, complete: written } = await writeZoomCopies(render, factor);
+      const next = afterZoomClick({
+        live: isLive(view, pp), current: clickToken === pp.zoomSeq, sameRender: pp.render === render, written,
+      });
+      if (next.move) {
+        pp.factor = factor;
+        pp.zoomTarget = null;
+        taskCx.notify();
+      } else if (next.release) {
+        pp.zoomTarget = null;
+      }
+      if (next.takeBack) await takeBackCopies(render, copies);
+    });
+    return;
+  }
+  pp.factor = factor;
+  pp.zoomTarget = null;
   cx.notify();
 }
 
+// copiesReady(PP, FACTOR): the factor can move to FACTOR without a write — nothing is on show yet
+// (the first render ensures the copies before it shows the folder); or the render on show needs
+// no copy for the step (copiesNeeded answers nothing: always at or below 100 %, where the original
+// files downscale into the box — the logic module's threshold, not a guard here — and past it once
+// every copy the step shows is in the folder). So the second visit to a step is instant, and only
+// while its copy is really in the folder on show.
+function copiesReady(pp, factor) {
+  if (pp.render === null) return true;
+  return copiesNeeded(pp.render.diagrams, factor, pp.render.record).length === 0;
+}
+
+// writeZoomCopies(RENDER, FACTOR): ensure the rescaled copies of RENDER's diagrams at FACTOR —
+// every one its record still lacks (copiesNeeded) is written: the source file read again, its
+// header restated at the factor (rescaledSvg), the copy written beside it. Each copy is recorded
+// in RENDER's record, its own folder's, only once it is in the folder; a source whose header
+// states no size marks its diagram unscalable there, and from then on it is shown unsized past
+// 100 %. What comes back is what this one call did: `copies`, the copies it wrote into the
+// folder, and `complete`, true when every copy the factor needs is there — false when a read or
+// a write failed, or under `herdr-app check`, which writes nothing (the copies written before it
+// stay recorded, they are in the folder). The preview is not this function's to ask about:
+// whether it is still live, whether RENDER is still the one on show, each caller decides around
+// its own await.
+async function writeZoomCopies(render, factor) {
+  const outcome = { copies: [], complete: false };
+  if (checking()) return outcome;
+  try {
+    for (const { name, copy } of copiesNeeded(render.diagrams, factor, render.record)) {
+      const rescaled = rescaledSvg(await readTextFile(`${render.folder}/${name}`, { on: null }) ?? "", factor);
+      if (rescaled === null) { render.record.unscalable.add(name); continue; }
+      await fs.writeFile(`${render.folder}/${copy}`, rescaled, "utf8");
+      render.record.written.add(copy);
+      outcome.copies.push(copy);
+    }
+  } catch {
+    return outcome;
+  }
+  outcome.complete = true;
+  return outcome;
+}
+
+// takeBackCopies(RENDER, COPIES): a click's task whose folder was swapped out from under its
+// write takes back what that write put there — the copies unlinked and forgotten in the folder's
+// record, and the folder removed if that emptied it. Best effort, every step: the folder may be
+// gone already, and the drop the render that swapped it started (removeFolder) may be running
+// beside this. The two end clean in every order of their race. The write landed before the drop's
+// listing: either the take-back removes the copies first and the listing never sees them, or the
+// drop lists them and finds them gone by their turn (removeFolder goes on: a gone file is nothing
+// left to remove). The write landed between the drop's listing and its rmdir: the rmdir found the
+// folder not empty and the drop gave up; the take-back removes the copies and then the empty
+// folder. The write came after the drop: it failed, nothing landed, and what landed before is
+// gone. Not covered: a write left behind by Source. A preview that is no longer live takes
+// nothing back (afterZoomClick), so a copy that lands under a folder's drop stays there until a
+// later drop lists it or the ten-minute sweep comes — the folder is the next preview's to carry
+// and drop when it was the one on show, and nobody's when it was already outgoing.
+async function takeBackCopies(render, copies) {
+  for (const copy of copies) {
+    try { await fs.unlink(`${render.folder}/${copy}`); } catch { /* gone already */ }
+    render.record.written.delete(copy);
+  }
+  try { await fs.rmdir(render.folder); } catch { /* not empty: the drop still owns the rest */ }
+}
+
 // previewZoomFit(VIEW, CX): back to Fit — the factor is recomputed from the panel width the next
-// time the body is built.
+// time the body is built. The token moves too, so a zoom write still in flight cannot put its
+// factor back after the person chose Fit; and the target is cleared, so the click after Fit steps
+// from the fit factor, not from what an abandoned click asked for.
 function previewZoomFit(view, cx) {
   const pp = view.pp;
   if (!isLive(view, pp)) return;
+  pp.zoomSeq += 1;
   pp.factor = null;
+  pp.zoomTarget = null;
   cx.notify();
 }
 
@@ -190,12 +312,15 @@ function previewPanelResized(view, box, cx) {
   if (changed && pp.factor === null) cx.notify();
 }
 
-// previewToggle(VIEW, CX): the click. To Preview: the render state starts fresh (diagrams, error,
-// folder) while the zoom state survives a Source round trip of the same file — only a newly opened
-// file resets it — and the render starts; the folder watch and the appearance poll start with it,
-// unless the file lives on another machine: nothing here can be watched for it, and the render
-// shows the message. To Source: the stock editor shows again and the background work stops; a
-// render still in flight becomes the no-op that cleans its folder.
+// previewToggle(VIEW, CX): the click. To Preview: the render state starts fresh (no render on
+// show, no error) while the zoom state survives a Source round trip of the same file — only a
+// newly opened file resets it — and the render starts; the folder watch and the appearance poll
+// start with it, unless the file lives on another machine: nothing here can be watched for it,
+// and the render shows the message. The folder the previous preview of this file showed is
+// carried over, for this preview's first render to drop once its own picture is on show. To
+// Source: the stock editor shows again and the background work stops; a render still in flight
+// becomes the no-op that cleans its folder, and a zoom write still in flight lands in the record
+// of the folder it was started for — no longer the one on show, so it moves nothing.
 function previewToggle(view, cx) {
   if (checking()) return;
   const pp = view.pp;
@@ -204,9 +329,18 @@ function previewToggle(view, cx) {
   } else if (view.file) {
     const previous = pp && pp.path === view.file ? pp : null;
     view.pp = {
-      path: view.file, on: true, diagrams: null, folderName: null, error: null,
-      busy: true, folder: previous ? previous.folder : null, seq: 0, // busy: the first render is requested next
+      path: view.file, on: true, error: null, busy: true, seq: 0, // busy: the first render is requested next
+      render: null, // nothing on show: "Rendering…" until the first render installs its own
+      // carriedFolder: the folder the previous preview of this file left on disk (the one it
+      // showed, or the one that preview carried in turn); read until this preview's first picture
+      // is on show.
+      carriedFolder: previous ? previous.render?.folder ?? previous.carriedFolder : null,
       factor: previous ? previous.factor : null, panelWidth: previous ? previous.panelWidth : null,
+      zoomSeq: 0, // the zoom's click token: orders rapid clicks, and outlives a re-render
+      // zoomTarget: the factor the latest click asked for while its copies are still being written
+      // (the next click steps from it, stepOrigin). Never inherited: an unanswered click does not
+      // survive a Source round trip.
+      zoomTarget: null,
       dark: settings()?.dark === true, dirty: false, watch: null, debounce: null, poll: null,
     };
     startRender(view, cx);
@@ -318,8 +452,9 @@ function startRender(view, cx) {
 
 // runRender(VIEW): one render, plus one more while changes arrived during it — each render
 // consumes the changes that arrived during its run, so the panel ends on the last state of the
-// file. The zoom survives: renderNow touches only the render's data, never the zoom state. The run
-// is busy from before its first render to after its last: a change that arrives meanwhile is
+// file. The zoom survives: a render moves the factor in one case alone — adoptZoomCopies turns a
+// factor past 100 % to Fit when its copies could not be written for the new folder. The run is
+// busy from before its first render to after its last: a change that arrives meanwhile is
 // remembered (rememberChange) by whoever sees it and never rendered in parallel — one engine
 // process at a time, and the picture is always the last state's.
 async function runRender(view) {
@@ -368,10 +503,15 @@ async function plantumlOnPath() {
 }
 
 // removeFolder(PATH): delete a render folder file by file — the app's file module has neither stat
-// nor a recursive remove. Best effort: the ten-minute sweep comes back for anything left.
+// nor a recursive remove. Best effort: the ten-minute sweep comes back for anything left. A listed
+// file that is gone by its turn was taken back by a click's task that wrote into the folder as it
+// is being dropped (takeBackCopies): nothing left to remove, not a reason to stop — the rest of
+// the listing goes, and the rmdir still runs.
 async function removeFolder(path) {
   try {
-    for (const name of await fs.readdir(path)) await fs.unlink(`${path}/${name}`);
+    for (const name of await fs.readdir(path)) {
+      try { await fs.unlink(`${path}/${name}`); } catch { /* already gone */ }
+    }
     await fs.rmdir(path);
   } catch { /* a sibling copy may still hold it; the sweep retries later */ }
 }
@@ -395,11 +535,49 @@ function errorText(error) {
     : `PlantUML could not render this diagram: ${String(error).slice(0, RENDER_ERROR_MAX_CHARS)}`;
 }
 
+// newRender(FOLDER, NAME, DIAGRAMS): one render as the view copy keeps it — the folder the engine
+// wrote into (an absolute path), its name (the path images load from), the diagrams in file order,
+// and the record of the rescaled copies written into that folder since: `{ written, unscalable }`,
+// two Sets, what the logic module's copiesNeeded reads. One object on purpose: a record is born
+// with its folder, is written to only through the object it belongs to, is installed on the view
+// copy in the same synchronous step as the folder and its diagrams, and goes with them — so a
+// copy written into one folder is never accounted in another's record.
+function newRender(folder, name, diagrams) {
+  return { folder, name, diagrams, record: { written: new Set(), unscalable: new Set() } };
+}
+
+// adoptZoomCopies(VIEW, PP, RENDER): make RENDER ready to show, and show it — the one place a
+// folder is installed on the view copy, in one synchronous step with its diagrams and its record.
+// The invariant: a folder is never shown without the copies of the factor in force at the moment
+// it is shown. The factor in force — a ladder step, or null in Fit — goes to the writer as it is:
+// at or below 100 % copiesNeeded answers nothing (the logic module decides where 100 % is), the
+// writer writes nothing, and the folder is shown as it is. Past 100 % the copies are written into
+// RENDER's own folder and record, and after every await the factor is read again (afterEnsure
+// decides each step): a click that moved it while the copies were being written is answered by
+// ensuring the factor now in force; a write that failed turns the zoom to Fit — never a folder
+// shown pointing at files that are not there; a preview that is no longer live is left as it is,
+// the zoom state untouched: false comes back, the folder is the caller's to drop, and the factor
+// the person chose survives a Source round trip. Between the last read of the factor and the
+// install there is no await.
+async function adoptZoomCopies(view, pp, render) {
+  for (;;) {
+    const factor = pp.factor;
+    const { complete: written } = await writeZoomCopies(render, factor);
+    const next = afterEnsure({ live: isLive(view, pp), written, ensured: factor, now: pp.factor });
+    if (next === "leave") return false;
+    if (next === "show") break;
+    if (next === "fit") pp.factor = null; // "again": the loop takes the factor now in force
+  }
+  pp.render = render;
+  return true;
+}
+
 // renderNow(VIEW): one render, in the spawned task. Guards first (machine, availability, engine),
 // then the engine call into a fresh per-render folder, then the diagrams are collected from the
-// folder (never from stdout: exec caps output at 8 MiB) and shown stacked at their natural size.
-// The folder goes unless its picture is on show: a failed or abandoned render deletes its own,
-// a successful one the previous render's of this copy (renderFolderToDrop decides which).
+// folder (never from stdout: exec caps output at 8 MiB) and the folder is handed to
+// adoptZoomCopies, which shows it once it holds the copies of the factor in force. The folder
+// goes unless its picture is on show: a failed or abandoned render deletes its own, a successful
+// one the previous render's of this copy (renderFolderToDrop decides which).
 async function renderNow(view) {
   const pp = view.pp, path = view.file, root = view.root;
   if (!pp || pp.path !== path || !root) return;
@@ -419,7 +597,8 @@ async function renderNow(view) {
     // This copy's first render sweeps the renders older than ten minutes.
     const home = appHome(), renderRoot = `${home}/${RENDER_ROOT}`;
     if (pp.seq === 0) await sweepStale(renderRoot);
-    folder = `${renderRoot}/${renderFolderName(Date.now())}`;
+    const folderName = renderFolderName(Date.now());
+    folder = `${renderRoot}/${folderName}`;
     await fs.mkdir(folder, { recursive: true });
     // The engine call: arguments only (never a shell, never stdin), SVG into the render folder,
     // the file's folder as the working directory so relative !includes resolve next to it.
@@ -449,11 +628,12 @@ async function renderNow(view) {
       const size = svgNaturalSize(header ?? "");
       diagrams.push({ name, width: size === null ? null : size.width, height: size === null ? null : size.height });
     }
-    // Shown: from here the previous render folder of this copy is the one that goes.
-    previous = pp.folder;
-    pp.folder = folder;
-    pp.folderName = folder.split("/").pop();
-    pp.diagrams = diagrams;
+    // From here the render this copy showed before is the one that goes, once the new one is on
+    // show: the folder on show, or — while this preview's first picture is not there yet — the
+    // one carried over from the previous preview of the file. The zoom state survives into the
+    // new folder: adoptZoomCopies ensures its copies before it installs the folder.
+    previous = pp.render === null ? pp.carriedFolder : pp.render.folder;
+    if (!(await adoptZoomCopies(view, pp, newRender(folder, folderName, diagrams)))) return;
     pp.error = null;
     pp.seq += 1;
     shown = true;
