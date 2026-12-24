@@ -205,6 +205,16 @@ export function zoomCopyName(name, factor) {
   return `${name.slice(0, name.length - 4)}@${Math.round(factor * 100)}.svg`;
 }
 
+// sizeAttributePattern(ATTR): the pattern of a size attribute as the opening <svg> tag states it —
+// `width="118px"`, `height="131"`; the unit (px or pt) is optional and whitespace may sit inside
+// the quotes — with the parts captured apart, in this order: the attribute up to its opening
+// quote, the number, the unit, the closing quote. The two readers of a header's stated size share
+// it, so they agree on what a stated size is; the viewBox is svgNaturalSize's fallback alone — a
+// copy can only multiply a size the header states.
+function sizeAttributePattern(attr) {
+  return new RegExp(`(\\b${attr}\\s*=\\s*")\\s*([\\d.]+)\\s*(px|pt)?\\s*(")`, "i");
+}
+
 // rescaledSvg(TEXT, FACTOR): the text of an SVG restated at FACTOR — the opening <svg> tag's
 // stated size multiplied by the factor, in BOTH places a header states it: the width/height
 // attributes and the style rule (a CSS width wins over the presentation attribute, so one
@@ -223,22 +233,23 @@ export function rescaledSvg(text, factor) {
   let widthFound = false, heightFound = false;
   // Restated numbers keep 1/1000 px of precision: float noise (118 × 1.1) never reaches the file.
   const number = (n) => String(Math.round(n * 1000) / 1000);
-  const unit = (u) => u ?? "";
-  const restyle = (rule) => rule.replace(/\b(width|height)\s*:\s*([\d.]+)\s*(px|pt)?/gi, (all, name, value, u) => {
+  // scale(VALUE, UNIT, NAME): one size restated — the header's VALUE, as text, times the factor, in
+  // its unit — and the note that the dimension NAME was found.
+  const scale = (value, u, name) => {
     if (name.toLowerCase() === "width") widthFound = true; else heightFound = true;
-    return `${name}:${number(Number(value) * factor)}${unit(u)}`;
-  });
-  const restate = (name) => {
-    head = head.replace(new RegExp(`(\\b${name}\\s*=\\s*")\\s*([\\d.]+)\\s*(px|pt)?\\s*(")`, "i"),
-      (all, pre, value, u, post) => {
-        if (name === "width") widthFound = true; else heightFound = true;
-        return `${pre}${number(Number(value) * factor)}${unit(u)}${post}`;
-      });
+    return `${number(Number(value) * factor)}${u ?? ""}`;
+  };
+  // The style rule's values and the header's two attributes: each restated in its own place.
+  const scaleStyleValue = (rule) => rule.replace(/\b(width|height)\s*:\s*([\d.]+)\s*(px|pt)?/gi,
+    (all, name, value, u) => `${name}:${scale(value, u, name)}`);
+  const scaleAttribute = (name) => {
+    head = head.replace(sizeAttributePattern(name),
+      (all, pre, value, u, post) => `${pre}${scale(value, u, name)}${post}`);
   };
   const style = /\bstyle\s*=\s*"([^"]*)"/i.exec(head);
-  if (style) head = head.slice(0, style.index) + `style="${restyle(style[1])}"` + head.slice(style.index + style[0].length);
-  restate("width");
-  restate("height");
+  if (style) head = head.slice(0, style.index) + `style="${scaleStyleValue(style[1])}"` + head.slice(style.index + style[0].length);
+  scaleAttribute("width");
+  scaleAttribute("height");
   if (!widthFound || !heightFound) return null;
   return text.slice(0, tag.index) + head + text.slice(tag.index + tag[0].length);
 }
@@ -329,8 +340,8 @@ export function svgNaturalSize(text) {
   if (!tag) return null;
   const head = tag[0];
   const dim = (attr) => {
-    const m = new RegExp(`\\b${attr}\\s*=\\s*"\\s*([\\d.]+)\\s*(?:px|pt)?\\s*"`, "i").exec(head);
-    return m ? Number(m[1]) : null;
+    const m = sizeAttributePattern(attr).exec(head);
+    return m ? Number(m[2]) : null; // 2: the pattern's number group
   };
   const width = dim("width");
   const height = dim("height");
