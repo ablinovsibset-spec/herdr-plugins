@@ -331,9 +331,10 @@ function previewToggle(view, cx) {
     view.pp = {
       path: view.file, on: true, error: null, busy: true, seq: 0, // busy: the first render is requested next
       render: null, // nothing on show: "Rendering…" until the first render installs its own
-      // carried: the folder the previous preview of this file left on disk (the one it showed, or
-      // the one that preview carried in turn); read until this preview's first picture is on show.
-      carried: previous ? previous.render?.folder ?? previous.carried : null,
+      // carriedFolder: the folder the previous preview of this file left on disk (the one it
+      // showed, or the one that preview carried in turn); read until this preview's first picture
+      // is on show.
+      carriedFolder: previous ? previous.render?.folder ?? previous.carriedFolder : null,
       factor: previous ? previous.factor : null, panelWidth: previous ? previous.panelWidth : null,
       zoomSeq: 0, // the zoom's click token: orders rapid clicks, and outlives a re-render
       // zoomTarget: the factor the latest click asked for while its copies are still being written
@@ -631,7 +632,7 @@ async function renderNow(view) {
     // show: the folder on show, or — while this preview's first picture is not there yet — the
     // one carried over from the previous preview of the file. The zoom state survives into the
     // new folder: adoptZoomCopies ensures its copies before it installs the folder.
-    previous = pp.render === null ? pp.carried : pp.render.folder;
+    previous = pp.render === null ? pp.carriedFolder : pp.render.folder;
     if (!(await adoptZoomCopies(view, pp, newRender(folder, folderName, diagrams)))) return;
     pp.error = null;
     pp.seq += 1;

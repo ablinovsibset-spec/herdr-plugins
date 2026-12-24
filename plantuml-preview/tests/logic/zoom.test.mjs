@@ -411,7 +411,8 @@ describe("afterZoomClick", () => {
 
   test("the preview is no longer live: nothing is touched and nothing is taken back, whatever became of the write", () => {
     // Source was pressed while the write awaited: the factor stays for the next Preview to inherit
-    // (never Fit), and a preview that is merely not live deletes nothing — its folder is carried.
+    // (never Fit), and a preview that is merely not live deletes nothing — dropping a folder is
+    // never a dead task's to do.
     const nothing = { move: false, release: false, takeBack: false };
     assert.deepEqual(after({ live: false }), nothing);
     assert.deepEqual(after({ live: false, written: false }), nothing);
