@@ -5,8 +5,9 @@
 //
 // In file order: the engine download (the pinned records) and the lookup at render time, the
 // engine call and its palette, the zoom ladder and fit, the rescaled copies a zoom past 100 %
-// shows, the live-refresh timings, the render folders, the order and the natural size of the
-// diagrams, the engine's error message, and the file extension.
+// shows (the file a diagram is shown from, which copies are still missing, what a render does
+// once it ensured them), the live-refresh timings, the render folders, the order and the natural
+// size of the diagrams, the engine's error message, and the file extension.
 
 // --- The engine download (pinned; research notes on spec #18, section 4) ------------------------
 
@@ -255,27 +256,60 @@ export function rescaledSvg(text, factor) {
   return text.slice(0, tag.index) + head + text.slice(tag.index + tag[0].length);
 }
 
+// shownCopy(DIAGRAM, FACTOR, RECORD): the copy a zoom at FACTOR shows a diagram from, or null when
+// the diagram is never shown from one — without a known size (nothing for scaledSize to size), one
+// the record marks unscalable (its header could not be restated), one whose name gives no copy
+// (zoomCopyName → null: there is no file to show it from). The one rule copiesNeeded and
+// shownPicture share: what is shown from a copy is what needs a copy.
+function shownCopy(diagram, factor, record) {
+  if (scaledSize(diagram, factor) === null) return null;
+  if (record.unscalable.has(diagram.name)) return null;
+  return zoomCopyName(diagram.name, factor);
+}
+
 // copiesNeeded(DIAGRAMS, FACTOR, RECORD): the rescaled copies of DIAGRAMS still missing at FACTOR,
 // in DIAGRAMS' order — for each `{ name, copy }`: the diagram's file in the folder (the source the
 // glue reads) and the copy's name (the file it writes). An empty answer: the factor moves without
 // a write. RECORD is one folder's record, `{ written, unscalable }` — two Sets, the copies already
 // in the folder and the diagrams whose header could not be restated. A diagram needs a copy when a
-// zoom past 100 % shows it from one and the folder has it not yet; FACTOR is asked for such a zoom
-// (the glue's own guard) — at or below 100 % the original file downscales into the box. A diagram
-// without a known size (nothing for scaledSize to size — the glue shows it unsized) needs none;
-// one the record marks unscalable needs none (shown unsized too); one whose copy the record
-// holds needs none (a step's second visit is instant); one whose name gives no copy (zoomCopyName
-// → null) needs none — there is no file to show it from. DIAGRAMS that are not an array read as
-// empty; a FACTOR that is not a positive finite number needs no copy of anything.
+// zoom past 100 % shows it from one (shownCopy: with a known size, not unscalable, a name that
+// gives a copy) and the record does not hold it yet (a step's second visit is instant); FACTOR is
+// asked for such a zoom (the glue's own guard) — at or below 100 % the original file downscales
+// into the box. DIAGRAMS that are not an array read as empty; a FACTOR that is not a positive
+// finite number needs no copy of anything.
 export function copiesNeeded(diagrams, factor, record) {
   const needed = [];
   for (const diagram of Array.isArray(diagrams) ? diagrams : []) {
-    if (scaledSize(diagram, factor) === null) continue; // no known size: shown unsized
-    if (record.unscalable.has(diagram.name)) continue;
-    const copy = zoomCopyName(diagram.name, factor);
+    const copy = shownCopy(diagram, factor, record);
     if (copy !== null && !record.written.has(copy)) needed.push({ name: diagram.name, copy });
   }
   return needed;
+}
+
+// shownPicture(DIAGRAM, FACTOR, RECORD): the file in the render folder a diagram is shown from at
+// FACTOR, and the element box it is sized to (`size`, as scaledSize gives it; null leaves the
+// image unsized). At or below 100 % it is the original file, sized by the factor. Past 100 % it is
+// the copy shownCopy names, sized by the factor — or the original file unsized when there is none
+// to show from: never a grown box around the unscaled picture.
+export function shownPicture(diagram, factor, record) {
+  if (!(factor > 1)) return { file: diagram.name, size: scaledSize(diagram, factor) };
+  const copy = shownCopy(diagram, factor, record);
+  if (copy === null) return { file: diagram.name, size: null };
+  return { file: copy, size: scaledSize(diagram, factor) };
+}
+
+// afterEnsure({ live, written, ensured, now }): what a render does once it ensured a folder's copies
+// at ENSURED and its await returned — LIVE: the preview is still the one on show; WRITTEN: every
+// copy is in the folder; NOW: the factor in force at that moment. "show": the folder is shown;
+// "leave": the preview is no longer live, whatever became of the write — the zoom state is not
+// touched; "again": the factor moved while the write awaited — the factor now in force is ensured
+// before the folder is shown; "fit": the write failed — the zoom falls back to Fit rather than
+// show a folder without the copies of its factor.
+export function afterEnsure({ live, written, ensured, now }) {
+  if (!live) return "leave";
+  if (now !== ensured) return "again";
+  if (!written) return "fit";
+  return "show";
 }
 
 // --- The live refresh -----------------------------------------------------------------------------

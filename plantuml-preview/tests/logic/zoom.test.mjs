@@ -1,14 +1,15 @@
 // The zoom and fit decisions the glue module consults: the ladder the −/+ buttons walk, the fit
 // factor the Fit mode computes from the widest diagram and the panel width, the element size
 // a diagram is shown at for a factor, and the rescaled copies a zoom past 100 % shows (which
-// diagrams still need one, a copy's name, its restated header). The decisions live in the logic
-// module; the glue only performs them (reads the panel width, sets the image element's w/h,
-// writes the copies).
+// diagrams still need one, a copy's name, its restated header, the file a diagram is shown from,
+// and what a render does after it ensured them). The decisions live in the logic module; the glue
+// only performs them (reads the panel width, sets the image element's w/h, writes the copies).
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
   ZOOM_LADDER, ZOOM_MIN, PREVIEW_PADDING_PX, RENDER_DEBOUNCE_MS, APPEARANCE_POLL_MS,
   zoomStep, fitFactor, widestDiagramWidth, scaledSize, zoomCopyName, rescaledSvg, copiesNeeded,
+  shownPicture, afterEnsure,
 } from "../../mods/my-files/plantuml-preview-logic.js";
 
 describe("ZOOM_LADDER", () => {
@@ -283,6 +284,86 @@ describe("copiesNeeded", () => {
     for (const bad of [0, -1, NaN, Infinity, undefined, null, "1.25"]) {
       assert.deepEqual(copiesNeeded([{ name: "t.svg", width: 118, height: 131 }], bad, fresh()), [], `factor ${bad}`);
     }
+  });
+});
+
+describe("shownPicture", () => {
+  // One folder's record before a copy was written into it, and a diagram of a known size.
+  const fresh = () => ({ written: new Set(), unscalable: new Set() });
+  const diagram = { name: "t.svg", width: 118, height: 131 };
+
+  test("at or below 100 % the original file is shown, sized by the factor", () => {
+    assert.deepEqual(shownPicture(diagram, 1, fresh()), { file: "t.svg", size: { width: 118, height: 131 } });
+    assert.deepEqual(shownPicture(diagram, 0.5, fresh()), { file: "t.svg", size: { width: 59, height: 65.5 } });
+  });
+
+  test("past 100 % the rescaled copy is shown, sized by the factor — the picture grows", () => {
+    assert.deepEqual(shownPicture(diagram, 1.25, fresh()), { file: "t@125.svg", size: { width: 147.5, height: 163.75 } });
+    assert.deepEqual(shownPicture(diagram, 2, fresh()), { file: "t@200.svg", size: { width: 236, height: 262 } });
+  });
+
+  test("past 100 % a diagram without a known size is shown from its original file, unsized", () => {
+    const unsized = { name: "t.svg", width: null, height: null }; // a header that states no size and no viewBox
+    assert.deepEqual(shownPicture(unsized, 1.25, fresh()), { file: "t.svg", size: null });
+  });
+
+  test("past 100 % a diagram the record marks unscalable is shown from its original file, unsized", () => {
+    // The header could not be restated, so no copy exists: never the unscaled picture in a grown box.
+    const record = fresh();
+    record.unscalable.add("t.svg");
+    assert.deepEqual(shownPicture(diagram, 1.25, record), { file: "t.svg", size: null });
+  });
+
+  test("past 100 % a diagram whose name gives no copy is shown from its original file, unsized", () => {
+    // Not reachable from the glue today (a render keeps .svg names); were it reached, a sized box
+    // around the unscaled original would be the very bug the copies exist to fix.
+    const png = { name: "t.png", width: 118, height: 131 };
+    assert.deepEqual(shownPicture(png, 1.25, fresh()), { file: "t.png", size: null });
+  });
+
+  test("at or below 100 % the record's unscalable mark changes nothing — the original still downsizes into the box", () => {
+    // The mark is for a zoom past 100 % alone: at or below it nothing is written and no copy is needed.
+    const record = fresh();
+    record.unscalable.add("t.svg");
+    assert.deepEqual(shownPicture(diagram, 0.75, record), { file: "t.svg", size: { width: 88.5, height: 98.25 } });
+    assert.deepEqual(shownPicture(diagram, 1, record), { file: "t.svg", size: { width: 118, height: 131 } });
+  });
+});
+
+describe("afterEnsure", () => {
+  // What a render sees when its ensure comes back: whether the preview is still live, whether
+  // every copy is in the folder, the factor it ensured, and the factor in force now.
+  const after = (fields) => afterEnsure({ live: true, written: true, ensured: 1.5, now: 1.5, ...fields });
+
+  test("live, every copy written, the factor unmoved: the folder is shown", () => {
+    assert.equal(after({}), "show");
+  });
+
+  test("the preview no longer live: the render leaves — and a failed write is not told apart from a finished one", () => {
+    // Source was pressed while the ensure awaited: the zoom state must not be touched, so the next
+    // Preview of the file inherits the factor. The write's fate is beside the point.
+    assert.equal(after({ live: false }), "leave");
+    assert.equal(after({ live: false, written: false }), "leave");
+    assert.equal(after({ live: false, now: 2 }), "leave");
+  });
+
+  test("the factor moved while the ensure awaited (a click): the factor now in force is ensured, not this one shown", () => {
+    // The folder has the copies of 150 %, but 200 % is in force now: shown as it is, it would point
+    // at a file that is not there.
+    assert.equal(after({ now: 2 }), "again");
+    assert.equal(after({ now: 1.25 }), "again");
+    // Fit during the ensure is the same rule: the next pass finds nothing to ensure and shows at Fit.
+    assert.equal(after({ now: null }), "again");
+  });
+
+  test("a failed write with the factor unmoved: the zoom falls back to Fit — never a folder shown without its copies", () => {
+    assert.equal(after({ written: false }), "fit");
+  });
+
+  test("a failed write and a moved factor: the factor now in force is ensured first — Fit only if that fails too", () => {
+    // The person's last click is honoured when its copies can be written; a failure that persists
+    // meets an unmoved factor on the next pass and ends in Fit all the same.
+    assert.equal(after({ written: false, now: 2 }), "again");
   });
 });
 
