@@ -8,7 +8,7 @@ after the plugin's `id`, so the TUI `herdr` installs a plugin as a subdirectory 
 - `files-drag/` — drag a Files panel row onto a terminal panel: Herdr prints the absolute path, quoted, without Enter.
 - `branch-switch/` — the branch name in a pane header becomes clickable (Herdr desktop ≥ 0.1.20): a popup branch list of that pane's repository, with a filter and a fetch button; picking one runs `git switch`.
 - `space-folder/` — the spaces sidebar's "+" and cmd-n ask which folder a new space lives in: the OS folder picker feeds the stock `space.new` command.
-- `plantuml-preview/` — a Preview/Source toggle on PlantUML files in the Files panel renders the diagram in place (zoom/fit, dark-light palettes, live refresh): install downloads the pinned native PlantUML engine (no Java/Graphviz).
+- `plantuml-preview/` — a Preview/Source toggle on PlantUML files in the Files panel renders the diagram in place (zoom/fit, dark-light palettes, live refresh): install downloads the pinned native PlantUML engine (no Java/Graphviz) and puts the two pinned font files Herdr's SVG renderer looks for in the Herdr home (the Linux build ships neither; where it also finds no system font, every SVG is drawn without text).
 - `link-to-editor/` — Cmd-click (Ctrl-click) on a file path in a terminal panel opens the file in the person's editor at the line the path ends with (nine editor presets found on the machine, or a custom command), and a settings mode switch hands the links back to Herdr without uninstalling the plugin.
 
 A plugin folder contains: `README.md`, `herdr-plugin.toml` (manifest; actions wrap `install.sh` argv-style, no shell), `install.sh` (works standalone, idempotent, with refresh and uninstall), and `tests/`.
@@ -20,8 +20,9 @@ The installers are long (`space-folder/install.sh` is 1,800 lines), and so are t
 ## Testing
 
 Pure bash, no dependencies — the plantuml-preview installer suite also uses the system's own
-`shasum`, `unzip` and `zip` for its engine fixtures and `node` (Node 22+) for one case, which runs
-the plugin's logic module to compare the shipped engine pins with it; the installer is tested
+`shasum`, `unzip` and `zip` for its engine fixtures and `node` (Node 22+) for two cases, which run
+the plugin's logic module — it carries the font records next to the engine pins — to compare the
+shipped engine pins and, in a second case, the shipped font records with it; the installer is tested
 against a `herdr-app` stub on a fake `HERDR_APP_HOME`:
 
 ```sh
