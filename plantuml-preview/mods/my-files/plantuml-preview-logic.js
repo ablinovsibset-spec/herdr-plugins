@@ -5,9 +5,8 @@
 //
 // In file order: the engine download (the pinned records) and the lookup at render time, the
 // engine call and its palette, the zoom ladder and fit, the rescaled copies a zoom past 100 %
-// shows, the live-refresh timings, the render
-// folders, the order and the natural size of the diagrams, the engine's error message, and the
-// file extension.
+// shows, the live-refresh timings, the render folders, the order and the natural size of the
+// diagrams, the engine's error message, and the file extension.
 
 // --- The engine download (pinned; research notes on spec #18, section 4) ------------------------
 
@@ -192,6 +191,8 @@ export function scaledSize(size, factor) {
   if (!Number.isFinite(factor) || factor <= 0) return null;
   return { width: size.width * factor, height: size.height * factor };
 }
+
+// --- The rescaled copies ------------------------------------------------------------------------
 
 // zoomCopyName(NAME, FACTOR): the render-folder file name of a diagram's rescaled copy at FACTOR —
 // `<base>@<pct>.svg`, the factor in whole percents (`t.svg` → `t@125.svg`, `t_001.svg` →

@@ -1,7 +1,9 @@
 // The zoom and fit decisions the glue module consults: the ladder the −/+ buttons walk, the fit
-// factor the Fit mode computes from the widest diagram and the panel width, and the element size
-// a diagram is shown at for a factor. The decisions live in the logic module; the glue only
-// performs them (reads the panel width, sets the image element's w/h).
+// factor the Fit mode computes from the widest diagram and the panel width, the element size
+// a diagram is shown at for a factor, and the rescaled copies a zoom past 100 % shows (which
+// diagrams still need one, a copy's name, its restated header). The decisions live in the logic
+// module; the glue only performs them (reads the panel width, sets the image element's w/h,
+// writes the copies).
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
