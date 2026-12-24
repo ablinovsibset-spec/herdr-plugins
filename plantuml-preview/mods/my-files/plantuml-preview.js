@@ -206,13 +206,14 @@ function previewZoom(view, cx, direction) {
   cx.notify();
 }
 
-// copiesReady(PP, FACTOR): the factor can move to FACTOR without a write — it is at or below
-// 100 % (the original files downscale into the box); nothing is on show yet (the first render
-// ensures the copies before it shows the folder); or the render on show already holds every copy
-// the step shows (copiesNeeded answers nothing). So the second visit to a step is instant, and
-// only while its copy is really in the folder on show.
+// copiesReady(PP, FACTOR): the factor can move to FACTOR without a write — nothing is on show yet
+// (the first render ensures the copies before it shows the folder); or the render on show needs
+// no copy for the step (copiesNeeded answers nothing: always at or below 100 %, where the original
+// files downscale into the box — the logic module's threshold, not a guard here — and past it once
+// every copy the step shows is in the folder). So the second visit to a step is instant, and only
+// while its copy is really in the folder on show.
 function copiesReady(pp, factor) {
-  if (factor <= 1 || pp.render === null) return true;
+  if (pp.render === null) return true;
   return copiesNeeded(pp.render.diagrams, factor, pp.render.record).length === 0;
 }
 
@@ -494,18 +495,19 @@ function newRender(folder, name, diagrams) {
 // adoptZoomCopies(VIEW, PP, RENDER): make RENDER ready to show, and show it — the one place a
 // folder is installed on the view copy, in one synchronous step with its diagrams and its record.
 // The invariant: a folder is never shown without the copies of the factor in force at the moment
-// it is shown. At or below 100 % there is nothing to ensure: the original files downscale. Past
-// 100 % the copies are written into RENDER's own folder and record, and after every await the
-// factor is read again (afterEnsure decides each step): a click that moved it while the copies
-// were being written is answered by ensuring the factor now in force; a write that failed turns
-// the zoom to Fit — never a folder shown pointing at files that are not there; a preview that is
-// no longer live is left as it is, the zoom state untouched: false comes back, the folder is the
-// caller's to drop, and the factor the person chose survives a Source round trip. Between the
-// last read of the factor and the install there is no await.
+// it is shown. The factor in force — a ladder step, or null in Fit — goes to the writer as it is:
+// at or below 100 % copiesNeeded answers nothing (the logic module decides where 100 % is), the
+// writer writes nothing, and the folder is shown as it is. Past 100 % the copies are written into
+// RENDER's own folder and record, and after every await the factor is read again (afterEnsure
+// decides each step): a click that moved it while the copies were being written is answered by
+// ensuring the factor now in force; a write that failed turns the zoom to Fit — never a folder
+// shown pointing at files that are not there; a preview that is no longer live is left as it is,
+// the zoom state untouched: false comes back, the folder is the caller's to drop, and the factor
+// the person chose survives a Source round trip. Between the last read of the factor and the
+// install there is no await.
 async function adoptZoomCopies(view, pp, render) {
   for (;;) {
     const factor = pp.factor;
-    if (factor === null || factor <= 1) break;
     const written = await writeZoomCopies(render.folder, render.diagrams, factor, render.record);
     const next = afterEnsure({ live: isLive(view, pp), written, ensured: factor, now: pp.factor });
     if (next === "leave") return false;

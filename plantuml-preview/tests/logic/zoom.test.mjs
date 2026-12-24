@@ -243,6 +243,14 @@ describe("copiesNeeded", () => {
     ]);
   });
 
+  test("at or below 100 % no diagram needs a copy — the original file downscales into the box", () => {
+    // The threshold is decided here, in the logic module: a null factor (Fit) is asked for like
+    // any other, and the glue guards nothing.
+    for (const factor of [0.25, 0.5, 0.75, 1, null]) {
+      assert.deepEqual(copiesNeeded([{ name: "t.svg", width: 118, height: 131 }], factor, fresh()), [], `factor ${factor}`);
+    }
+  });
+
   test("a diagram without a known size needs none — the glue shows it unsized", () => {
     const unsized = { name: "t.svg", width: null, height: null }; // a header that states no size and no viewBox
     assert.deepEqual(copiesNeeded([unsized, { name: "t_001.svg", width: 640, height: 480 }], 1.25, fresh()), [

@@ -268,12 +268,22 @@ export function rescaledSvg(text, factor) {
   return text.slice(0, tag.index) + head + text.slice(tag.index + tag[0].length);
 }
 
+// past100(FACTOR): whether the zoom FACTOR shows a diagram is past 100 % — the only zoom that has
+// copies at all. At or below 100 % the original file downscales into the box; 100 % itself is not
+// past it. The one place the threshold is decided: shownCopy, shownPicture and — through them —
+// copiesNeeded read it, and the glue guards nothing.
+function past100(factor) {
+  return factor > 1;
+}
+
 // shownCopy(DIAGRAM, FACTOR, RECORD): the copy a zoom at FACTOR shows a diagram from, or null when
-// the diagram is never shown from one — without a known size (nothing for scaledSize to size), one
-// the record marks unscalable (its header could not be restated), one whose name gives no copy
-// (zoomCopyName → null: there is no file to show it from). The one rule copiesNeeded and
-// shownPicture share: what is shown from a copy is what needs a copy.
+// the diagram is never shown from one — at or below 100 % (past100: nothing is written there);
+// without a known size (nothing for scaledSize to size); when the record marks it unscalable (its
+// header could not be restated); when its name gives no copy (zoomCopyName → null: there is no file
+// to show it from). The one rule copiesNeeded and shownPicture share: what is shown from a copy is
+// what needs a copy.
 function shownCopy(diagram, factor, record) {
+  if (!past100(factor)) return null;
   if (scaledSize(diagram, factor) === null) return null;
   if (record.unscalable.has(diagram.name)) return null;
   return zoomCopyName(diagram.name, factor);
@@ -285,10 +295,10 @@ function shownCopy(diagram, factor, record) {
 // a write. RECORD is one folder's record, `{ written, unscalable }` — two Sets, the copies already
 // in the folder and the diagrams whose header could not be restated. A diagram needs a copy when a
 // zoom past 100 % shows it from one (shownCopy: with a known size, not unscalable, a name that
-// gives a copy) and the record does not hold it yet (a step's second visit is instant); FACTOR is
-// asked for such a zoom (the glue's own guard) — at or below 100 % the original file downscales
-// into the box. DIAGRAMS that are not an array read as empty; a FACTOR that is not a positive
-// finite number needs no copy of anything.
+// gives a copy) and the record does not hold it yet (a step's second visit is instant); at or
+// below 100 % — a null factor, Fit, included — nothing needs one, as shownCopy decides. DIAGRAMS
+// that are not an array read as empty; a FACTOR that is not a positive finite number needs no copy
+// of anything.
 export function copiesNeeded(diagrams, factor, record) {
   const needed = [];
   for (const diagram of Array.isArray(diagrams) ? diagrams : []) {
@@ -304,7 +314,7 @@ export function copiesNeeded(diagrams, factor, record) {
 // the copy shownCopy names, sized by the factor — or the original file unsized when there is none
 // to show from: never a grown box around the unscaled picture.
 export function shownPicture(diagram, factor, record) {
-  if (!(factor > 1)) return { file: diagram.name, size: scaledSize(diagram, factor) };
+  if (!past100(factor)) return { file: diagram.name, size: scaledSize(diagram, factor) };
   const copy = shownCopy(diagram, factor, record);
   if (copy === null) return { file: diagram.name, size: null };
   return { file: copy, size: scaledSize(diagram, factor) };
