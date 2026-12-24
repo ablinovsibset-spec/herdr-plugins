@@ -207,6 +207,14 @@ export function zoomCopyName(name, factor) {
   return `${name.slice(0, name.length - 4)}@${Math.round(factor * 100)}.svg`;
 }
 
+// svgTag(TEXT): the opening <svg …> tag of an SVG text — the pattern match (`[0]` is the tag's
+// text, `.index` where it starts) — or null when there is none. The two readers of an SVG header
+// find the tag through this one pattern, so they agree on what the opening tag is: rescaledSvg,
+// which restates it, and svgNaturalSize, which reads it.
+function svgTag(text) {
+  return /<svg\b[^>]*>/i.exec(text);
+}
+
 // sizeAttributePattern(ATTR): the pattern of a size attribute as the opening <svg> tag states it —
 // `width="118px"`, `height="131"`; the unit (px or pt) is optional and whitespace may sit inside
 // the quotes — with the parts captured apart, in this order: the attribute up to its opening
@@ -229,30 +237,34 @@ function sizeAttributePattern(attr) {
 export function rescaledSvg(text, factor) {
   if (typeof text !== "string") return null;
   if (!Number.isFinite(factor) || factor <= 0) return null;
-  const tag = /<svg\b[^>]*>/i.exec(text);
+  const tag = svgTag(text);
   if (!tag) return null;
   let head = tag[0];
-  let widthFound = false, heightFound = false;
-  // Restated numbers keep 1/1000 px of precision: float noise (118 × 1.1) never reaches the file.
-  const number = (n) => String(Math.round(n * 1000) / 1000);
-  // scale(VALUE, UNIT, NAME): one size restated — the header's VALUE, as text, times the factor, in
-  // its unit — and the note that the dimension NAME was found.
-  const scale = (value, u, name) => {
-    if (name.toLowerCase() === "width") widthFound = true; else heightFound = true;
-    return `${number(Number(value) * factor)}${u ?? ""}`;
-  };
-  // The style rule's values and the header's two attributes: each restated in its own place.
+  const found = new Set(); // the dimensions the header states: "width", "height"
+  // A restated number keeps 1/1000 px of precision: float noise (118 × 1.1) never reaches the file.
+  const roundedToThousandth = (n) => String(Math.round(n * 1000) / 1000);
+  // scale(VALUE, UNIT): one stated size — the header's VALUE, as text, times the factor, in its
+  // unit. Nothing else: which dimension it restated is the caller's to note.
+  const scale = (value, unit) => `${roundedToThousandth(Number(value) * factor)}${unit ?? ""}`;
+  // The style rule's values and the header's two attributes: each restated in its own place, and
+  // each noting the dimension it restated.
   const scaleStyleValue = (rule) => rule.replace(/\b(width|height)\s*:\s*([\d.]+)\s*(px|pt)?/gi,
-    (all, name, value, u) => `${name}:${scale(value, u, name)}`);
+    (all, name, value, unit) => {
+      found.add(name.toLowerCase());
+      return `${name}:${scale(value, unit)}`;
+    });
   const scaleAttribute = (name) => {
     head = head.replace(sizeAttributePattern(name),
-      (all, pre, value, u, post) => `${pre}${scale(value, u, name)}${post}`);
+      (all, pre, value, unit, post) => {
+        found.add(name);
+        return `${pre}${scale(value, unit)}${post}`;
+      });
   };
   const style = /\bstyle\s*=\s*"([^"]*)"/i.exec(head);
   if (style) head = head.slice(0, style.index) + `style="${scaleStyleValue(style[1])}"` + head.slice(style.index + style[0].length);
   scaleAttribute("width");
   scaleAttribute("height");
-  if (!widthFound || !heightFound) return null;
+  if (!found.has("width") || !found.has("height")) return null;
   return text.slice(0, tag.index) + head + text.slice(tag.index + tag[0].length);
 }
 
@@ -394,7 +406,7 @@ export function diagramOrder(names) {
 // which draws it at its natural pixel size).
 export function svgNaturalSize(text) {
   if (typeof text !== "string") return null;
-  const tag = /<svg\b[^>]*>/i.exec(text);
+  const tag = svgTag(text);
   if (!tag) return null;
   const head = tag[0];
   const dim = (attr) => {
